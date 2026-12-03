@@ -19,6 +19,15 @@ as the GitHub Release description and fails if it is missing.
   prototype it reproduced the hand-written analysis to 1.7e-13 in log2fc once both used the same
   intra-subject correlation. See "Do two groups change differently?" in
   `docs/differential-analysis.md`.
+- **Enrichment works for non-model species.** The UniProt species codes PRISM recognises grew from 18
+  to about 120 (the American mink, `_NEOVI` → `nvison`, the ferret, polar bear and giant panda among
+  them), each checked against g:Profiler's organism list. A protein with no gene symbol - most of a
+  mink run - is now submitted by its UniProt accession: on the mink plasma EV run, 5,586 of 5,719
+  proteins reach a g:Profiler gene, against 3,497 by symbol alone; a human run is unchanged.
+  `prism differential --report --enrichment-orthologs hsapiens` maps every tested protein to its
+  human orthologs with g:Orth and enriches there, for a species whose own annotation is thin; the
+  report says how many proteins mapped. The report, console and `quant_parameters` name the organism
+  and the mode. See "Enrichment for non-model species" in `docs/differential-analysis.md`.
 
 ## Bug Fixes
 
@@ -45,3 +54,9 @@ as the GitHub Release description and fails if it is missing.
   samples Benjamini-Hochberg leaves only perfectly separated peptides. It is for genuinely on/off
   features such as cryptic-exon peptides. See "Detection is off by default" in
   `docs/differential-analysis.md`.
+- **Enrichment no longer queries an unknown species as human.** A run whose protein names carry no
+  UniProt species code, or a code with no g:Profiler organism, used to be enriched as `hsapiens`;
+  the symbols that happened to match human genes were enriched against human annotations and the
+  result read as the species' own. Enrichment is now skipped with the reason in the report, on the
+  console or status line, and in `quant_parameters` (`enrichment: not_run:`). Name the organism with
+  `--organism`, or use `--enrichment-orthologs hsapiens` to reach human annotations deliberately.

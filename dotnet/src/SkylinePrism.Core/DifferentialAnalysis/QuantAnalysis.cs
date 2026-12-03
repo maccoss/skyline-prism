@@ -109,6 +109,20 @@ public sealed class QuantRequest
     /// </summary>
     public string? Organism { get; init; }
 
+    /// <summary>
+    /// A g:Profiler organism (<c>hsapiens</c>) to run enrichment in through g:Orth orthologs, or null
+    /// for <see cref="Organism"/>'s own annotations
+    /// (<see cref="Enrichment.Enrichment.RunByDirection(DifferentialResult, EnrichmentIdentifiers, SignificanceRule, bool, string, string, IJsonPoster, string?)"/>).
+    /// </summary>
+    /// <remarks>
+    /// For a species g:Profiler carries but annotates thinly - most GO terms of a newly sequenced
+    /// mammal are inferred electronically from its human orthologs anyway - testing against the
+    /// orthologs' own, curated annotations finds what the native query cannot. Opt-in, and named in
+    /// the report, because it changes what a term means: the hits' human counterparts are enriched,
+    /// not the hits.
+    /// </remarks>
+    public string? EnrichmentOrthologs { get; init; }
+
     /// <summary>A detection matrix already loaded for <see cref="OutputDir"/>, to reuse rather than re-read merged_data.</summary>
     public DetectionMatrixData? CachedDetection { get; init; }
 
@@ -313,16 +327,13 @@ public static class QuantAnalysis
 
         // Built once, never looked up per feature: enrichment and the CSVs walk every tested feature,
         // and a per-feature scan is quadratic (see DifferentialDataset.IdentityOf). The label falls back
-        // to the id; the gene does NOT, because a protein group id or a peptide sequence is not a gene
-        // symbol and g:Profiler would be asked about it as one. The same maps the pane builds.
+        // to the id; the enrichment identifier does NOT - it is the gene, else the UniProt accession -
+        // because a protein group id or a peptide sequence names nothing g:Profiler knows. The same
+        // maps the pane builds.
         var labelById = new Dictionary<string, string>(StringComparer.Ordinal);
-        var geneById = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 0; i < ds.FeatureIds.Length; i++)
-        {
             labelById[ds.FeatureIds[i]] = ds.FeatureLabels[i]; // never empty: Load falls back to the id
-            if (!string.IsNullOrEmpty(ds.FeatureGenes[i]))
-                geneById[ds.FeatureIds[i]] = ds.FeatureGenes[i];
-        }
+        var identifiers = EnrichmentIdentifiers.Of(ds);
         var isTrend = options.Design.IsTrend();
         var isInteraction = options.Design.IsInteraction();
 
@@ -473,28 +484,36 @@ public static class QuantAnalysis
         // --- enrichment: needs the network ---
         IReadOnlyList<EnrichmentTerm>? enrichment = null;
         EnrichmentRun? enrichmentRun = null;
+        string? enrichmentNotRun = null;
         // Resolved whether or not enrichment runs, so the recorded parameters and command name the
         // organism a re-run would query.
         var organism = Enrichment.Enrichment.ResolveOrganism(
             request.Organism, ds.FeatureProteinNames, out var organismSource);
         if (request.EnrichmentPoster is null)
         {
-            notes.Add("Enrichment skipped: not requested.");
+            enrichmentNotRun = "Enrichment skipped: not requested.";
+        }
+        else if (organism is null)
+        {
+            // An unknown species is not queried as human: the reason says what to do instead.
+            enrichmentNotRun = "Enrichment skipped: " + organismSource + ".";
         }
         else
         {
             try
             {
-                var run = Enrichment.Enrichment.RunByDirection(res, id => geneById.GetValueOrDefault(id),
-                    rule, request.EnrichmentPooled, organism, organismSource, request.EnrichmentPoster);
+                var run = Enrichment.Enrichment.RunByDirection(res, identifiers, rule,
+                    request.EnrichmentPooled, organism, organismSource, request.EnrichmentPoster,
+                    request.EnrichmentOrthologs);
                 if (run.SignificantGenes == 0)
                 {
-                    notes.Add("Enrichment skipped: no significant genes to submit.");
+                    enrichmentNotRun = "Enrichment skipped: no significant genes to submit.";
                 }
                 else
                 {
                     enrichmentRun = run;
                     enrichment = run.Terms;
+                    notes.Add($"Enrichment: organism {run.Organism} ({run.OrganismSource}). {run.DescribeMode()}");
                     foreach (var q in run.Queries.Where(q => q.SignificantGenes == 0))
                         notes.Add($"Enrichment: no significant genes {Enrichment.Enrichment.DescribeDirection(q.Direction, bLabel, isInteraction)} - nothing to enrich in that direction.");
                 }
@@ -502,9 +521,12 @@ public static class QuantAnalysis
             catch (Exception ex)
             {
                 // Any failure here is the network or the service, never a reason to lose the report.
-                notes.Add("Enrichment skipped (needs internet access to g:Profiler): " + ex.Message);
+                enrichmentNotRun = "Enrichment skipped (needs internet access to g:Profiler): " + ex.Message;
             }
         }
+
+        if (enrichmentNotRun is not null)
+            notes.Add(enrichmentNotRun);
 
         // --- marker panels ---
         var markers = new List<MarkerReportSection>();
@@ -574,6 +596,9 @@ public static class QuantAnalysis
             EnrichmentSources: Enrichment.Enrichment.DefaultSources,
             EnrichmentDirection: Enrichment.Enrichment.DirectionToken(request.EnrichmentPooled),
             EnrichmentOrganism: organism,
+            EnrichmentOrthologs: request.EnrichmentOrthologs,
+            EnrichmentMode: enrichmentRun?.DescribeMode(),
+            EnrichmentNotRun: enrichmentNotRun,
             MarkerPanels: markers.Select(m => m.PanelName).ToList(),
             AdditionalMetadataCsvs: ds.AttachedClinicalCsvs.ToList(),
             Command: commandLine,
@@ -602,6 +627,7 @@ public static class QuantAnalysis
             ContrastColumns = valueColumns,
             Detection = detection,
             DetectionNotRun = detectionNotRun,
+            EnrichmentNotRun = enrichmentNotRun,
             Enrichment = enrichment,
             EnrichmentRun = enrichmentRun,
             Markers = markers,

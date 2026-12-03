@@ -60,8 +60,11 @@ public partial class MainWindow
     private DifferentialDataset? _diffDataset;
     private Dictionary<string, string> _diffLabelById = new(StringComparer.Ordinal);
 
-    /// <summary>Feature id -> gene symbol(s), for enrichment only. No entry where none is known.</summary>
-    private Dictionary<string, string> _diffGeneById = new(StringComparer.Ordinal);
+    /// <summary>
+    /// What enrichment calls each feature - its gene symbol(s), else its UniProt accession(s) - the
+    /// same <see cref="EnrichmentIdentifiers"/> the quant report submits. No entry where neither is known.
+    /// </summary>
+    private EnrichmentIdentifiers _diffEnrichIds = EnrichmentIdentifiers.FromGenes(_ => null);
     private DetectionMatrixData? _detectionData;
     private string? _detectionDir;
     private string? _clinicalCsvPath;
@@ -1181,16 +1184,11 @@ public partial class MainWindow
         _diffLoadedDir = dir;
         _diffLoadedLevel = level;
         _diffLabelById = new Dictionary<string, string>(StringComparer.Ordinal);
-        // Genes are kept in their own map: unlike the label there is NO falling back to the feature
-        // id, because a protein group id or a peptide sequence is not a gene symbol and enrichment
-        // would submit it as one.
-        _diffGeneById = new Dictionary<string, string>(StringComparer.Ordinal);
+        // Enrichment identifiers are kept apart from the label: there is NO falling back to the feature
+        // id, because a protein group id or a peptide sequence names nothing g:Profiler knows.
         for (var i = 0; i < ds.FeatureIds.Length; i++)
-        {
             _diffLabelById[ds.FeatureIds[i]] = ds.FeatureLabels[i]; // never empty: Load falls back to the id
-            if (!string.IsNullOrEmpty(ds.FeatureGenes[i]))
-                _diffGeneById[ds.FeatureIds[i]] = ds.FeatureGenes[i];
-        }
+        _diffEnrichIds = EnrichmentIdentifiers.Of(ds);
 
         // Re-apply a previously attached clinical CSV to the freshly loaded dataset (best-effort).
         if (_clinicalCsvPath is not null && File.Exists(_clinicalCsvPath))
@@ -2138,13 +2136,24 @@ public partial class MainWindow
         // enrichment. leading_gene_name is stamped onto corrected_peptides for exactly this, so
         // peptide-level enrichment works; it is only impossible on a peptide file written before
         // that column existed, and then we say so rather than guess.
-        if (dataset.FeatureGenes.All(string.IsNullOrEmpty))
+        if (dataset.FeatureGenes.All(string.IsNullOrEmpty) && dataset.FeatureUniProtAccessions.All(string.IsNullOrEmpty))
         {
             ClearDiffOutput();
             DiffStatusText.Text =
-                "Enrichment needs gene symbols and this run carries none - its "
+                "Enrichment needs gene symbols or UniProt accessions and this run carries neither - its "
                 + (dataset.Level == FeatureLevel.Protein ? "protein" : "peptide")
-                + " matrix has no leading_gene_name column. Re-run the pipeline to add it.";
+                + " matrix has no leading_gene_name or leading_uniprot_id column. Re-run the pipeline to add them.";
+            return;
+        }
+
+        // An unknown species is not queried as human; said before the contrast runs, since nothing
+        // would be sent anyway.
+        var organism = Enrichment.ResolveOrganism(null, dataset.FeatureProteinNames, out var organismSource);
+        if (organism is null)
+        {
+            ClearDiffOutput();
+            DiffStatusText.Text = "Enrichment not run: " + organismSource
+                + " (prism differential --report).";
             return;
         }
 
@@ -2175,11 +2184,10 @@ public partial class MainWindow
         // The map this load built, taken now: the query runs off the UI thread, and a reload started
         // meanwhile replaces the field and fills the new map in place, which a concurrent read must
         // never see.
-        var geneById = _diffGeneById;
+        var ids = _diffEnrichIds;
 
         // Counted before anything is sent, so "no hits" is said without a network round trip.
-        var (anySig, _) = Enrichment.SigAndBackgroundGenes(
-            res, fid => geneById.GetValueOrDefault(fid), rule);
+        var (anySig, _) = Enrichment.SigAndBackgroundGenes(res, ids.Get, rule);
         if (anySig.Count == 0)
         {
             ClearDiffOutput();
@@ -2190,13 +2198,12 @@ public partial class MainWindow
         }
 
         var pooled = DiffEnrichPooled();
-        var organism = Enrichment.ResolveOrganism(null, dataset.FeatureProteinNames, out var organismSource);
         DiffStatusText.Text = $"Querying g:Profiler ({organism}) for {anySig.Count} genes"
             + (pooled ? "..." : ", higher and lower separately...");
         EnrichmentRun run;
         try
         {
-            run = await Task.Run(() => Enrichment.RunByDirection(res, fid => geneById.GetValueOrDefault(fid),
+            run = await Task.Run(() => Enrichment.RunByDirection(res, ids,
                 rule, pooled, organism, organismSource, DiffPoster));
             if (!StillCurrent(request))
                 return;
@@ -2236,7 +2243,7 @@ public partial class MainWindow
         var perQuery = string.Join("; ", run.Queries.Select(q =>
             $"{Enrichment.DescribeDirection(q.Direction, bVal)}: {q.Terms} term{(q.Terms == 1 ? "" : "s")} "
             + $"from {q.SignificantGenes} gene{(q.SignificantGenes == 1 ? "" : "s")}"));
-        DiffStatusText.Text = $"{perQuery} (background {run.Background}; {run.Organism}, {run.OrganismSource}).";
+        DiffStatusText.Text = $"{perQuery} (background {run.Background}; {run.Organism}, {run.OrganismSource}). {run.DescribeMode()}";
     }
 
     /// <summary>The direction column's word for a term: "up in KO", "down in KO", or "pooled".</summary>
@@ -2641,7 +2648,7 @@ public partial class MainWindow
             if (!rule.IsSignificant(r))
                 continue;
             var label = _diffLabelById.GetValueOrDefault(r.FeatureId, r.FeatureId);
-            foreach (var gene in Enrichment.CleanSymbols(new[] { _diffGeneById.GetValueOrDefault(r.FeatureId) }))
+            foreach (var gene in Enrichment.CleanSymbols(new[] { _diffEnrichIds.Get(r.FeatureId) }))
             {
                 if (!byGene.TryGetValue(gene, out var list))
                     byGene[gene] = list = new List<TermProtein>();

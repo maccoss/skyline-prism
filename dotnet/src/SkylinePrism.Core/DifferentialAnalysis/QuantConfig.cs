@@ -55,7 +55,13 @@ public sealed record QuantContrast(
 /// <c>--covariate-type</c> takes - the type it was fitted as, inferred or set.</param>
 /// <param name="Subject">The subject column, for a design that reads one (paired, blocked, trend within subject).</param>
 /// <param name="BlockCorrelation">The intra-subject correlation a blocked contrast was fitted at.</param>
-/// <param name="EnrichmentOrganism">The g:Profiler organism enrichment queried (or would query), e.g. <c>mmusculus</c>.</param>
+/// <param name="EnrichmentOrganism">The g:Profiler organism the features come from, e.g. <c>mmusculus</c>
+/// - the one enrichment queried or would query; null when it is unknown (enrichment then did not run).</param>
+/// <param name="EnrichmentOrthologs">The organism enrichment reached through g:Orth orthologs
+/// (<c>hsapiens</c>), when it was asked to; null for the organism's own annotations.</param>
+/// <param name="EnrichmentMode">How enrichment ran (<see cref="Enrichment.EnrichmentRun.DescribeMode"/>), when it did.</param>
+/// <param name="EnrichmentNotRun">Why enrichment did not run - not asked for, an unknown organism, no
+/// hits, the network - when it did not.</param>
 /// <param name="DetectionNotRun">Why the detection test did not run - not asked for, not applicable to
 /// the design, or no merged_data - when it did not.</param>
 public sealed record QuantConfig(
@@ -82,7 +88,10 @@ public sealed record QuantConfig(
     string? Subject = null,
     double? BlockCorrelation = null,
     string? EnrichmentOrganism = null,
-    string? DetectionNotRun = null)
+    string? DetectionNotRun = null,
+    string? EnrichmentOrthologs = null,
+    string? EnrichmentMode = null,
+    string? EnrichmentNotRun = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -158,6 +167,12 @@ public sealed record QuantConfig(
         sb.Append("  direction: ").Append(EnrichmentDirection).Append('\n');
         if (!string.IsNullOrEmpty(EnrichmentOrganism))
             sb.Append("  organism: ").Append(EnrichmentOrganism).Append('\n');
+        if (!string.IsNullOrEmpty(EnrichmentOrthologs))
+            sb.Append("  orthologs: ").Append(EnrichmentOrthologs).Append('\n');
+        if (!string.IsNullOrEmpty(EnrichmentMode))
+            sb.Append("  mode: ").Append(Yaml(EnrichmentMode)).Append('\n');
+        if (!string.IsNullOrEmpty(EnrichmentNotRun))
+            sb.Append("  not_run: ").Append(Yaml(EnrichmentNotRun)).Append('\n');
         sb.Append("markers:\n");
         sb.Append("  panels: ").Append(YamlList(MarkerPanels)).Append('\n');
         // A literal block, not a quoted scalar: the command carries quotes and Windows backslashes,

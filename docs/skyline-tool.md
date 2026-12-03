@@ -704,11 +704,16 @@ contrast:
   and a pathway that went up is not diluted by an unrelated one that went down. **Pooled** sends every
   hit as one list, as earlier versions did. The bars are red for higher in B and blue for lower; the
   table's direction column says the same, and clicking a term lists only the proteins that moved its
-  way. The organism is read from the run's UniProt entry names (`ICAM1_MOUSE` → `mmusculus`), and the
-  status line names it — earlier versions queried every run as human.
+  way. The organism is read from the run's UniProt entry names (`ICAM1_MOUSE` → `mmusculus`,
+  `A0A8C7ATY9_NEOVI` → `nvison`), and the status line names it and how the proteins were named — by
+  gene symbol, or by UniProt accession where a protein has none. A run whose species is unknown or not
+  in g:Profiler is not queried as human: the status line says enrichment was not run, and why (the
+  command line's `--organism` names any g:Profiler organism, and `--enrichment-orthologs hsapiens`
+  enriches through human orthologs).
 
   > [!IMPORTANT]
-  > **This sends data off the machine, to a third party.** Running it POSTs gene symbols to
+  > **This sends data off the machine, to a third party.** Running it POSTs gene symbols (and UniProt
+  > accessions, for proteins with no symbol) to
   > `biit.cs.ut.ee` (g:Profiler) and, on the disease-association view, to
   > `api.platform.opentargets.org` — and not only the significant hits: the enrichment *background*
   > is every gene quantified in the run, so the full tested gene list is submitted with each query.

@@ -334,7 +334,7 @@ public class QuantAnalysisTests
             var asked = QuantAnalysis.Run(TwoArm(dir, new DifferentialOptions { Prior = VariancePrior.Global }));
             Assert.NotNull(asked.Detection);
             Assert.Contains("--detection", asked.CommandArguments!);
-            Assert.DoesNotContain("not_run", File.ReadAllText(Path.Combine(dir, "quant", "quant_parameters.yaml")));
+            Assert.DoesNotContain("Detection not run", File.ReadAllText(Path.Combine(dir, "quant", "quant_parameters.yaml")));
         }
         finally
         {

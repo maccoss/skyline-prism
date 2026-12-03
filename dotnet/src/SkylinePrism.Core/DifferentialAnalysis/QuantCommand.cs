@@ -174,10 +174,12 @@ public static class QuantCommand
             // default direction are each one release away from meaning something else, and the
             // recorded command has to keep querying what this report queried.
             args.AddRange(new[] { "--enrichment-direction", Enrichment.Enrichment.DirectionToken(request.EnrichmentPooled) });
-            args.AddRange(new[]
-            {
-                "--organism", Enrichment.Enrichment.ResolveOrganism(request.Organism, ds.FeatureProteinNames, out _),
-            });
+            // An organism nothing names is left out rather than made up: the re-run then skips
+            // enrichment for the same reason this one did.
+            if (Enrichment.Enrichment.ResolveOrganism(request.Organism, ds.FeatureProteinNames, out _) is { } organism)
+                args.AddRange(new[] { "--organism", organism });
+            if (!string.IsNullOrEmpty(request.EnrichmentOrthologs))
+                args.AddRange(new[] { "--enrichment-orthologs", request.EnrichmentOrthologs });
         }
 
         arguments = args;

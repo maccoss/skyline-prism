@@ -720,14 +720,14 @@ higher in B and those lower in B as two lists against the same background, so ev
 way its genes moved; `pooled` submits every hit as one list. Pooling is the weaker test when the
 biology is directional: a pathway whose members all rise shares the list with an unrelated one whose
 members all fall, each diluting the other's over-representation, and the term cannot say which way
-it went. `--organism` names the g:Profiler organism (`hsapiens`, `mmusculus`, `rnorvegicus`, ...).
+it went. `--organism` names the g:Profiler organism (`hsapiens`, `mmusculus`, `nvison`, ...).
 Without it, the organism is inferred from the species code most of the run's UniProt entry names
 carry (`ICAM1_MOUSE`), taken as a majority so contaminants (human keratins, a yeast spike-in) do not
-decide it; with no species code in the names it falls back to `hsapiens` and the report says so. Up
-to this release every run was queried as human. g:Profiler matches symbols without regard to case,
-so mouse symbols mostly landed on their human namesakes and results looked plausible, but the
-annotations were human and mouse-only genes dropped out of both query and background. The recorded
-command always names both flags, so a re-run queries what the report did.
+decide it. A run whose species is unknown - no species code in the names, or a code with no
+g:Profiler organism mapped - is **not** queried as human: enrichment is skipped and the report says
+why (see "Enrichment for non-model species" below). `--enrichment-orthologs hsapiens` reaches human
+annotations deliberately, through orthologs. The recorded command names the direction, the organism
+when one was resolved, and the ortholog target, so a re-run queries what the report did.
 
 The report contains:
 
@@ -761,9 +761,12 @@ The report contains:
   `detection: enabled: false` with a `not_run:` reason. The recorded command carries `--detection`
   only when the test ran;
 - **functional enrichment** - the g:Profiler bars and terms, one block for the hits higher in B and
-  one for those lower (or a single block when pooled), with the organism queried and how it was
-  chosen, when the network is reachable and there are significant genes. `enrichment_terms.csv`
-  leads with a `direction` column (`up`, `down` or `pooled`), since one term can be enriched both ways;
+  one for those lower (or a single block when pooled), with the organism, how it was chosen, and the
+  mode (`native`, or `orthologs` with how many proteins mapped), when the network is reachable and
+  there are significant genes. When it did not run - not asked for, an unknown species, no hits, no
+  network - the section says why, and `quant_parameters` records `enrichment: not_run:`.
+  `enrichment_terms.csv` leads with a `direction` column (`up`, `down` or `pooled`), since one term
+  can be enriched both ways;
 - **marker panels** - a heatmap and panel-score boxplot for each selected panel.
 
 Beside the HTML it writes the result tables as CSVs (`differential.csv` - the same file, from the
@@ -777,6 +780,63 @@ no significant genes (enrichment), no panels (markers), a trend (detection and t
 an interaction (detection) - and each omission is printed on the console or the pane's status line
 with its reason. A skipped detection test also says so in the report's own Detection section, so a
 reader of the file knows it was not run rather than that it found nothing.
+
+### Enrichment for non-model species
+
+Enrichment used to assume a well-annotated species: it submitted gene symbols, and an organism it
+could not identify was queried as human. Both fail for a species such as the American mink, which
+g:Profiler carries (`nvison`, from Ensembl) but whose UniProt entries are mostly unreviewed TrEMBL
+records without a gene name.
+
+**More species.** The species-code table covers about 120 UniProt mnemonics - the model organisms,
+primates, carnivores (`NEOVI` → `nvison`, `MUSPF` → `mpfuro`, `URSMA` → `umaritimus`,
+`AILME` → `amelanoleuca`), livestock, cetaceans, rodents, birds, fish, insects and crop plants. Every
+id was checked against g:Profiler's own organism list by scientific name, so the table never sends an
+organism g:Profiler does not have.
+
+**Accessions where there is no symbol.** Each protein is submitted by its gene symbol when it has
+one, else by its UniProt accession (`leading_uniprot_id`, or the accession inside a FASTA-style
+`leading_protein`). g:Profiler maps each identifier in a list on its own, whatever its namespace, so
+one query carries both; it accepts accessions for the background as well as the query (checked on
+the mink run: 260 of the top 300 accessions mapped, and the full 5,719-protein accession background
+was taken as the custom domain). Measured with g:Convert on two real runs:
+
+| Run | Proteins | With a symbol | Symbols map | Accessions map | Symbol, else accession |
+|---|---|---|---|---|---|
+| American mink plasma EVs (`nvison`) | 5,719 | 3,575 | 3,497 | 5,131 | **5,586** |
+| Human plasma (`hsapiens`) | 6,660 | 6,650 | 6,620 | 6,603 | **6,620** |
+
+Symbol-first rather than accessions everywhere, because for a well-annotated species the accession
+is the worse identifier: in the human run it reached slightly fewer genes, and it mapped to more than
+one Ensembl gene 482 times against 71 for a symbol (immunoglobulin and HLA entries). Symbol-first
+leaves a human or mouse query exactly what it was and adds, for the mink, 2,089 proteins a symbol
+could not name. The report counts how many proteins went by accession.
+
+**Unknown species are skipped, not queried as human.** With no `--organism`, a run whose majority
+species code has no g:Profiler organism here (the sea otter, `_ENHLU`, is not in g:Profiler at all)
+- or whose protein names carry no species code - gets no enrichment, and the report, the console or
+status line and `quant_parameters.yaml` say why. Querying it as human is what made mouse runs look
+plausible before organism inference, and for a non-model species it is worse: the symbols that happen
+to match a human gene are enriched against human annotations, the rest vanish from query and
+background, and the result reads as the species' own. A species g:Profiler carries but this table
+does not can be named with `--organism`.
+
+**Orthologs, on request.** `--enrichment-orthologs hsapiens` maps every tested protein to its human
+orthologs with g:Profiler's g:Orth (one request for the whole background), replaces the hits and the
+background by those orthologs, and runs g:GOSt in `hsapiens`. A protein with no ortholog leaves both
+lists, so the domain stays one the hits could have come from. Use it when a species' own annotation
+is thin; most GO terms of a newly sequenced mammal are inferred electronically from human orthologs
+anyway, while the human genes carry the curated annotation and the Reactome and KEGG pathways. It is
+opt-in because it changes what a term means - the hits' human counterparts are enriched, not the hits
+- and the report says so: `Mode: orthologs - N of M tested nvison identifiers have a hsapiens
+ortholog`, with per-direction counts. A term still names the proteins that were measured (their
+symbols or accessions), not the human gene ids. The organism the proteins came from must still be
+known (inferred or `--organism`), because g:Orth needs it.
+
+```bash
+prism differential -d output/ --group-by Group_Stage -a Pseudopregnant_Late_pregnancy \
+    -b Pregnant_Late_pregnancy --min-log2fc 0 --report --enrichment-orthologs hsapiens
+```
 
 ## PRISM, `proteomics-toolkit` and limma
 

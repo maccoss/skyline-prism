@@ -63,6 +63,13 @@ public sealed class QuantReportInputs
     public string? DetectionNotRun { get; init; }
     public IReadOnlyList<EnrichmentTerm>? Enrichment { get; init; }
 
+    /// <summary>
+    /// Why there is no enrichment - not requested, an organism that is unknown or not in g:Profiler, no
+    /// hits, the network - shown in the report's enrichment section, so an unknown species reads as
+    /// "not run, and why" rather than as an empty result. Null with no result omits the section.
+    /// </summary>
+    public string? EnrichmentNotRun { get; init; }
+
     /// <summary>How <see cref="Enrichment"/> was produced - organism, direction, genes per query - or null.</summary>
     public EnrichmentRun? EnrichmentRun { get; init; }
     public IReadOnlyList<MarkerReportSection>? Markers { get; init; }
@@ -208,8 +215,12 @@ public static class QuantReport
         {
             sb.Append("<div class=\"section-header\">Functional enrichment (g:Profiler)</div>");
             sb.Append("<p class=\"note\">Organism <code>").Append(HtmlEncode(run.Organism)).Append("</code> (")
-              .Append(HtmlEncode(run.OrganismSource)).Append("); background: the ")
-              .Append(run.Background.ToString(Inv)).Append(" genes tested. ")
+              .Append(HtmlEncode(run.OrganismSource)).Append("). ")
+              .Append(HtmlEncode(run.DescribeMode())).Append(" Background: ")
+              .Append(run.OrthologTarget is null
+                  ? "the " + run.Background.ToString(Inv) + " genes tested. "
+                  : "the " + run.Background.ToString(Inv) + " " + HtmlEncode(run.OrthologTarget)
+                    + " genes those tested identifiers map to. ")
               .Append(run.Pooled
                   ? "Every hit was submitted as one list, whichever way it moved."
                   : (res.IsInteraction ? "Hits rising faster and slower in " : "Hits higher and lower in ")
@@ -221,12 +232,18 @@ public static class QuantReport
                 var label = Enrichment.Enrichment.DescribeDirection(q.Direction, inputs.BLabel, res.IsInteraction);
                 var mine = run.Terms.Where(t => t.Direction == q.Direction).ToList();
                 sb.Append("<h3>").Append(HtmlEncode(char.ToUpperInvariant(label[0]) + label[1..]))
-                  .Append($": {mine.Count} term{(mine.Count == 1 ? "" : "s")} from {q.SignificantGenes} gene{(q.SignificantGenes == 1 ? "" : "s")}</h3>");
+                  .Append($": {mine.Count} term{(mine.Count == 1 ? "" : "s")} from {q.SignificantGenes} gene{(q.SignificantGenes == 1 ? "" : "s")}")
+                  .Append(q.OrthologsMapped is { } mapped
+                      ? $" ({mapped} with a {HtmlEncode(run.OrthologTarget!)} ortholog)"
+                      : string.Empty)
+                  .Append("</h3>");
                 if (mine.Count == 0)
                 {
                     sb.Append(q.SignificantGenes == 0
                         ? "<p class=\"note\">No significant genes in this direction - nothing was submitted.</p>"
-                        : "<p class=\"note\">No term was enriched.</p>");
+                        : q.OrthologsMapped == 0
+                            ? "<p class=\"note\">None of them has an ortholog there - nothing was submitted.</p>"
+                            : "<p class=\"note\">No term was enriched.</p>");
                     continue;
                 }
 
@@ -235,6 +252,11 @@ public static class QuantReport
                 AppendEnrichmentTable(sb, mine.Take(maxHitRows));
                 AppendPreviewNote(sb, mine.Count, maxHitRows, "enrichment_terms.csv (every term, full gene lists)");
             }
+        }
+        else if (inputs.Enrichment is not { Count: > 0 } && inputs.EnrichmentNotRun is { } enrichmentNotRun)
+        {
+            sb.Append("<div class=\"section-header\">Functional enrichment (g:Profiler)</div>");
+            sb.Append("<p class=\"note\">").Append(HtmlEncode(enrichmentNotRun)).Append("</p>");
         }
         else if (inputs.Enrichment is { Count: > 0 } terms)
         {

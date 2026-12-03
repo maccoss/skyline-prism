@@ -124,33 +124,33 @@ public class EnrichmentDirectionTests
 
     /// <summary>
     /// The majority is over every species code, mapped or not: a run that is mostly an unmapped species
-    /// is not handed to the one mapped contaminant it carries, and the fallback names the species.
+    /// is not handed to the one mapped contaminant it carries, and the skip reason names the species.
     /// </summary>
     [Fact]
     public void InferOrganism_AnUnmappedMajorityIsNotWonByAMappedContaminant()
     {
-        var names = Enumerable.Range(0, 99).Select(i => $"P{i}_XENTR").Append("K1C10_MOUSE").ToArray();
+        var names = Enumerable.Range(0, 99).Select(i => $"P{i}_XENLA").Append("K1C10_MOUSE").ToArray();
 
         Assert.Null(Enrichment.InferOrganism(names));
-        Assert.Equal("hsapiens", Enrichment.ResolveOrganism(null, names, out var source));
-        Assert.Contains("_XENTR", source);
+        Assert.Null(Enrichment.ResolveOrganism(null, names, out var source));
+        Assert.Contains("_XENLA", source);
 
         // An accession behind a contaminant prefix is not a species code, so it does not dilute one.
         Assert.Equal("mmusculus", Enrichment.InferOrganism(new[] { "A_MOUSE", "CON__P12345", "CON__Q99999" }));
     }
 
     [Fact]
-    public void ResolveOrganism_RequestedThenInferredThenHuman()
+    public void ResolveOrganism_RequestedThenInferredThenNothing()
     {
         Assert.Equal("rnorvegicus", Enrichment.ResolveOrganism("rnorvegicus", new[] { "A_MOUSE" }, out var s1));
         Assert.Equal("as requested", s1);
         Assert.Equal("mmusculus", Enrichment.ResolveOrganism(null, new[] { "A_MOUSE" }, out var s2));
-        Assert.Contains("inferred", s2);
-        Assert.Equal("hsapiens", Enrichment.ResolveOrganism(null, new[] { "PG1" }, out var s3));
-        // Says why, without naming a command-line flag: this text also reaches the tool's status line
-        // and its report, and the tool has no organism control.
-        Assert.Contains("no UniProt species code", s3);
-        Assert.DoesNotContain("--organism", s3);
+        Assert.Equal("inferred from the UniProt entry names (_MOUSE)", s2);
+        // No species code says nothing about the species - not that it is human.
+        Assert.Null(Enrichment.ResolveOrganism(null, new[] { "PG1" }, out var s3));
+        Assert.Contains("no protein name carries a UniProt species code", s3);
+        Assert.Contains("rather than assume human", s3);
+        Assert.Contains("--organism", s3);
     }
 
     [Theory]

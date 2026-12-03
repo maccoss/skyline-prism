@@ -485,6 +485,8 @@ public class CliIntegrationTests
         "--organism", "mmusculus")]
     [InlineData("--detection needs --report", "-g", "sample_type", "-a", "qc", "-b", "experimental",
         "--detection")]
+    [InlineData("--enrichment-orthologs needs --report", "-g", "sample_type", "-a", "qc", "-b", "experimental",
+        "--enrichment-orthologs", "hsapiens")]
     // A detection test on a design with no two groups to compare would read as if the report held one.
     [InlineData("--detection compares two groups", "--design", "trend", "--trend-over", "batch",
         "--report", "--detection")]
@@ -498,6 +500,10 @@ public class CliIntegrationTests
     // A bare --organism reaches the parser as "true", which would pass the shape check.
     [InlineData("--organism needs a g:Profiler organism id", "-g", "sample_type", "-a", "qc",
         "-b", "experimental", "--report", "--organism")]
+    [InlineData("--enrichment-orthologs wants a g:Profiler organism id", "-g", "sample_type", "-a", "qc",
+        "-b", "experimental", "--report", "--enrichment-orthologs", "Homo sapiens")]
+    [InlineData("--enrichment-orthologs needs a g:Profiler organism id, such as hsapiens", "-g", "sample_type",
+        "-a", "qc", "-b", "experimental", "--report", "--enrichment-orthologs")]
     // A mistyped panel is refused before anything is written, not after differential.csv exists.
     [InlineData("No marker panel 'nosuchpanel'", "-g", "sample_type", "-a", "qc", "-b", "experimental",
         "--report", "--markers", "nosuchpanel")]

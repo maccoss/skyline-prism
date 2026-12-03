@@ -381,6 +381,7 @@ public static partial class Program
             EnrichmentPoster = poster,
             EnrichmentPooled = Enrichment.ParseDirectionToken(opts.GetSingleOrNull("--enrichment-direction")),
             Organism = OrganismFrom(opts),
+            EnrichmentOrthologs = OrganismFrom(opts, "--enrichment-orthologs"),
             Restrictions = ParseRestrictions(opts),
             RunDetection = opts.GetSingleOrNull("--detection") is not null,
         });
@@ -479,6 +480,7 @@ public static partial class Program
             // and a typo would leave a results file behind a command that failed.
             Enrichment.ParseDirectionToken(opts.GetSingleOrNull("--enrichment-direction"));
             OrganismFrom(opts);
+            OrganismFrom(opts, "--enrichment-orthologs");
             // Refused rather than ignored where it cannot run: a command asking for a detection test
             // would otherwise read as if its report held one.
             if (opts.GetSingleOrNull("--detection") is not null
@@ -491,29 +493,32 @@ public static partial class Program
         if (opts.GetList("--markers").Count > 0)
             throw new ArgumentException("--markers needs --report.");
         foreach (var flag in new[] { "--markers-group-by", "--no-enrichment", "--enrichment-direction", "--organism",
-                     "--detection" })
+                     "--enrichment-orthologs", "--detection" })
             if (opts.GetSingleOrNull(flag) is not null)
                 throw new ArgumentException($"{flag} needs --report.");
     }
 
     /// <summary>
-    /// <c>--organism</c>: a g:Profiler organism id such as <c>mmusculus</c>, or null to infer it from the
-    /// run's UniProt entry names. Checked for shape only - g:Profiler holds the list, and it grows.
+    /// <c>--organism</c> (or <c>--enrichment-orthologs</c>, by <paramref name="flag"/>): a g:Profiler
+    /// organism id such as <c>mmusculus</c>, or null when the flag is absent - for <c>--organism</c>, to
+    /// infer it from the run's UniProt entry names. Checked for shape only - g:Profiler holds the list,
+    /// and it grows.
     /// </summary>
-    private static string? OrganismFrom(ParsedOptions opts)
+    private static string? OrganismFrom(ParsedOptions opts, string flag = "--organism")
     {
-        var organism = opts.GetSingleOrNull("--organism")?.Trim();
+        var organism = opts.GetSingleOrNull(flag)?.Trim();
         if (organism is null)
             return null;
         // ParseOptions records a value-taking option given with no value as "true", which passes the
         // shape check below and would be sent to g:Profiler as an organism.
         if (organism == "true")
-            throw new ArgumentException("--organism needs a g:Profiler organism id, such as mmusculus.");
+            throw new ArgumentException($"{flag} needs a g:Profiler organism id, such as "
+                + (flag == "--organism" ? "mmusculus." : "hsapiens."));
         // Letters, digits and underscores: strain-level ids carry digits, and a stray space, capital or
         // punctuation is the typo this guards against.
         if (organism.Length == 0 || !organism.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '_'))
             throw new ArgumentException(
-                $"--organism wants a g:Profiler organism id - lower-case letters, digits and underscores, "
+                $"{flag} wants a g:Profiler organism id - lower-case letters, digits and underscores, "
                 + $"such as hsapiens or mmusculus - not '{organism}'.");
         return organism;
     }
@@ -1483,8 +1488,18 @@ public static partial class Program
                                    separate (default): enrich the hits higher in B and those lower
                                    in B as two lists, so each term says which way its genes moved.
                                    pooled: one list of every hit
-            --organism ID          g:Profiler organism, e.g. hsapiens, mmusculus, rnorvegicus
-                                   (default: inferred from the UniProt entry names, e.g. _MOUSE)
+            --organism ID          g:Profiler organism, e.g. hsapiens, mmusculus, nvison
+                                   (default: inferred from the UniProt entry names, e.g. _MOUSE).
+                                   A run whose species is unknown or not mapped to a g:Profiler
+                                   organism is NOT queried as human: enrichment is skipped, with
+                                   the reason. Proteins with no gene symbol are submitted by their
+                                   UniProt accession
+            --enrichment-orthologs ID
+                                   Map every tested protein to its orthologs in organism ID
+                                   (usually hsapiens) with g:Profiler's g:Orth and enrich there,
+                                   hits and background alike - for a species whose own annotation
+                                   is thin. The report says how many proteins had an ortholog;
+                                   the rest are left out
 
         EXAMPLES:
             # Disease against control, protein level, default moderated t
