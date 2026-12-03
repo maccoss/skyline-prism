@@ -1,0 +1,106 @@
+name: Check out pwiz
+description: >
+  Sparse-checkout the parts of ProteoWizard/pwiz master that the instrument-file reader builds from,
+  and export PWIZ_DIR (the repository root), for any job that needs the reader. One copy, because
+  the commit below is a PIN and three copies of a pin drift - a tagged release would then contain
+  something other than what CI tested.
+
+outputs:
+  directory:
+    description: Absolute path to the root of the pwiz checkout, in a form MSBuild can resolve.
+    value: ${{ steps.checkout.outputs.directory }}
+
+runs:
+  using: composite
+  steps:
+    # The reader builds from pwiz's .NET 10 core. It was developed on a separate branch
+    # (ProteoWizard/pwiz#4619) and merged into master in October 2026, where it is the pwiz/ tree
+    # itself. It has no package feed, which is why this is a source checkout pinned to a master
+    # commit rather than a PackageReference.
+    #
+    # Sparse and blob-filtered: a full checkout of master is ~1.8 GB, almost all of it Skyline,
+    # BiblioSpec and vendor test data; the set below is ~21 MB.
+    #
+    # TEMPORARY, with a specific exit condition: when pwiz formally releases a .NET 10 build,
+    # PRISM should resolve these assemblies from an installed Skyline or Skyline-daily rather than
+    # carrying its own copy - PRISM is a Skyline external tool, so Skyline is already there. The
+    # merge into master does not meet that condition: a master commit is not a formal release, and
+    # it says nothing about what an installed Skyline carries. Until BOTH hold (a released .NET 10
+    # pwiz, and it being resolvable from the installation), every PRISM release has to package the
+    # reader itself. When they do, this action, the few MB it adds to each artifact, and the
+    # vendor-SDK redistribution all go away together.
+    - id: checkout
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        # Bump deliberately, in this one place, and rebuild the reader against the new commit
+        # before merging: a tagged PRISM release has to keep containing what it was tested against,
+        # and master moves daily. A master commit, not a branch name, is what makes this a pin.
+        PWIZ_COMMIT: e0e1b9e4aa7ebf2291f53ff4daa2edde834bc19a
+      run: |
+        set -euo pipefail
+        if [ -f pwiz/pwiz/data/msdata/MsData.csproj ]; then
+          echo "pwiz already checked out for this job."
+        else
+          mkdir -p pwiz && cd pwiz
+          git init -q .
+          # pwiz's test data has paths past MAX_PATH. It is excluded below, but keep this so that
+          # widening the set cannot bring back "Filename too long" and silently missing files.
+          git config core.longpaths true
+          git remote add origin https://github.com/ProteoWizard/pwiz.git
+          # Sparse set determined by building against it, not by reading the layout, and each entry
+          # checked by building without it (every one fails the build):
+          #   root files        global.json, Directory.Build.props/.targets, .editorconfig
+          #   build/            PwizVersion.targets, imported by the root Directory.Build.targets
+          #   pwiz/             the C# core, minus test projects (test/) and fixtures (*.data/), and
+          #                     minus every vendor reader but Thermo and Waters (Thermo references
+          #                     Analysis, which references Waters). The PSI-MS, unimod and unit
+          #                     CVs are embedded from pwiz/data/common.
+          #   libraries/        7za.exe (Windows) and 7zz (Linux) unpack the vendor archives
+          #   vendor-archives/  the license-gated Thermo and Waters SDKs
+          #   pwiz_tools/Shared/Lib/  PwizTargetPlatform.props/.targets and Parquet/, which the
+          #                     root Directory.Build.props/.targets import unconditionally
+          # Adding Bruker to SkylinePrism.Pwiz means adding its reader and its archive(s) here too.
+          #
+          # Non-cone patterns, so single files and exclusions can be named. Read from stdin rather
+          # than passed as arguments: on Windows Git Bash rewrites a leading-slash argument into a
+          # path under the Git install ("/build/" -> "C:/Program Files/Git/build/"), which matches
+          # nothing and leaves an empty checkout.
+          git sparse-checkout set --no-cone --stdin <<'PATTERNS'
+        /*
+        !/*/
+        /build/
+        /pwiz/
+        !/pwiz/data/vendor_readers/*/
+        /pwiz/data/vendor_readers/Thermo/
+        /pwiz/data/vendor_readers/Waters/
+        !test/
+        !*.data/
+        /libraries/7za.exe
+        /libraries/7zz
+        /vendor-archives/vendor_api_Thermo.7z
+        /vendor-archives/vendor_api_Waters.7z
+        /pwiz_tools/Shared/Lib/PwizTargetPlatform.props
+        /pwiz_tools/Shared/Lib/PwizTargetPlatform.targets
+        /pwiz_tools/Shared/Lib/Parquet/
+        PATTERNS
+          # Fetching the SHA itself, rather than a branch tip, is what makes this a pin.
+          git fetch -q --filter=blob:none --depth 1 origin "$PWIZ_COMMIT"
+          git checkout -q FETCH_HEAD
+          cd ..
+        fi
+
+        # MSBuild has to be able to resolve this path, and the consuming step may be pwsh. On
+        # Windows, Git Bash's pwd prints "/d/a/_temp/pwiz", which MSBuild cannot resolve - that
+        # exact mistake shipped in dotnet-v26.24.0's first attempt, reporting "No pwiz-sharp
+        # checkout" for a checkout that was there. pwd -W prints the Windows form; it does not
+        # exist on Linux or macOS, where pwd is already right.
+        cd pwiz
+        if [ "${RUNNER_OS:-}" = "Windows" ]; then
+          dir="$(pwd -W)"
+        else
+          dir="$(pwd)"
+        fi
+        echo "PWIZ_DIR=$dir" >> "$GITHUB_ENV"
+        echo "directory=$dir" >> "$GITHUB_OUTPUT"
+        du -sh .

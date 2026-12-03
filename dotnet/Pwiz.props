@@ -1,31 +1,38 @@
 <Project>
 
   <!--
-    Where pwiz-sharp is, and whether this build has it.
+    Where the ProteoWizard checkout is, and whether this build has it.
 
-    pwiz-sharp is the .NET port of the ProteoWizard core (ProteoWizard/pwiz PR #4619, still an
-    open draft). It has no package feed and is far too large to vendor, so the reference is
-    OPTIONAL and points at an external checkout. When the checkout is absent SkylinePrism.Pwiz
-    still compiles - the reader is dropped and nothing registers itself - so a plain
-    `dotnet build` with no pwiz anywhere keeps working and every other part of PRISM is
-    unaffected. That is the shape MARS uses, and the shape pwiz's own vendor projects use for
-    their SDKs (NO_VENDOR_SUPPORT).
+    The reader is built from pwiz's .NET 10 core - the port that was developed as the separate
+    pwiz-sharp/ tree of ProteoWizard/pwiz PR #4619 and merged into pwiz master in October 2026,
+    where it IS the pwiz/ tree. It has no package feed and is far too large to vendor, so the
+    reference is OPTIONAL and points at an external checkout of ProteoWizard/pwiz. When the
+    checkout is absent SkylinePrism.Pwiz still compiles - the reader is dropped and nothing
+    registers itself - so a plain `dotnet build` with no pwiz anywhere keeps working and every
+    other part of PRISM is unaffected. That is the shape MARS uses, and the shape pwiz's own
+    vendor projects use for their SDKs (NO_VENDOR_SUPPORT).
 
-    Point it somewhere else with:
+    PwizDir is the ROOT of the pwiz repository - the directory holding its global.json,
+    Directory.Build.props and pwiz/. Point it somewhere else with:
 
-        dotnet build -p:PwizSharpDir=<path-to>/pwiz/pwiz-sharp
+        dotnet build -p:PwizDir=<path-to>/pwiz
+
+    PwizSharpDir is the old name. It is still read when PwizDir is not given, but it used to name
+    the pwiz-sharp/ subfolder of the PR branch, which master does not have, so an old value finds
+    no reader; SkylinePrism.Pwiz warns when it is set. Pass PwizDir.
 
     Vendor SDKs are license-gated. Without -p:IAgreeToVendorLicenses=true the archives are not
     extracted and the readers compile to something that recognizes a .raw but refuses to read
     it, which PRISM reports as an unreadable file rather than as missing signal.
   -->
   <PropertyGroup>
+    <PwizDir Condition="'$(PwizDir)' == ''">$(PwizSharpDir)</PwizDir>
     <!-- Default to a sibling organization checkout: three levels up from dotnet/ is the
          directory holding the org folders, so skyline-prism/ and ProteoWizard/ sit side by side. -->
-    <PwizSharpDir Condition="'$(PwizSharpDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\ProteoWizard\pwiz\pwiz-sharp</PwizSharpDir>
-    <PwizMsDataProject>$(PwizSharpDir)\pwiz\src\MsData\MsData.csproj</PwizMsDataProject>
-    <PwizThermoProject>$(PwizSharpDir)\pwiz\src\Vendor\Thermo\Thermo.csproj</PwizThermoProject>
-    <PwizBrukerProject>$(PwizSharpDir)\pwiz\src\Vendor\Bruker\Bruker.csproj</PwizBrukerProject>
+    <PwizDir Condition="'$(PwizDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\ProteoWizard\pwiz</PwizDir>
+    <PwizMsDataProject>$(PwizDir)\pwiz\data\msdata\MsData.csproj</PwizMsDataProject>
+    <PwizThermoProject>$(PwizDir)\pwiz\data\vendor_readers\Thermo\Thermo.csproj</PwizThermoProject>
+    <PwizBrukerProject>$(PwizDir)\pwiz\data\vendor_readers\Bruker\Bruker.csproj</PwizBrukerProject>
 
     <PwizAvailable Condition="Exists('$(PwizMsDataProject)')">true</PwizAvailable>
     <PwizAvailable Condition="'$(PwizAvailable)' == ''">false</PwizAvailable>

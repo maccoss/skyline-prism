@@ -450,8 +450,9 @@ dotnet test --filter "FullyQualifiedName~QcReportTests.MedianCv_MatchesHandCompu
 > dotnet build src/SkylinePrism.Pwiz/SkylinePrism.Pwiz.csproj -p:PrismWithPwiz=true -p:IAgreeToVendorLicenses=true
 > ```
 >
-> Expect 0 warnings from PRISM's own files. pwiz-sharp itself brings 58 of its own; those are not ours
-> and are why the reference is off by default.
+> Pass `-p:PwizDir=<root of a ProteoWizard/pwiz master checkout>` if it is not cloned to
+> `../../ProteoWizard/pwiz` from this repository. Expect 0 warnings in total: pwiz master builds
+> warning-free (it treats its own warnings as errors), so any warning is PRISM's.
 
 ### Documentation Updates
 

@@ -48,22 +48,22 @@ jobs:
 
       # The instrument-file reader. build/package.proj REFUSES to package without it, rather than
       # shipping a zip that silently cannot open a .raw.
-      - name: Check out pwiz-sharp
-        uses: ./.github/actions/checkout-pwiz-sharp
+      - name: Check out pwiz
+        uses: ./.github/actions/checkout-pwiz
 
       # Assert the path in the form the PACKAGING step will see it, not the form bash sees. A bash
       # test would have passed on the broken POSIX path above; this is the check that catches it, in
       # the step that owns the mistake rather than several minutes later in MSBuild.
-      - name: Verify pwiz-sharp is reachable from Windows
+      - name: Verify pwiz is reachable from Windows
         run: |
-          $proj = Join-Path $env:PWIZ_SHARP_DIR 'pwiz/src/MsData/MsData.csproj'
+          $proj = Join-Path $env:PWIZ_DIR 'pwiz/data/msdata/MsData.csproj'
           if (-not (Test-Path $proj)) {
-            Write-Error "PWIZ_SHARP_DIR=$env:PWIZ_SHARP_DIR is not resolvable from Windows (looked for $proj). The checkout step must export a Windows path - use 'pwd -W', not 'pwd'."
+            Write-Error "PWIZ_DIR=$env:PWIZ_DIR is not resolvable from Windows (looked for $proj). The checkout step must export a Windows path - use 'pwd -W', not 'pwd'."
             exit 1
           }
-          Write-Host "pwiz-sharp OK: $proj"
+          Write-Host "pwiz OK: $proj"
 
-      # IAgreeToVendorLicenses extracts the Thermo and Bruker SDKs, which are then redistributed
+      # IAgreeToVendorLicenses extracts the Thermo and Waters SDKs, which are then redistributed
       # inside SkylinePrism.zip. That is the same thing Skyline and ProteoWizard's own releases do,
       # and it is what makes the tool able to open a vendor file at all - but it IS a
       # redistribution, so it is stated here rather than buried in a property default.
@@ -71,7 +71,7 @@ jobs:
         run: >
           dotnet msbuild build/package.proj
           /p:Configuration=Release
-          /p:PwizSharpDir="${{ env.PWIZ_SHARP_DIR }}"
+          /p:PwizDir="${{ env.PWIZ_DIR }}"
           /p:IAgreeToVendorLicenses=true
 
       # Before it is uploaded, not after. The manifest, the Tool Store logo and the reader are
@@ -126,14 +126,14 @@ jobs:
       # Every CLI carries the reader. Without it `prism ion-accounting` cannot run at all, and that
       # is the documented way to measure acquired ions - so a CLI without one answers "this build
       # has no instrument-file reader" to the very command the docs tell people to type.
-      - name: Check out pwiz-sharp
-        uses: ./.github/actions/checkout-pwiz-sharp
+      - name: Check out pwiz
+        uses: ./.github/actions/checkout-pwiz
 
       - name: Publish prism (${{ matrix.rid }})
         run: >
           dotnet publish src/SkylinePrism.Cli/SkylinePrism.Cli.csproj
           -c Release -r ${{ matrix.rid }} --self-contained false -p:PublishSingleFile=false
-          -p:PrismWithPwiz=true -p:PwizSharpDir="$PWIZ_SHARP_DIR"
+          -p:PrismWithPwiz=true -p:PwizDir="$PWIZ_DIR"
           -p:IAgreeToVendorLicenses=true
           -o dist/prism-${{ matrix.rid }}
         shell: bash

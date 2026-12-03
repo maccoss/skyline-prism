@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Threading;
 using Pwiz.Data.Common.Cv;
 using Pwiz.Data.Common.Params;
@@ -208,10 +207,10 @@ public sealed partial class PwizMs2SignalReader
 
             var mzArray = spectrum.GetMZArray();
             var intensityArray = spectrum.GetIntensityArray();
-            var mz = mzArray is null ? default : CollectionsMarshal.AsSpan(mzArray.Data);
+            var mz = mzArray is null ? default : mzArray.Data.AsSpan();
             var intensity = intensityArray is null
                 ? default
-                : CollectionsMarshal.AsSpan(intensityArray.Data);
+                : intensityArray.Data.AsSpan();
 
             if (mz.Length != intensity.Length)
             {

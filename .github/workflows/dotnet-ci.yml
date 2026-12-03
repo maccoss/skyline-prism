@@ -101,8 +101,8 @@ jobs:
             || echo "apt-get update reported errors; continuing - the install below is the real check"
           sudo apt-get install -y libfontconfig1 libfreetype6
 
-      - name: Check out pwiz-sharp
-        uses: ./.github/actions/checkout-pwiz-sharp
+      - name: Check out pwiz
+        uses: ./.github/actions/checkout-pwiz
 
       - name: Publish every release target with the reader
         shell: bash
@@ -112,7 +112,7 @@ jobs:
             echo "--- $rid"
             dotnet publish src/SkylinePrism.Cli/SkylinePrism.Cli.csproj \
               -c Release -r "$rid" --self-contained false -p:PublishSingleFile=false \
-              -p:PrismWithPwiz=true -p:PwizSharpDir="$PWIZ_SHARP_DIR" \
+              -p:PrismWithPwiz=true -p:PwizDir="$PWIZ_DIR" \
               -p:IAgreeToVendorLicenses=true \
               -o "dist/$rid" --nologo -v q
             for dll in SkylinePrism.Pwiz.dll Pwiz.Data.MsData.dll Pwiz.Vendor.Thermo.dll; do
@@ -202,9 +202,10 @@ jobs:
         run: dotnet build SkylinePrism.sln --configuration Release
 
       # Packaged WITHOUT the instrument-file reader on purpose. This job proves the zip builds,
-      # extracts and launches; it is not published. Cloning pwiz-sharp here would add ~270 MB and a
-      # vendor-SDK extraction to every push, for a check the release job already makes - it does the
-      # real checkout and build/package.proj refuses to package without one.
+      # extracts and launches; it is not published. Checking out pwiz here would add a clone, a build
+      # of the pwiz core and a vendor-SDK extraction to every push, for a check the release job
+      # already makes - it does the real checkout and build/package.proj refuses to package without
+      # one.
       #
       # The consequence is stated rather than hidden: the CI artifact below cannot read a raw file
       # and reports acquired MS2 signal as unknown. Do not hand it to a user as a release build.
