@@ -52,7 +52,7 @@ runs:
           # checked by building without it (every one fails the build):
           #   root files        global.json, Directory.Build.props/.targets, .editorconfig
           #   build/            PwizVersion.targets, imported by the root Directory.Build.targets
-          #   pwiz/             the C# core, minus test projects (test/) and fixtures (*.data/), and
+          #   pwiz/             the C# core, minus test projects (pwiz/**/test/) and fixtures (pwiz/**/*.data/), and
           #                     minus every vendor reader but Thermo and Waters (Thermo references
           #                     Analysis, which references Waters). The PSI-MS, unimod and unit
           #                     CVs are embedded from pwiz/data/common.
@@ -74,8 +74,8 @@ runs:
         !/pwiz/data/vendor_readers/*/
         /pwiz/data/vendor_readers/Thermo/
         /pwiz/data/vendor_readers/Waters/
-        !test/
-        !*.data/
+        !/pwiz/**/test/
+        !/pwiz/**/*.data/
         /libraries/7za.exe
         /libraries/7zz
         /vendor-archives/vendor_api_Thermo.7z

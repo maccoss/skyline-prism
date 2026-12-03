@@ -16,10 +16,14 @@ namespace SkylinePrism.Tests.RawData;
 /// normal rather than a gap.</para>
 ///
 /// <para>Everything here goes through <see cref="Ms2SignalReaders"/> rather than naming the concrete
-/// reader. That is not stylistic: a build without pwiz-sharp does not compile that type at all, so a
+/// reader. That is not stylistic: a build without pwiz does not compile that type at all, so a
 /// direct reference here would stop the whole test project building in exactly the configuration the
 /// cross-platform CLI ships.</para>
+/// <para>In the "IonAccountingRun" collection because it registers the real reader in the shared
+/// static registry: run in parallel with the tests that assume no reader is registered, it made
+/// one of them fail intermittently in a build with the reader.</para>
 /// </summary>
+[Collection("IonAccountingRun")]
 public class PwizMs2SignalReaderTests
 {
     private const string FileVar = "PRISM_MS2_RAW_FILE";
