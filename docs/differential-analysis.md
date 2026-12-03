@@ -751,11 +751,15 @@ The report contains:
   report says so, and records `command_unavailable:` with the reason, in place of a command that
   would quietly select a different contrast;
 - **differential abundance** - the volcano and a ranked hit table;
-- **detection frequency** - the peptide on/off test, for a two-group contrast, chosen exactly as the
-  Detection pane chooses it (`DetectionAnalysis` in Core serves both): the Firth-penalized GLM when
-  covariates are set, McNemar's exact test over the matched subjects when the design is paired, and
-  Fisher exact otherwise. The section names the test, and a paired design that had to run unpaired
-  says why;
+- **detection frequency, only when asked for** (`--detection`, or the **Detection** box beside the
+  pane's Quant report button; off by default - see "Detection is off by default" below) - the peptide
+  on/off test, for a two-group contrast, chosen exactly as the Detection pane chooses it
+  (`DetectionAnalysis` in Core serves both): the Firth-penalized GLM when covariates are set,
+  McNemar's exact test over the matched subjects when the design is paired, and Fisher exact
+  otherwise. The section names the test, and a paired design that had to run unpaired says why. When
+  it did not run, the section says why instead, and `quant_parameters` records
+  `detection: enabled: false` with a `not_run:` reason. The recorded command carries `--detection`
+  only when the test ran;
 - **functional enrichment** - the g:Profiler bars and terms, one block for the hits higher in B and
   one for those lower (or a single block when pooled), with the organism queried and how it was
   chosen, when the network is reachable and there are significant genes. `enrichment_terms.csv`
@@ -896,6 +900,31 @@ trend log2fc is the change across the observed span; divide by the span to compa
 toolkit's per-unit slope.
 
 ## Detection (peptide on/off)
+
+### Detection is off by default
+
+The quant report runs the detection test only when asked: `prism differential --report --detection`,
+or the **Detection** box beside the pane's **Quant report...** button. The test is unchanged; it
+moved out of the default because on ordinary data it does not earn its place.
+
+- **On ordinary proteins it repeats the abundance test.** A peptide drops below detection in one
+  group mostly because its protein is less abundant there, which the moderated t on the protein
+  already measures, with far more information than a detected/not-detected call. On the mink plasma
+  EV data, the top detection peptides all belonged to proteins the moderated t had already called.
+- **It cannot reach significance at the scale it is run at.** It tests every peptide - about 60,000
+  on that run - with Fisher's exact test at about 12 vs 12 samples. A peptide seen in every sample
+  of one arm and none of the other reaches p = 7.4e-7, the smallest that design allows, which
+  Benjamini-Hochberg over 60,000 tests raises to about 0.04. Only perfect separation can survive, and
+  nothing short of it does: one sample out of place gives p = 9.6e-6 and, even ranked first, an
+  adjusted p of about 0.6.
+- **It is for features that are genuinely on or off**, where abundance is the wrong question: a
+  cryptic-exon peptide that exists only where splicing failed, a variant peptide present only in
+  carriers. Ask for it there.
+
+When it does not run, the report's Detection section and `quant_parameters` (`detection: enabled:
+false`, `not_run:`) say why, so a reader knows it was not run rather than that it found nothing. It
+never runs under a trend or an interaction (no two groups to compare on detection); `--detection`
+there is refused. The pane's own Detection view is separate and runs whenever it is opened.
 
 The Detection view tests whether a peptide is observed at different rates between the groups. With
 no covariates that is Fisher's exact test, pinned to `scipy.stats.fisher_exact`. With covariates it

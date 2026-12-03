@@ -76,7 +76,7 @@ public sealed class QuantReportInputs
 /// <c>qc_report.html</c>. It shares the QC report's Analysis Information header (via
 /// <see cref="QcReport.AppendRunInfo"/>, read from the run's <c>parameters.json</c>), records the quant
 /// analysis parameters as a table and re-runnable YAML, and renders a section per requested view
-/// (Differential, Detection, Enrichment, Markers) with embedded plots. Alongside it, the same result
+/// (Differential, Detection when asked for, Enrichment, Markers) with embedded plots. Alongside it, the same result
 /// tables are written as CSVs under a <c>quant/</c> folder, the way the pipeline writes its own outputs.
 /// </summary>
 public static class QuantReport
@@ -158,7 +158,7 @@ public static class QuantReport
         if (inputs.Detection is null && inputs.DetectionNotRun is { } notRun)
         {
             sb.Append("<div class=\"section-header\">Detection frequency</div>");
-            sb.Append("<p class=\"note\">Not run. ").Append(HtmlEncode(notRun)).Append("</p>");
+            sb.Append("<p class=\"note\">").Append(HtmlEncode(notRun)).Append("</p>");
         }
         else if (inputs.Detection is { } det)
         {

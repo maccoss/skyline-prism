@@ -382,6 +382,7 @@ public static partial class Program
             EnrichmentPooled = Enrichment.ParseDirectionToken(opts.GetSingleOrNull("--enrichment-direction")),
             Organism = OrganismFrom(opts),
             Restrictions = ParseRestrictions(opts),
+            RunDetection = opts.GetSingleOrNull("--detection") is not null,
         });
 
         Console.WriteLine($"Quant report written to: {report.HtmlPath}");
@@ -478,11 +479,19 @@ public static partial class Program
             // and a typo would leave a results file behind a command that failed.
             Enrichment.ParseDirectionToken(opts.GetSingleOrNull("--enrichment-direction"));
             OrganismFrom(opts);
+            // Refused rather than ignored where it cannot run: a command asking for a detection test
+            // would otherwise read as if its report held one.
+            if (opts.GetSingleOrNull("--detection") is not null
+                && (opts.GetSingleOrNull("--design") ?? string.Empty).ToLowerInvariant()
+                    is "trend" or "trend-within-subject" or "trend-repeated" or "interaction")
+                throw new ArgumentException(
+                    "--detection compares two groups; it does not apply to a trend or an interaction design.");
             return;
         }
         if (opts.GetList("--markers").Count > 0)
             throw new ArgumentException("--markers needs --report.");
-        foreach (var flag in new[] { "--markers-group-by", "--no-enrichment", "--enrichment-direction", "--organism" })
+        foreach (var flag in new[] { "--markers-group-by", "--no-enrichment", "--enrichment-direction", "--organism",
+                     "--detection" })
             if (opts.GetSingleOrNull(flag) is not null)
                 throw new ArgumentException($"{flag} needs --report.");
     }
@@ -1455,11 +1464,17 @@ public static partial class Program
         Quant report:
             --report               Also write the quant report - quant_report.html and its CSVs,
                                    under <output-dir>/quant/ - exactly as the Differential pane's
-                                   Quant report button does: this contrast's volcano and hits, the
-                                   detection test the design calls for (Fisher; McNemar when paired;
-                                   the Firth GLM when adjusted), g:Profiler enrichment, and any
-                                   marker panels. A view that cannot run is skipped and printed with
-                                   the reason; it never stops the report
+                                   Quant report button does: this contrast's volcano and hits,
+                                   g:Profiler enrichment, any marker panels and, with --detection,
+                                   the detection test. A view that cannot run is skipped and printed
+                                   with the reason; it never stops the report
+            --detection            Also run the peptide on/off detection test the design calls for
+                                   (Fisher; McNemar when paired; the Firth GLM when adjusted), on
+                                   DetectionQValue < 0.01. Off by default: on ordinary proteins it
+                                   repeats the abundance test, and at a dozen samples per arm over
+                                   tens of thousands of peptides the correction leaves almost
+                                   nothing. It is for features that are genuinely on or off, such
+                                   as cryptic-exon peptides. Two-arm designs only
             --markers PANEL...     Marker panels to include: your saved lists and the shipped ones,
                                    e.g. "EV markers (core)". Repeat, space- or comma-separate
             --markers-group-by COL Column to group the panels by (default: --group-by)

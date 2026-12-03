@@ -56,6 +56,8 @@ public sealed record QuantContrast(
 /// <param name="Subject">The subject column, for a design that reads one (paired, blocked, trend within subject).</param>
 /// <param name="BlockCorrelation">The intra-subject correlation a blocked contrast was fitted at.</param>
 /// <param name="EnrichmentOrganism">The g:Profiler organism enrichment queried (or would query), e.g. <c>mmusculus</c>.</param>
+/// <param name="DetectionNotRun">Why the detection test did not run - not asked for, not applicable to
+/// the design, or no merged_data - when it did not.</param>
 public sealed record QuantConfig(
     string Level,
     QuantContrast Contrast,
@@ -79,7 +81,8 @@ public sealed record QuantConfig(
     IReadOnlyList<string>? CovariateTypes = null,
     string? Subject = null,
     double? BlockCorrelation = null,
-    string? EnrichmentOrganism = null)
+    string? EnrichmentOrganism = null,
+    string? DetectionNotRun = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -146,6 +149,8 @@ public sealed record QuantConfig(
         sb.Append("  enabled: ").Append(DetectionEnabled ? "true" : "false").Append('\n');
         if (DetectionTest is not null)
             sb.Append("  test: ").Append(Yaml(DetectionTest)).Append('\n');
+        if (DetectionNotRun is not null)
+            sb.Append("  not_run: ").Append(Yaml(DetectionNotRun)).Append('\n');
         sb.Append("  q_threshold: ").Append(DetectionQ.ToString("0.####", inv)).Append('\n');
         sb.Append("enrichment:\n");
         sb.Append("  enabled: ").Append(EnrichmentEnabled ? "true" : "false").Append('\n');

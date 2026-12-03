@@ -483,6 +483,13 @@ public class CliIntegrationTests
         "--enrichment-direction", "pooled")]
     [InlineData("--organism needs --report", "-g", "sample_type", "-a", "qc", "-b", "experimental",
         "--organism", "mmusculus")]
+    [InlineData("--detection needs --report", "-g", "sample_type", "-a", "qc", "-b", "experimental",
+        "--detection")]
+    // A detection test on a design with no two groups to compare would read as if the report held one.
+    [InlineData("--detection compares two groups", "--design", "trend", "--trend-over", "batch",
+        "--report", "--detection")]
+    [InlineData("--detection compares two groups", "--design", "interaction", "-g", "sample_type",
+        "-a", "qc", "-b", "experimental", "--trend-over", "batch", "--report", "--detection")]
     // Bad values are refused before differential.csv is written, not when the report is.
     [InlineData("--enrichment-direction must be separate or pooled", "-g", "sample_type", "-a", "qc",
         "-b", "experimental", "--report", "--enrichment-direction", "up")]
@@ -547,7 +554,7 @@ public class CliIntegrationTests
             var custom = Path.Combine(outDir, "elsewhere", "my_contrast.csv");
 
             var (code, output) = Invoke("differential", "-d", outDir, "-g", "sample_type", "-a", "qc",
-                "-b", "experimental", "-o", custom, "--report", "--no-enrichment",
+                "-b", "experimental", "-o", custom, "--report", "--no-enrichment", "--detection",
                 "--markers", "EV markers (core)");
 
             Assert.Equal(0, code);
@@ -745,6 +752,7 @@ public class CliIntegrationTests
                 BLevels = new[] { "AD" },
                 MarkerPanels = new[] { panel },
                 MarkerGroupBy = "sample_type",
+                RunDetection = true,
             };
             var guiReport = QuantAnalysis.Run(request);
             var guiDir = Path.Combine(outDir, "quant_gui");

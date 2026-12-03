@@ -152,6 +152,9 @@ public static class QuantCommand
             args.AddRange(new[] { "--min-per-group", o.MinPerGroup.ToString(inv) });
 
         args.Add("--report");
+        // Only where it ran: a design it does not apply to refuses the flag.
+        if (request.RunDetection && !o.Design.UsesAxis())
+            args.Add("--detection");
         // Only when the panels could be grouped - which is when the report has a marker section at all.
         // A trend with no marker column wrote none, and --markers on a trend without one is refused.
         var markerColumn = request.MarkerGroupBy ?? (isTrend ? null : request.GroupBy);

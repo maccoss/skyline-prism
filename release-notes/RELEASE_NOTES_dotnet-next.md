@@ -34,3 +34,14 @@ as the GitHub Release description and fails if it is missing.
 ## Performance
 
 ## Breaking Changes
+
+- **The quant report's detection test is now off unless asked for.** `prism differential --report
+  --detection`, or the new **Detection** box beside the pane's Quant report button, runs it as before
+  (Fisher, McNemar when paired, the Firth GLM when adjusted, on DetectionQValue < 0.01). Without it the
+  report's Detection section, the console and `quant_parameters` (`detection: enabled: false` with a
+  `not_run:` reason) say it was not run, and the recorded command does not ask for it. On ordinary
+  proteins the test repeated the abundance test - on the mink plasma EV data its top peptides all
+  belonged to proteins the moderated t had already called - and over about 60,000 peptides at 12 vs 12
+  samples Benjamini-Hochberg leaves only perfectly separated peptides. It is for genuinely on/off
+  features such as cryptic-exon peptides. See "Detection is off by default" in
+  `docs/differential-analysis.md`.

@@ -111,6 +111,20 @@ public sealed class QuantRequest
 
     /// <summary>A detection matrix already loaded for <see cref="OutputDir"/>, to reuse rather than re-read merged_data.</summary>
     public DetectionMatrixData? CachedDetection { get; init; }
+
+    /// <summary>
+    /// Run the detection test (peptide on/off: Fisher, McNemar or the Firth GLM on
+    /// DetectionQValue &lt; <see cref="QuantAnalysis.DetectionQ"/>). Off by default - the CLI's
+    /// <c>--detection</c>, the pane's Detection box - and the report says it was not run.
+    /// </summary>
+    /// <remarks>
+    /// Off because on ordinary proteins it answers the abundance test's question again, less well: a
+    /// peptide that drops below detection in one group is usually one whose protein the moderated t
+    /// already calls, and with tens of thousands of peptides tested by Fisher at a dozen samples per
+    /// arm, the correction leaves essentially nothing. It is for features that are genuinely on or off
+    /// - a cryptic-exon peptide that exists only where splicing failed - and is asked for there.
+    /// </remarks>
+    public bool RunDetection { get; init; }
 }
 
 /// <summary>What <see cref="QuantAnalysis.Run"/> produced.</summary>
@@ -277,6 +291,12 @@ public static class QuantAnalysis
     public static bool SubjectRecorded(DifferentialOptions options) =>
         options.Design.UsesSubjects() || (options.Design.AcceptsSubjects() && options.SubjectLabels is not null);
 
+    /// <summary>Why the detection test did not run when nobody asked for it.</summary>
+    public const string DetectionNotRequested =
+        "Detection not run: it is off unless asked for (--detection, or Detection beside the pane's Quant "
+        + "report button). On ordinary proteins it repeats the abundance test; it is for features that are "
+        + "genuinely on or off.";
+
     /// <summary>What an interaction's effect is called in the hit rule and the plots.</summary>
     public static string InteractionEffectName(string trendOver) =>
         $"difference in log2 change across {trendOver}";
@@ -408,6 +428,11 @@ public static class QuantAnalysis
             detectionNotRun = "Detection skipped: it does not apply to the interaction design - it compares "
                 + "how often a feature is detected in two groups, and has no way to ask whether that "
                 + "changes differently along an axis.";
+        }
+
+        else if (!request.RunDetection)
+        {
+            detectionNotRun = DetectionNotRequested;
         }
 
         if (detectionNotRun is not null)
@@ -544,6 +569,7 @@ public static class QuantAnalysis
             HitRule: rule.Describe(effectName),
             DetectionEnabled: detection is not null,
             DetectionQ: DetectionQ,
+            DetectionNotRun: detectionNotRun,
             EnrichmentEnabled: enrichment is not null,
             EnrichmentSources: Enrichment.Enrichment.DefaultSources,
             EnrichmentDirection: Enrichment.Enrichment.DirectionToken(request.EnrichmentPooled),
