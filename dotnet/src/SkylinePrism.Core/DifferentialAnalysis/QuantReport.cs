@@ -54,6 +54,13 @@ public sealed class QuantReportInputs
 
     /// <summary>The detection test the design called for (<see cref="DetectionAnalysis"/>); null omits the section.</summary>
     public DetectionAnalysisResult? Detection { get; init; }
+
+    /// <summary>
+    /// Why there is no <see cref="Detection"/> result - not requested, not applicable to the design,
+    /// or no merged_data - shown in the report's Detection section, so a reader knows the test was not
+    /// run rather than that it found nothing. Null with no result omits the section.
+    /// </summary>
+    public string? DetectionNotRun { get; init; }
     public IReadOnlyList<EnrichmentTerm>? Enrichment { get; init; }
 
     /// <summary>How <see cref="Enrichment"/> was produced - organism, direction, genes per query - or null.</summary>
@@ -148,7 +155,12 @@ public static class QuantReport
         AppendMessages(sb, "Warnings", res.Warnings);
 
         // --- Detection ---
-        if (inputs.Detection is { } det)
+        if (inputs.Detection is null && inputs.DetectionNotRun is { } notRun)
+        {
+            sb.Append("<div class=\"section-header\">Detection frequency</div>");
+            sb.Append("<p class=\"note\">Not run. ").Append(HtmlEncode(notRun)).Append("</p>");
+        }
+        else if (inputs.Detection is { } det)
         {
             sb.Append("<div class=\"section-header\">Detection frequency</div>");
             // The same test the Detection pane runs for this contrast (DetectionAnalysis chooses it for
@@ -200,12 +212,13 @@ public static class QuantReport
               .Append(run.Background.ToString(Inv)).Append(" genes tested. ")
               .Append(run.Pooled
                   ? "Every hit was submitted as one list, whichever way it moved."
-                  : "Hits higher and lower in " + HtmlEncode(inputs.BLabel) + " were submitted as two lists, so "
+                  : (res.IsInteraction ? "Hits rising faster and slower in " : "Hits higher and lower in ")
+                    + HtmlEncode(inputs.BLabel) + " were submitted as two lists, so "
                     + "each term says which way its genes moved.")
               .Append("</p>");
             foreach (var q in run.Queries)
             {
-                var label = Enrichment.Enrichment.DescribeDirection(q.Direction, inputs.BLabel);
+                var label = Enrichment.Enrichment.DescribeDirection(q.Direction, inputs.BLabel, res.IsInteraction);
                 var mine = run.Terms.Where(t => t.Direction == q.Direction).ToList();
                 sb.Append("<h3>").Append(HtmlEncode(char.ToUpperInvariant(label[0]) + label[1..]))
                   .Append($": {mine.Count} term{(mine.Count == 1 ? "" : "s")} from {q.SignificantGenes} gene{(q.SignificantGenes == 1 ? "" : "s")}</h3>");
@@ -282,6 +295,13 @@ public static class QuantReport
             Kv(sb, "Blocked by subject", blocking);
         Kv(sb, "Multiple testing", DifferentialCsv.CorrectionName(options.Correction));
         Kv(sb, "Hit rule", rule.Describe(effectName));
+        if (res.Interaction is { } axis)
+        {
+            Kv(sb, "Interaction", $"{axis.DescribeRange()}; the effect is (B slope - A slope) x span, the "
+                + "difference between the two arms' modeled changes across that span");
+            Kv(sb, "Sign", axis.SignConvention(QuantAxisLabel(quant.Contrast.GroupA), QuantAxisLabel(quant.Contrast.GroupB)));
+        }
+
         Kv(sb, "Groups", res.IsTrend
             ? $"n = {res.NA}" + (res.NSubjects > 0 ? $" ({res.NSubjects} subjects)" : string.Empty)
             : res.DescribeArms());
@@ -571,6 +591,9 @@ public static class QuantReport
             sb.Append("<li>").Append(HtmlEncode(m)).Append("</li>");
         sb.Append("</ul></div>");
     }
+
+    private static string QuantAxisLabel(IReadOnlyList<string>? levels) =>
+        ContrastArms.Describe(levels ?? Array.Empty<string>());
 
     private static void Kv(StringBuilder sb, string key, string value) =>
         sb.Append("<tr><td>").Append(HtmlEncode(key)).Append("</td><td>")

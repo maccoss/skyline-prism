@@ -148,8 +148,10 @@ public sealed class DifferentialResult
         string variancePrior, IReadOnlyList<string> covariatesUsed, IReadOnlyList<string> messages,
         IReadOnlyList<string> warnings, double trendRange = double.NaN, int nSubjects = 0,
         double priorLevel = double.NaN, double blockCorrelation = double.NaN, int subjectsA = 0,
-        int subjectsB = 0, IReadOnlyList<string>? covariatesAdjusted = null, double dfPooled = double.NaN)
+        int subjectsB = 0, IReadOnlyList<string>? covariatesAdjusted = null, double dfPooled = double.NaN,
+        InteractionAxis? interaction = null)
     {
+        Interaction = interaction;
         DfPooled = double.IsNaN(dfPooled) ? nFeaturesTested * dfResidual : dfPooled;
         CovariatesAdjusted = covariatesAdjusted ?? Array.Empty<string>();
         BlockCorrelation = blockCorrelation;
@@ -338,8 +340,48 @@ public sealed class DifferentialResult
           + $"across {NSubjects} subjects"
         : null;
 
-    /// <summary>Whether this result came from a trend design.</summary>
-    public bool IsTrend => !double.IsNaN(TrendRange);
+    /// <summary>
+    /// Whether this result came from a trend design - a slope with no arms. An interaction has a span
+    /// too (<see cref="TrendRange"/>) but it also has arms, so it is not a trend here.
+    /// </summary>
+    public bool IsTrend => !double.IsNaN(TrendRange) && Interaction is null;
+
+    /// <summary>
+    /// The axis of a <see cref="DifferentialDesign.Interaction"/> contrast and its observed range over
+    /// the samples used; null for every other design.
+    /// </summary>
+    /// <remarks>
+    /// Under an interaction <see cref="DifferentialRow.LogFc"/> is the group-by-axis coefficient times
+    /// <see cref="TrendRange"/> - B's modeled change across the range less A's - and
+    /// <see cref="DifferentialRow.MeanA"/> and <see cref="DifferentialRow.MeanB"/> are each arm's own
+    /// modeled change across it, so <c>MeanB - MeanA = LogFc</c>.
+    /// </remarks>
+    public InteractionAxis? Interaction { get; }
+
+    /// <summary>Whether this result came from a group-by-axis interaction.</summary>
+    public bool IsInteraction => Interaction is not null;
+}
+
+/// <summary>The axis of an interaction contrast, as fitted.</summary>
+/// <param name="Name">The axis (<c>--trend-over</c>) as named.</param>
+/// <param name="Min">The lowest axis value among the samples used.</param>
+/// <param name="Max">The highest; <c>Max - Min</c> is the span the effect is reported across.</param>
+public sealed record InteractionAxis(string Name, double Min, double Max)
+{
+    /// <summary>
+    /// The sign convention, for every place that reports the effect:
+    /// <c>positive = Pregnant rises faster than Pseudopregnant along Days_to_Whelp</c>.
+    /// </summary>
+    public string SignConvention(string aLabel, string bLabel) =>
+        $"positive = {bLabel} rises faster than {aLabel} along {Name}";
+
+    /// <summary>The observed range as one phrase: <c>Days_to_Whelp from -60 to 0 (span 60)</c>.</summary>
+    public string DescribeRange()
+    {
+        var inv = CultureInfo.InvariantCulture;
+        return $"{Name} from {Min.ToString("0.###", inv)} to {Max.ToString("0.###", inv)} "
+            + $"(span {(Max - Min).ToString("0.####", inv)})";
+    }
 }
 
 /// <summary>
@@ -408,6 +450,10 @@ public static class Differential
             throw new ArgumentException(
                 "A linear-trend design has no A and B arms - call Differential.RunTrend with the "
                 + "sample columns and their trend values instead.");
+        if (options.Design == DifferentialDesign.Interaction)
+            throw new ArgumentException(
+                "An interaction design needs the axis values as well as the arms - call "
+                + "Differential.RunInteraction instead.");
 
         var minPerGroup = options.MinPerGroup;
         var covariates = options.Covariates;
@@ -579,6 +625,119 @@ public static class Differential
     }
 
     /// <summary>
+    /// Run a GROUP-BY-AXIS INTERACTION: whether arm B's slope along a numeric axis differs from arm
+    /// A's, the <c>group:x</c> coefficient of <c>log2 ~ 1 + group + x + group:x (+ covariates)</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para><paramref name="xValues"/> and <see cref="DifferentialOptions.SubjectLabels"/> are indexed
+    /// by MATRIX COLUMN, like a metadata column. Samples with no axis value are left out, and - when a
+    /// subject column is given - so are samples with no subject (<see cref="InteractionSamples"/>).</para>
+    /// <para>The design is <c>[1, group:x, group, x, covariates...]</c> with x centered on the samples
+    /// used: the tested column second, as every design here puts it (<see cref="LinearModel.EstimableColumns"/>
+    /// keeps columns left to right). Centering x changes the meaning of the group column - the
+    /// difference at the mean of x rather than at x = 0 - but not the interaction coefficient or its
+    /// standard error, so the test is limma's on the uncentered <c>~ group * x</c>.</para>
+    /// <para>With <see cref="DifferentialOptions.SubjectLabels"/> the samples of a subject are modeled
+    /// as correlated - limma's <c>duplicateCorrelation</c> then <c>lmFit(block =, correlation =)</c> -
+    /// through the same path as <see cref="DifferentialDesign.BlockedBySubject"/>; without, each sample
+    /// is independent and a feature with missing values is fitted on its observed samples.</para>
+    /// <para>The reported effect is the coefficient times the span of x over the samples used, so
+    /// <c>--min-log2fc</c> means a difference in modeled change across the observed range, in log2
+    /// units, as on a trend. Positive means B rises faster than A (A is the reference).</para>
+    /// </remarks>
+    public static DifferentialResult RunInteraction(
+        double[,] exprLog2FeaturesBySamples,
+        IReadOnlyList<string> featureIds,
+        IReadOnlyList<int> groupAColumns,
+        IReadOnlyList<int> groupBColumns,
+        IReadOnlyList<double> xValues,
+        DifferentialOptions options)
+    {
+        if (options.Design != DifferentialDesign.Interaction)
+            throw new ArgumentException("RunInteraction needs the interaction design.");
+        if (options.Test != DifferentialTest.ModeratedT)
+            throw new ArgumentException(
+                "The interaction design needs the moderated t: the simple tests compare two groups and "
+                + "have no way to fit a slope in each.");
+        if (featureIds.Count != exprLog2FeaturesBySamples.GetLength(0))
+            throw new ArgumentException(
+                $"featureIds has {featureIds.Count} entries but the matrix has "
+                + $"{exprLog2FeaturesBySamples.GetLength(0)} features.", nameof(featureIds));
+
+        var nColumns = exprLog2FeaturesBySamples.GetLength(1);
+        var seen = new HashSet<int>();
+        foreach (var c in groupAColumns.Concat(groupBColumns))
+        {
+            if (c < 0 || c >= nColumns)
+                throw new ArgumentException($"Sample column index {c} is out of range.");
+            if (!seen.Add(c))
+                throw new ArgumentException("Groups A and B must be disjoint (a sample is in both).");
+        }
+
+        var selection = InteractionSamples.Resolve(groupAColumns, groupBColumns, xValues, options.SubjectLabels);
+        var messages = new List<string>(selection.Messages);
+        var nA = selection.A.Count;
+        var nB = selection.B.Count;
+        var x = selection.X.ToArray();
+
+        // Each arm needs its own slope: enough samples, and at least two distinct axis values, or its
+        // slope - and so the difference between the slopes - is not estimable at all.
+        var minPerGroup = options.MinPerGroup;
+        var distinctA = x.Take(nA).Distinct().Count();
+        var distinctB = x.Skip(nA).Distinct().Count();
+        if (nA < minPerGroup || nB < minPerGroup || distinctA < 2 || distinctB < 2)
+            throw new ArgumentException(
+                ($"An interaction needs at least {minPerGroup} samples and two distinct axis values in "
+                + $"each arm, to fit a slope in each (A has {nA} samples at {distinctA} value(s), B has "
+                + $"{nB} at {distinctB}). " + string.Join(" ", messages)).TrimEnd());
+
+        var cols = selection.A.Concat(selection.B).ToArray();
+        var group = new double[cols.Length];
+        for (var s = nA; s < cols.Length; s++)
+            group[s] = 1.0;
+        var mean = x.Average();
+        var centered = x.Select(v => v - mean).ToArray();
+
+        var (design, covariatesUsed, designMessages) = InteractionDesign(group, centered, cols, options.Covariates);
+        messages.AddRange(designMessages);
+
+        var axis = new InteractionAxis(options.TrendColumn ?? "x", x.Min(), x.Max());
+        return Moderate(exprLog2FeaturesBySamples, featureIds, cols, design, options,
+            PriorGroups(options, cols, nA, nB), covariatesUsed, messages,
+            nA, nB, trendRange: axis.Max - axis.Min, nSubjects: 0, block: selection.SubjectOf,
+            interaction: axis);
+    }
+
+    /// <summary>
+    /// The interaction design as the run fits it: <c>[1, group:x, group, x, covariates...]</c> over
+    /// the centered axis. The covariates go through the two-arm builder, so nesting in and confounding
+    /// with the groups are handled - and said - exactly as for a two-arm contrast.
+    /// </summary>
+    private static (double[,] Design, List<string> CovariatesUsed, List<string> Messages) InteractionDesign(
+        double[] group, double[] centeredX, int[] cols, IReadOnlyList<Covariate>? covariates)
+    {
+        var (twoArm, covariatesUsed, messages) = BuildDesign(group, "group", cols, covariates);
+        var n = group.Length;
+        var nCovariates = twoArm.GetLength(1) - 2;
+        var design = new double[n, 4 + nCovariates];
+        for (var s = 0; s < n; s++)
+        {
+            design[s, 0] = 1.0;
+            design[s, InteractionColumn] = group[s] * centeredX[s];
+            design[s, 2] = group[s];
+            design[s, ReferenceSlopeColumn] = centeredX[s];
+            for (var c = 0; c < nCovariates; c++)
+                design[s, 4 + c] = twoArm[s, 2 + c];
+        }
+
+        return (design, covariatesUsed, messages);
+    }
+
+    // The interaction design's columns that are read back: the tested one, and arm A's own slope.
+    private const int InteractionColumn = 1;
+    private const int ReferenceSlopeColumn = 3;
+
+    /// <summary>
     /// Fit the shared design, moderate the variances and build the rows. Everything after the
     /// design matrix is the same for every design, so it lives here once.
     /// </summary>
@@ -601,10 +760,14 @@ public static class Differential
         int nB,
         double trendRange,
         int nSubjects,
-        IReadOnlyList<string>? block = null)
+        IReadOnlyList<string>? block = null,
+        InteractionAxis? interaction = null)
     {
         const int coefIdx = 1; // the tested term is always the second design column
-        var isTrend = !double.IsNaN(trendRange);
+        // A span with no interaction is a trend (no arms); an interaction has both.
+        var isTrend = !double.IsNaN(trendRange) && interaction is null;
+        var companionIdx = interaction is null ? -1 : ReferenceSlopeColumn;
+        double[]? slopeA = null;
         var nFeatures = exprLog2FeaturesBySamples.GetLength(0);
         var nSamples = cols.Length;
         var nParams = design.GetLength(1);
@@ -630,7 +793,7 @@ public static class Differential
         var withMissing = 0;
         if (block is null)
         {
-            var fit = LinearModel.FitObserved(exprLog2FeaturesBySamples, cols, design, coefIdx);
+            var fit = LinearModel.FitObserved(exprLog2FeaturesBySamples, cols, design, coefIdx, companionIdx);
             for (var f = 0; f < nFeatures; f++)
                 if (fit.DfResidual[f] > 0 && double.IsFinite(fit.Sigma[f]))
                 {
@@ -644,6 +807,8 @@ public static class Differential
             amean = fitted.Select(f => fit.Amean[f]).ToArray();
             coefficient = fitted.Select(f => fit.Coefficient[f]).ToArray();
             stdevUnscaled = fitted.Select(f => fit.StdevUnscaled[f]).ToArray();
+            if (fit.Companion is { } companion)
+                slopeA = fitted.Select(f => companion[f]).ToArray();
         }
         else
         {
@@ -682,6 +847,8 @@ public static class Differential
             amean = fit.Amean;
             coefficient = Enumerable.Range(0, fitted.Count).Select(i => fit.Coefficients[i, coefIdx]).ToArray();
             stdevUnscaled = Enumerable.Repeat(fit.StdevUnscaled[coefIdx], fitted.Count).ToArray();
+            if (companionIdx >= 0)
+                slopeA = Enumerable.Range(0, fitted.Count).Select(i => fit.Coefficients[i, companionIdx]).ToArray();
         }
 
         if (fitted.Count == 0)
@@ -730,10 +897,17 @@ public static class Differential
             // The reported effect. On a trend the coefficient is log2 per unit of x, so it is
             // scaled to the span actually measured; on a two-arm contrast the span is 1 by
             // construction and this is the coefficient itself.
-            var effect = isTrend ? coef * trendRange : coef;
+            var effect = double.IsNaN(trendRange) ? coef : coef * trendRange;
 
             double meanA, meanB;
-            if (isTrend)
+            if (interaction is not null)
+            {
+                // Each arm's own modeled change across the span: A's slope, and A's plus the
+                // difference. Their difference is the reported effect, as for every other design.
+                meanA = slopeA![i] * trendRange;
+                meanB = meanA + effect;
+            }
+            else if (isTrend)
             {
                 // The fitted line's two ends, centered on the feature's own mean - so their
                 // difference is exactly the reported effect. An intercept-based pair would be the
@@ -773,7 +947,7 @@ public static class Differential
         return new DifferentialResult(ordered, nA, nB, nFeatures, nTested, nSamples - nParams,
             squeezed.DfPrior, variancePrior, covariatesUsed, messages, squeezed.Warnings,
             trendRange, nSubjects, priorLevel, blockCorrelation, subjectsA, subjectsB,
-            DescribeAdjusted(options.Covariates, covariatesUsed), dfPooled);
+            DescribeAdjusted(options.Covariates, covariatesUsed), dfPooled, interaction);
     }
 
     /// <summary>
@@ -840,7 +1014,7 @@ public static class Differential
         if (dc.Degenerate is { } why)
         {
             messages.Add($"The intra-subject correlation was set to 0 because {why}, so this is the "
-                + "ordinary unpaired fit.");
+                + "ordinary fit with every sample independent.");
             return 0.0;
         }
 

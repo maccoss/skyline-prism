@@ -49,13 +49,16 @@ prior** - which is how `proteomics-toolkit` models it too.
 | blocked by subject | moderated t | R `limma::duplicateCorrelation` + `lmFit(block=, correlation=)` + `eBayes` |
 | trend, independent | moderated t | the same composition over `[1, x]` |
 | trend, within subject | moderated t | the same composition over `[1, x, subject dummies]` |
+| group by trend interaction | moderated t | inmoose `lmFit` + `eBayes` on `~ group * x`; with a subject, R `limma::duplicateCorrelation` + `lmFit(block=, correlation=)` + `eBayes` |
 
 Detection (the peptide on/off view) follows the design too: Fisher exact unpaired, McNemar's exact
 test paired (`statsmodels.stats.contingency_tables.mcnemar(exact=True)`), and the Firth-penalized LRT
 when covariates are set — the last being unpaired whatever the design, since a paired adjusted binary
 outcome needs conditional logistic regression, which is not implemented. Under the blocked design
 detection has no counterpart: it runs Fisher (or Firth) on samples and says that its p-values do not
-account for subjects sampled more than once.
+account for subjects sampled more than once. Under the interaction design detection does not
+apply at all: it compares how often a feature is seen in two groups, and has no way to ask whether
+that changes differently along an axis.
 
 Variance priors: **global** (Smyth 2004), **limma-trend** (`trend=TRUE`, the default at peptide
 level), **limma-trend-intensity-n-peptides** (limma-trend plus peptide count, the default at protein
@@ -456,14 +459,72 @@ What it is not:
   trend and the toolkit has no blocked fit. The prior's shape comes from the controls (or design
   groups) as always, and its level and `d0` are calibrated to the GLS residual variances by the same
   step `toolkit_end_to_end.json` pins; the GLS itself is pinned by `blocked.json`.
-- **Two-arm only.** A trend, or time by group with a subject block, is not offered yet; the GLS fit
-  itself takes any design, and `blocked.json`'s `time_by_group` case already pins it on one.
+- **Two-arm only.** A trend with a subject block is not offered. Time by group with a subject block
+  is: the interaction design below, whose GLS is pinned by `blocked.json`'s `time_by_group` case.
 - Samples with no subject are left out and counted. A run where no subject has two samples is the
   unpaired fit, at a correlation of 0, and says so.
 - Each arm needs at least two subjects (`--min-per-group`), however many samples it holds. Between
   subjects the subjects are the replicates, and with one subject per arm the subject indicators are
   the group column itself: `duplicateCorrelation` then answers 0, and the "blocked" fit would be the
   unpaired one under another name. It is refused instead, with each arm's subject count.
+
+### Do two groups change differently? The interaction design
+
+**Group by trend interaction** (`--design interaction`) asks whether two arms change DIFFERENTLY
+along a numeric axis - whether pregnant animals' plasma changes over the days to whelping in a way
+pseudopregnant animals' does not. Each feature is fitted as
+
+```
+log2 ~ 1 + group + x + group:x  (+ any --adjust-for covariates)
+```
+
+with `x` the `--trend-over` axis (any axis a trend takes, including one read out of a text column),
+`group` from `--group-by` with `-a` as the reference arm, and the `group:x` coefficient - the
+difference between the two arms' slopes - tested with the moderated t under any of the priors, then
+corrected as usual.
+
+**The effect is the difference in modeled change across the observed range**: the coefficient times
+the span of `x` over the samples used, in log2 units, exactly as a trend reports a slope. So
+`--min-log2fc 1` means "one arm's modeled change across the range differs from the other's by at
+least two-fold", whatever units the axis is in. **Positive means B rises faster than A** (or falls
+more slowly). `differential.csv`'s first line states the arms, the axis, its endpoints and span, and
+the sign; its `mean_a` and `mean_b` columns are each arm's own modeled change across the span, so
+`mean_b - mean_a = log2fc`, and a feature where only B moves reads that way at a glance. The quant
+report's parameter table carries the same two lines.
+
+**With `--subject`, each subject's samples are modeled as correlated**, exactly as the blocked design
+models them: one consensus correlation from `duplicateCorrelation` on the interaction design, then
+generalized least squares (`lmFit(block=, correlation=)`). That is the design for subjects followed
+along the axis, which is the usual reason to ask this question. Without `--subject` every sample is
+independent and, as everywhere else, a feature with missing values is fitted on its observed samples;
+with it, only features observed in every selected sample are tested, as under the blocked design.
+
+PRISM fits `[1, group:x, group, x, covariates]` with `x` centered on the samples used. Centering
+moves the meaning of the group column (the difference at the mean of `x` rather than at `x = 0`) but
+not the interaction coefficient or its standard error, so the test is limma's on the uncentered
+`~ group * x`, and the goldens fit that uncentered design to prove it:
+
+- `interaction.json` (`generate.py`'s `gen_interaction`): inmoose's `lmFit` and `eBayes`, global and
+  `trend=TRUE`, on complete data and on data with a numeric covariate and scattered missing values.
+  PRISM agrees to 7.5e-14 on t and 8.5e-13 relative on p.
+- `blocked.json`'s `time_by_group` (R limma 3.68.5): the same design blocked by subject. PRISM
+  estimates the correlation itself and agrees to 1.4e-14 on t and 5.7e-14 relative on p.
+
+Each arm needs `--min-per-group` samples and at least two distinct axis values - otherwise its slope,
+and the difference, cannot be estimated - and the refusal says which arm fell short. Samples with no
+axis value, and (with `--subject`) samples with no subject, are left out and counted. Detection is not
+run under this design (above), and a trend's `--restrict-to` does not apply: the arms already choose
+the samples.
+
+**Against the mink prototype.** The design was first prototyped by hand
+(`interaction_prototype.py`: GLS at a fixed correlation, global eBayes, BH) on an 84-sample,
+40-animal mink plasma EV run, Pregnant vs Pseudopregnant along Days_to_Whelp (-83 to 46). Run with
+`--prior global`, PRISM reproduces it on all 5,719 proteins to 0.021 in log2fc and 2.8% relative in p,
+with the same top 20 proteins in the same order of evidence (TJAP1 first) and the same verdict - no
+protein at adjusted p < 0.05. All of that difference is the correlation: the prototype borrowed 0.0801
+from PRISM's additive blocked model, where PRISM estimates 0.0829 on the interaction design itself,
+as limma does when `duplicateCorrelation` is given the design that is fitted. Rerun at 0.0829, the
+prototype and PRISM agree to 1.7e-13 in log2fc and 1.1e-10 relative in p.
 
 ### Paired is a fixed-effect subject block
 
@@ -564,6 +625,14 @@ A between-subject contrast where subjects were sampled more than once takes the 
 
 ```bash
 prism differential -d output/ --group-by Sex -a F -b M --design blocked --subject patient_id
+```
+
+Whether two arms change differently along an axis takes the interaction design: the arms and the
+axis together, and optionally the subject column (see "Do two groups change differently?" above):
+
+```bash
+prism differential -d output/ --design interaction --group-by Sample_Group \
+    -a Pseudopregnant -b Pregnant --trend-over Days_to_Whelp --subject Subject_ID
 ```
 
 A trend takes `--trend-over` in place of the arms, and the within-subject form also takes
@@ -700,8 +769,10 @@ abundances in LINEAR scale** (`differential_values.csv`, `markers_<panel>_values
 `2^log2`, matching `corrected_*.parquet`) so the export stands on its own for reanalysis. Long tables
 are capped to a preview in the HTML; the full rows are in the companion CSV. A view with nothing to
 show is omitted with a note rather than failing the report - no merged_data (detection), no network or
-no significant genes (enrichment), no panels (markers), a trend (detection and the raw-value table) -
-and each omission is printed on the console or the pane's status line with its reason.
+no significant genes (enrichment), no panels (markers), a trend (detection and the raw-value table),
+an interaction (detection) - and each omission is printed on the console or the pane's status line
+with its reason. A skipped detection test also says so in the report's own Detection section, so a
+reader of the file knows it was not run rather than that it found nothing.
 
 ## PRISM, `proteomics-toolkit` and limma
 

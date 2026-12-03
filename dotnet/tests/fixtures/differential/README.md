@@ -80,7 +80,8 @@ which no relative bound alone can hold.
 | `paired.json` | `SimpleTests` paired t / Wilcoxon, and the paired moderated design | `scipy.stats.ttest_rel`, `scipy.stats.wilcoxon(method="asymptotic")`, lstsq + `squeezeVar` |
 | `corrections.json` | `Fdr.Adjust` (BY, Holm, Bonferroni) | `statsmodels` `multipletests` |
 | `mcnemar.json` | `Detection.McNemar` | `statsmodels.stats.contingency_tables.mcnemar(exact=True)` |
-| `blocked.json` | `DuplicateCorrelation.Estimate`, `LinearModel.FitBlocked`, and `Differential.Run` under `BlockedBySubject` | R `limma::duplicateCorrelation` + `lmFit(block=, correlation=)` + `eBayes`, written by `generate_blocked.R` |
+| `interaction.json` | `Differential.RunInteraction`, unblocked: the `group:x` test under the global and limma-trend priors, on complete data and with a numeric covariate and scattered missing values | `inmoose.limma.lmFit` + `inmoose.limma.eBayes`, called whole, on the uncentered `~ group * x` an R user writes; BH by `statsmodels` over the finite p |
+| `blocked.json` | `DuplicateCorrelation.Estimate`, `LinearModel.FitBlocked`, and `Differential.Run` under `BlockedBySubject`; its `time_by_group` case also `Differential.RunInteraction` with a subject column | R `limma::duplicateCorrelation` + `lmFit(block=, correlation=)` + `eBayes`, written by `generate_blocked.R` |
 | `toolkit_end_to_end.json` | `Differential.Run` / `.RunTrend` with the intensity-trend prior shaped on control pools and calibrated to the design (unpaired, paired, within-subject and independent trend; the two-arm designs with both an infinite and a finite d0; a feature too sparse to test whose pool replicates still shape the trend) | `proteomics_toolkit.run_comprehensive_statistical_analysis` with `variance_prior_group_column`, at v26.9.0's defaults; the calibration also against `inmoose.limma.squeezeVar`, and the p-values against limma's capped df |
 | `limma_trend_intensity_n_peptides.json` | `EmpiricalBayes.SqueezeVarTrend` with log peptide counts, through `Differential.Run` / `.RunTrend` under `LimmaTrendIntensityNPeptides` (unpaired, paired, trend; a straight-line count term from two counts, and from a median count on the boundary, where R's `ns()` refuses; an infinite prior df) | R `limma::lmFit` + limma 3.66.0's `fitFDist` transcribed with the count block added, checked against `eBayes(trend = TRUE)`; written by `generate_limma_trend_intensity_n_peptides.R`, byte-identical to `proteomics-toolkit`'s |
 | `limma_ebayes.json` | `Differential.Run` / `.RunTrend` under the global and limma-trend priors: unpaired, paired, trend and within-subject trend designs, the df cap, features with missing values fitted on their observed samples (`LinearModel.FitObserved`; an arm missing, the reference subject missing, whole subjects missing from a trend), and zero residual variances floored | R `limma::lmFit` + `eBayes(trend = TRUE | FALSE)`, called whole (the missing-value cases with `legacy = TRUE`); written by `generate_limma_ebayes.R`, byte-identical to `proteomics-toolkit`'s |
@@ -161,6 +162,23 @@ output directory, so the claim can be re-checked on any data at hand.
 `statsmodels` `mixedlm` with a random subject intercept: one correlation per feature, no consensus
 across features, no empirical-Bayes moderation, and normal-approximation p-values. It is a
 different estimator, so it is neither the reference here nor expected to agree with it.
+
+## The interaction design: two goldens, two references
+
+`InteractionGoldenTests` runs `Differential.RunInteraction` through its public entry point - design
+construction, centering, fit, moderation, df cap and BH together - against two fixtures:
+
+- **Unblocked: `interaction.json`**, from `generate.py interaction`. inmoose's `lmFit` and `eBayes`
+  are called whole, not composed, on `model.matrix(~ group * x)` with x UNCENTERED. PRISM centers x;
+  that moves the group coefficient but not the interaction or its standard error, so agreement also
+  pins that claim. Measured worst cases: t 7.5e-14 relative to max(|t|, 1), p 8.5e-13 relative,
+  prior df 7.5e-14 (the trend prior; 2e-15 global). Held at 1e-11, 1e-10 and 1e-11.
+- **Blocked by subject: `blocked.json`'s `time_by_group`** (R 4.6.1, limma 3.68.5). PRISM estimates
+  the correlation itself here, rather than being handed limma's as `BlockedGoldenTests` is, so the
+  whole chain is under test. Measured worst cases: t 1.4e-14, p 5.7e-14 relative; held at 1e-11, with
+  the correlation at the 1e-12 `BlockedGoldenTests` uses.
+
+Every tolerance is about 100x the measured worst case, for another platform's floating point.
 
 ## Three things that are deliberately not what they first appear
 

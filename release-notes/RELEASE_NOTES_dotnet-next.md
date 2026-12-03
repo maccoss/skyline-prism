@@ -6,6 +6,20 @@ as the GitHub Release description and fails if it is missing.
 
 ## New Features
 
+- **A new differential design asks whether two groups change differently along an axis.**
+  `prism differential --design interaction --group-by Sample_Group -a Pseudopregnant -b Pregnant
+  --trend-over Days_to_Whelp [--subject Subject_ID]` fits `log2 ~ 1 + group + x + group:x` (plus any
+  `--adjust-for` covariates) and tests the `group:x` coefficient with the moderated t under any prior.
+  The effect is the coefficient times the span of the axis - the difference between the two arms'
+  modeled changes across the observed range - so `--min-log2fc` means what it means on a trend;
+  positive means B rises faster than A, and `differential.csv`'s header and the quant report both say
+  so, with the span. With `--subject`, each subject's samples are modeled as correlated, as the
+  blocked design does it. Pinned to limma: unblocked by a new `interaction.json` (inmoose `lmFit` +
+  `eBayes`), blocked by R limma's `time_by_group` case in `blocked.json`. On the mink plasma EV
+  prototype it reproduced the hand-written analysis to 1.7e-13 in log2fc once both used the same
+  intra-subject correlation. See "Do two groups change differently?" in
+  `docs/differential-analysis.md`.
+
 ## Bug Fixes
 
 - **A PRISM window left open across a .NET update now asks to be restarted** instead of showing

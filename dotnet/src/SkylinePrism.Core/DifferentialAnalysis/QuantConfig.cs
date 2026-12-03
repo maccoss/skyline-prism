@@ -8,19 +8,29 @@ using System.Text.Json.Serialization;
 
 namespace SkylinePrism.Core.DifferentialAnalysis;
 
-/// <summary>The two arms of a contrast, or a trend column - what the analysis compares.</summary>
-/// <param name="GroupBy">The grouping column (two-arm contrasts).</param>
+/// <summary>
+/// The two arms of a contrast, a trend column, or both (an interaction: how the arms differ in their
+/// change along the axis) - what the analysis compares.
+/// </summary>
+/// <param name="GroupBy">The grouping column (two-arm contrasts and interactions).</param>
 /// <param name="GroupA">Arm A's levels - a list, as <c>-a</c> takes one, so a union arm records as one.</param>
 /// <param name="GroupB">Arm B's levels.</param>
 /// <param name="TrendOver">The axis a trend is fitted against (trend designs): a column, or one
-/// reading of a text column (<see cref="TrendAxis"/>).</param>
+/// reading of a text column (<see cref="TrendAxis"/>) - for an interaction too.</param>
 /// <param name="RestrictTo">The samples a trend was fitted on, when not all of them.</param>
 public sealed record QuantContrast(
     string? GroupBy, IReadOnlyList<string>? GroupA, IReadOnlyList<string>? GroupB, string? TrendOver,
     IReadOnlyList<QuantRestriction>? RestrictTo = null)
 {
+    /// <summary>Whether this records an interaction: arms AND an axis.</summary>
+    [JsonIgnore]
+    public bool IsInteraction => TrendOver is not null && GroupBy is not null;
+
     /// <summary>A one-line description for the report and the status line.</summary>
-    public string Describe() => TrendOver is not null
+    public string Describe() => IsInteraction
+        ? $"{ContrastArms.Describe(GroupB ?? Array.Empty<string>())} vs "
+          + $"{ContrastArms.Describe(GroupA ?? Array.Empty<string>())} by {GroupBy}: difference in trend over {TrendOver}"
+        : TrendOver is not null
         ? $"trend over {TrendOver}"
           + (RestrictTo is { Count: > 0 } r ? $" (restricted to {QuantRestriction.Describe(r)})" : string.Empty)
         : $"{ContrastArms.Describe(GroupB ?? Array.Empty<string>())} vs "
@@ -92,8 +102,16 @@ public sealed record QuantConfig(
         if (AdditionalMetadataCsvs is { Count: > 0 })
             sb.Append("additional_metadata_csv: ").Append(YamlList(AdditionalMetadataCsvs)).Append('\n');
         sb.Append("contrast:\n");
+        // An interaction records both the arms and the axis; a trend the axis; a contrast the arms.
+        if (Contrast.GroupBy is not null)
+        {
+            sb.Append("  group_by: ").Append(Yaml(Contrast.GroupBy)).Append('\n');
+            sb.Append("  group_a: ").Append(YamlList(Contrast.GroupA ?? Array.Empty<string>())).Append('\n');
+            sb.Append("  group_b: ").Append(YamlList(Contrast.GroupB ?? Array.Empty<string>())).Append('\n');
+        }
+
         if (Contrast.TrendOver is not null)
-            // Through Yaml() like group_by below: a trend column named "1.0", or one holding a colon,
+            // Through Yaml() like group_by above: a trend column named "1.0", or one holding a colon,
             // would otherwise be emitted bare and read back as something other than its name.
         {
             sb.Append("  trend_over: ").Append(Yaml(Contrast.TrendOver)).Append('\n');
@@ -104,12 +122,6 @@ public sealed record QuantConfig(
                     sb.Append("    - column: ").Append(Yaml(r.Column)).Append('\n')
                       .Append("      values: ").Append(YamlList(r.Values)).Append('\n');
             }
-        }
-        else
-        {
-            sb.Append("  group_by: ").Append(Yaml(Contrast.GroupBy)).Append('\n');
-            sb.Append("  group_a: ").Append(YamlList(Contrast.GroupA ?? Array.Empty<string>())).Append('\n');
-            sb.Append("  group_b: ").Append(YamlList(Contrast.GroupB ?? Array.Empty<string>())).Append('\n');
         }
 
         sb.Append("design: ").Append(Design).Append('\n');

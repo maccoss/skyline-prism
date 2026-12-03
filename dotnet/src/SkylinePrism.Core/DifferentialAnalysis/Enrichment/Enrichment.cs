@@ -317,13 +317,17 @@ public static class Enrichment
         _ => "#2ca02c",
     };
 
-    /// <summary>What one direction's hit list is, named after arm B: "higher in KO".</summary>
-    public static string DescribeDirection(EnrichmentDirection direction, string bLabel) => direction switch
-    {
-        EnrichmentDirection.Up => $"higher in {bLabel}",
-        EnrichmentDirection.Down => $"lower in {bLabel}",
-        _ => "either direction (pooled)",
-    };
+    /// <summary>
+    /// What one direction's hit list is, named after arm B: "higher in KO" - or, under an interaction,
+    /// where the sign is a difference between slopes, "rising faster in KO".
+    /// </summary>
+    public static string DescribeDirection(EnrichmentDirection direction, string bLabel, bool interaction = false) =>
+        direction switch
+        {
+            EnrichmentDirection.Up => interaction ? $"rising faster in {bLabel}" : $"higher in {bLabel}",
+            EnrichmentDirection.Down => interaction ? $"rising slower in {bLabel}" : $"lower in {bLabel}",
+            _ => "either direction (pooled)",
+        };
 
     /// <summary>
     /// Run enrichment for a contrast's hits: by default as two queries - the features higher in B and

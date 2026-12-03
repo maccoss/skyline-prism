@@ -261,6 +261,9 @@ public static partial class Program
                 "Usage: prism differential -d <output-dir> --group-by <column> -a <level...> -b <level...>");
             Console.Error.WriteLine(
                 "   or: prism differential -d <output-dir> --design trend --trend-over <column>");
+            Console.Error.WriteLine(
+                "   or: prism differential -d <output-dir> --design interaction --group-by <column> "
+                + "-a <level...> -b <level...> --trend-over <column> [--subject <column>]");
             Console.Error.WriteLine("Run 'prism differential --help' for the full option list.");
             return 2;
         }
@@ -295,11 +298,18 @@ public static partial class Program
         }
 
         var options = DifferentialOptionsFrom(opts, dataset, groupBy!);
-        var result = Differential.Run(dataset.ExprLog2, dataset.FeatureIds, arms.A, arms.B, options);
+        var interaction = options.Design.IsInteraction();
+        var result = interaction
+            ? Differential.RunInteraction(dataset.ExprLog2, dataset.FeatureIds, arms.A, arms.B,
+                QuantAnalysis.AxisValues(dataset, options.TrendColumn!), options)
+            : Differential.Run(dataset.ExprLog2, dataset.FeatureIds, arms.A, arms.B, options);
 
         var aLabel = ContrastArms.Describe(aLevels);
         var bLabel = ContrastArms.Describe(bLevels);
         Console.WriteLine($"{options.Describe(result.VariancePrior)}: {groupBy} = {bLabel} vs {aLabel}");
+        if (result.Interaction is { } axis)
+            Console.WriteLine($"  along {axis.DescribeRange()}; effect = ({bLabel} slope - {aLabel} slope) x span, "
+                + axis.SignConvention(aLabel, bLabel));
         // Named, not positional. The line above reads "B vs A" while NA/NB are A then B, so a bare
         // "n = 16 vs 160" under it invites reading the first number as the arm named first.
         Console.WriteLine(
@@ -319,12 +329,13 @@ public static partial class Program
         // The count is the headline, so say what it counts: the same list under BY and under BH is
         // two different claims, and a bare "41 significant" records neither.
         var rule = SignificanceRuleFrom(opts);
+        var effectName = interaction ? QuantAnalysis.InteractionEffectName(options.TrendColumn!) : "log2FC";
         var hits = result.Rows.Count(rule.IsSignificant);
         Console.WriteLine(
-            $"  {hits} hit{(hits == 1 ? "" : "s")} ({rule.Describe()}, {DifferentialCsv.CorrectionName(options.Correction)})");
+            $"  {hits} hit{(hits == 1 ? "" : "s")} ({rule.Describe(effectName)}, {DifferentialCsv.CorrectionName(options.Correction)})");
 
         var outPath = opts.GetSingleOrNull("-o", "--output") ?? Path.Combine(dir, "differential.csv");
-        DifferentialCsv.Write(outPath, result, dataset, options, rule, groupBy!, aLabel, bLabel);
+        DifferentialCsv.Write(outPath, result, dataset, options, rule, groupBy!, aLabel, bLabel, effectName);
         Console.WriteLine($"Results written to: {outPath}");
 
         if (opts.GetSingleOrNull("--report") is not null)
@@ -691,8 +702,9 @@ public static partial class Program
             "trend" => DifferentialDesign.LinearTrend,
             "trend-within-subject" or "trend-repeated" => DifferentialDesign.LinearTrendWithinSubject,
             "blocked" => DifferentialDesign.BlockedBySubject,
+            "interaction" => DifferentialDesign.Interaction,
             var other => throw new ArgumentException(
-                $"--design must be unpaired, paired, blocked, trend or trend-within-subject, not '{other}'"),
+                $"--design must be unpaired, paired, blocked, trend, trend-within-subject or interaction, not '{other}'"),
         };
         var test = (opts.GetSingleOrNull("--test") ?? "moderated").ToLowerInvariant() switch
         {
@@ -725,13 +737,13 @@ public static partial class Program
         };
 
         string?[]? subjects = null;
-        // One column, three designs: it matches each subject's two samples under --design paired,
+        // One column, four designs: it matches each subject's two samples under --design paired,
         // gives each subject its own level under --design trend-within-subject, and marks which
-        // samples are correlated under --design blocked. --subject is the name that reads correctly
-        // for all three; --pair-by stays as its alias.
+        // samples are correlated under --design blocked and (optionally) --design interaction.
+        // --subject is the name that reads correctly for all of them; --pair-by stays as its alias.
         var pairBy = opts.GetSingleOrNull("--subject", "--pair-by");
         var needsSubject = design.UsesSubjects();
-        if (needsSubject)
+        if (needsSubject || (design.AcceptsSubjects() && pairBy is not null))
         {
             if (pairBy is null)
                 throw new ArgumentException(
@@ -744,20 +756,20 @@ public static partial class Program
         {
             // Silently ignoring it would report an unpaired result for a command that reads paired.
             throw new ArgumentException(
-                "--subject needs --design paired, blocked or trend-within-subject.");
+                "--subject needs --design paired, blocked, trend-within-subject or interaction.");
         }
 
-        var isTrend = design is DifferentialDesign.LinearTrend
-            or DifferentialDesign.LinearTrendWithinSubject;
+        var isTrend = design.IsTrend();
         var trendOver = opts.GetSingleOrNull("--trend-over");
         // Kept, not just checked: the tested COLUMN is what --adjust-for is compared with below, and
         // trendOver may be a label naming one reading of a column rather than the column itself.
         TrendAxisOption? axis = null;
-        if (isTrend)
+        if (design.UsesAxis())
         {
             if (trendOver is null)
-                throw new ArgumentException(
-                    "A trend design needs --trend-over <axis>, the column to fit the slope against.");
+                throw new ArgumentException(design.IsInteraction()
+                    ? "An interaction design needs --trend-over <axis>, the column each arm's slope is fitted against."
+                    : "A trend design needs --trend-over <axis>, the column to fit the slope against.");
             // Resolved through TrendAxis, not by a bare column check, so the CLI accepts exactly the
             // axes the pane offers - including one read out of a text column, named for the number it
             // takes ("Longitudinal Draw Description (Week)").
@@ -781,7 +793,8 @@ public static partial class Program
         }
         else if (trendOver is not null)
         {
-            throw new ArgumentException("--trend-over needs --design trend or --design trend-within-subject.");
+            throw new ArgumentException(
+                "--trend-over needs --design trend, trend-within-subject or interaction.");
         }
 
         // Refused rather than ignored, for the reason every other misplaced flag here is: a command
@@ -791,7 +804,7 @@ public static partial class Program
         {
             throw new ArgumentException(
                 "--restrict-to needs --design trend or --design trend-within-subject. On a two-arm "
-                + "contrast, choose the samples with -a and -b.");
+                + "contrast or an interaction, choose the samples with -a and -b.");
         }
 
         if (isTrend)
@@ -811,8 +824,10 @@ public static partial class Program
             // singular - and died on a rank check naming neither flag. And it is the axis's COLUMN:
             // the label of a reading ("Visit (Week)") names no column, so comparing with it let
             // --adjust-for Visit through, whose categories encode the very timepoints being tested.
-            var tested = axis?.Column ?? groupBy;
-            if (!string.IsNullOrEmpty(tested) && string.Equals(name, tested, StringComparison.Ordinal))
+            // An interaction tests both: the group and the axis are each half of the group:x term.
+            var tested = design.IsInteraction() ? new[] { axis?.Column, groupBy }
+                : new[] { axis?.Column ?? groupBy };
+            if (tested.Any(t => !string.IsNullOrEmpty(t) && string.Equals(name, t, StringComparison.Ordinal)))
                 throw new ArgumentException(
                     $"'{name}' is the term being tested; adjusting for it would leave nothing to test.");
             covariates.Add(Covariate.FromMetadata(name, dataset.MetadataValues(name),
@@ -838,7 +853,7 @@ public static partial class Program
             {
                 DifferentialTest.ModeratedT, DifferentialTest.PairedT, DifferentialTest.Wilcoxon,
             },
-            // A trend has no two samples to compare, only a slope.
+            // A trend has no two samples to compare, only a slope; an interaction compares slopes.
             _ => new[] { DifferentialTest.ModeratedT },
         };
         if (Array.IndexOf(allowed, test) < 0)
@@ -1354,6 +1369,15 @@ public static partial class Program
         duplicateCorrelation estimates it - rather than as independent evidence. A
         paired design cannot do this: there the subject block absorbs the contrast.
 
+        An INTERACTION design asks whether the two arms CHANGE DIFFERENTLY along a numeric
+        axis: it fits log2 ~ 1 + group + x + group:x (plus any --adjust-for covariates),
+        with x the --trend-over axis and A the reference arm, and tests group:x with the
+        moderated t. The effect is (B slope - A slope) x span - the difference between
+        the two arms' modeled changes across the observed range - so --min-log2fc means
+        what it means on a trend; positive = B rises faster than A. With --subject, each
+        subject's samples are modeled as correlated, as the blocked design does it. The
+        detection test does not apply to this design.
+
         Options:
             --additional-metadata CSV...
                                    Join a table of extra per-sample annotations (clinical data,
@@ -1364,14 +1388,17 @@ public static partial class Program
                                    tables are joined in the order given. (--clinical, its old name,
                                    still works but is deprecated)
             --level LEVEL          protein (default) or peptide
-            --design DESIGN        unpaired (default), paired, blocked, trend, trend-within-subject
+            --design DESIGN        unpaired (default), paired, blocked, trend, trend-within-subject,
+                                   interaction
             --subject COL          Metadata column identifying the subject (alias: --pair-by).
                                    Required by --design paired, which matches each subject's two
                                    samples, by --design blocked, which treats each subject's samples
                                    as correlated, and by --design trend-within-subject, which gives
-                                   each subject its own level
+                                   each subject its own level. Optional with --design interaction,
+                                   where it treats each subject's samples as correlated
             --trend-over AXIS      The column to fit a slope against; required by, and only valid
-                                   with, a trend design. A column of plain numbers is named directly
+                                   with, a trend or interaction design. A column of plain numbers is
+                                   named directly
                                    ("Week"). A column whose values EMBED a number is named for the
                                    number it takes - "Longitudinal Draw Description (Week)" reads 8
                                    out of "V2_Week 8", "(V)" reads 2 - because those are different
@@ -1466,6 +1493,10 @@ public static partial class Program
             # A time course following the same subjects
             prism differential -d output/ --design trend-within-subject \
                 --trend-over week --subject patient_id
+
+            # Does the change over time differ between two groups? Subjects followed over time
+            prism differential -d output/ --design interaction --group-by Sample_Group \
+                -a Pseudopregnant -b Pregnant --trend-over Days_to_Whelp --subject Subject_ID
 
             # Peptide level, where BY is the correction to reach for
             prism differential -d output/ --level peptide --group-by condition \

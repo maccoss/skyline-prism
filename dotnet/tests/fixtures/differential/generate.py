@@ -34,6 +34,7 @@ Which library is the reference for which quantity:
 | `VariancePriors.IntensityTrend`   | `proteomics_toolkit._fit_intensity_trend_prior`          |
 | `VariancePriors.PeptideCountTrend` | `proteomics_toolkit._fit_count_dependent_prior`         |
 | `Differential.Run`/`RunTrend`, prior from controls | `proteomics_toolkit.run_comprehensive_statistical_analysis` |
+| `Differential.RunInteraction` (unblocked) | `inmoose.limma.lmFit` + `inmoose.limma.eBayes`    |
 | `SimpleTests` (Welch/Student)     | `scipy.stats.ttest_ind(equal_var=...)`                  |
 | `SimpleTests` (Mann-Whitney)      | `scipy.stats.mannwhitneyu(method='asymptotic')`         |
 | `SimpleTests` (paired t)          | `scipy.stats.ttest_rel`                                 |
@@ -1394,6 +1395,118 @@ def gen_trend() -> None:
     )
 
 
+def gen_interaction() -> None:
+    """The group-by-axis interaction, unblocked: limma's ``lmFit`` and ``eBayes`` via inmoose.
+
+    Called through ``inmoose.limma.lmFit`` and ``inmoose.limma.eBayes`` themselves - not composed by
+    hand - on the design an R user writes, ``model.matrix(~ group * x)`` with x UNCENTERED, so the
+    golden also pins that PRISM's centering of x leaves the interaction coefficient and its standard
+    error alone. The subject-blocked interaction is pinned by R limma itself: ``blocked.json``'s
+    ``time_by_group`` case is exactly this design with ``duplicateCorrelation`` and
+    ``lmFit(block =, correlation =)``.
+
+    Two cases:
+
+    * ``complete`` - two arms sampled at partly different axis values, a slope difference planted in
+      the first 8 features and a slope SHARED by both arms in the next 4 (which the interaction must
+      not call), intensities spread so the trend prior has a curve to fit.
+    * ``covariate_missing`` - the same construction with a numeric covariate in the design and
+      scattered missing values, which limma fits per feature on the observed samples.
+
+    ``logfc`` is the interaction coefficient times ``x_span`` (the change in B across the observed
+    range less the change in A), which is what PRISM reports; ``coef`` is the raw coefficient and
+    ``slope_a`` arm A's own slope, kept beside it so a reader can check the scaling.
+    """
+    from inmoose.limma import eBayes, lmFit
+
+    def build(seed: int, with_covariate: bool, missing_fraction: float) -> dict:
+        rng = Rng(seed)
+        n_feat = 80
+        # Arm A at five days, arm B at six partly different ones: the two arms need not share a grid.
+        x_a = np.array([-60.0, -45.0, -30.0, -15.0, 0.0] * 3)
+        x_b = np.array([-56.0, -42.0, -28.0, -14.0, -7.0, 0.0] * 2 + [-35.0])
+        group = np.r_[np.zeros(len(x_a)), np.ones(len(x_b))]
+        x = np.r_[x_a, x_b]
+        n = len(x)
+        age = np.array([20.0 + 15.0 * rng.next_double() for _ in range(n)])
+
+        expr = np.empty((n_feat, n))
+        for f in range(n_feat):
+            level = 9.0 + 9.0 * rng.next_double()
+            noise = 0.15 + 0.5 * (18.0 - level) / 9.0      # dimmer features are noisier
+            common = 0.012 if 8 <= f < 12 else 0.0
+            extra_b = 0.02 if f < 8 else 0.0                # B's slope minus A's, log2 per day
+            age_effect = 0.03 if with_covariate and f % 5 == 0 else 0.0
+            for s in range(n):
+                expr[f, s] = (level + 0.4 * group[s] + common * x[s] + extra_b * group[s] * x[s]
+                              + age_effect * (age[s] - 27.0) + noise * rng.normal())
+        if missing_fraction > 0:
+            for f in range(n_feat):
+                for s in range(n):
+                    if rng.next_double() < missing_fraction:
+                        expr[f, s] = np.nan
+
+        columns = [np.ones(n), group, x, group * x]
+        names = ["(Intercept)", "groupB", "x", "groupB:x"]
+        if with_covariate:
+            columns.append(age)
+            names.append("age")
+        design = np.column_stack(columns)
+
+        fit = lmFit(expr, design)
+        coef = np.asarray(fit.coefficients, dtype=float)
+        span = float(x.max() - x.min())
+        out = {
+            "group_b": vec(group),
+            "x": vec(x),
+            "x_span": num(span),
+            "covariate": vec(age) if with_covariate else None,
+            "design_columns": names,
+            "expr_log2": mat(expr),
+            "coef": vec(coef[:, 3]),
+            "slope_a": vec(coef[:, 2]),
+            "logfc": vec(coef[:, 3] * span),
+            "df_residual": vec(np.asarray(fit.df_residual, dtype=float)),
+            "amean": vec(np.asarray(fit.Amean, dtype=float)),
+        }
+        for prior, trend in (("global", False), ("trend", True)):
+            eb = eBayes(fit, trend=trend)
+            p = np.asarray(eb.p_value, dtype=float)[:, 3]
+            adj = np.full(p.shape, np.nan)
+            ok = np.isfinite(p)
+            adj[ok] = multipletests(p[ok], method="fdr_bh")[1]
+            out[prior] = {
+                "df_prior": num(float(np.atleast_1d(eb.df_prior)[0])),
+                "s2_prior": vec(np.atleast_1d(np.asarray(eb.s2_prior, dtype=float))),
+                "t": vec(np.asarray(eb.t, dtype=float)[:, 3]),
+                "p": vec(p),
+                "adj_p": vec(adj),
+            }
+        if not with_covariate:
+            del out["covariate"]
+        return out
+
+    write(
+        "interaction.json",
+        {
+            "reference": (
+                "inmoose.limma.lmFit(expr, model.matrix(~ group * x)) then inmoose.limma.eBayes(fit) "
+                "and eBayes(fit, trend=True); BH by statsmodels multipletests over the finite p"
+            ),
+            "note": (
+                "x is UNCENTERED in the reference design; PRISM centers it, which moves the group "
+                "coefficient but not the interaction or its standard error. `logfc` = `coef` x "
+                "`x_span`. Arm A is group_b = 0 (the reference), so positive means B rises faster. "
+                "The blocked interaction is blocked.json's time_by_group (R limma)."
+            ),
+            "cases": [
+                {"name": "complete", **build(1201, with_covariate=False, missing_fraction=0.0)},
+                {"name": "covariate_missing", **build(1202, with_covariate=True, missing_fraction=0.03)},
+            ],
+        },
+    )
+
+
 def gen_toolkit_end_to_end() -> None:
     """The whole default analysis, against the toolkit's own top-level entry point.
 
@@ -1832,6 +1945,7 @@ GENERATORS = [
     gen_peptide_count_prior,
     gen_mcnemar,
     gen_trend,
+    gen_interaction,
     gen_toolkit_end_to_end,
 ]
 

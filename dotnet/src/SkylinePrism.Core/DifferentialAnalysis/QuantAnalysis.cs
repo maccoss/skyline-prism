@@ -253,6 +253,34 @@ public static class QuantAnalysis
         return kept;
     }
 
+    /// <summary>
+    /// Each sample's value on the axis <paramref name="trendOver"/> names, indexed by matrix column -
+    /// what a trend or an interaction is fitted against.
+    /// </summary>
+    /// <remarks>
+    /// Through <see cref="TrendAxis"/>, not <see cref="DifferentialDataset.NumericValues"/>: the axis is
+    /// named by its LABEL, which on a column whose values embed a number ("Longitudinal Draw
+    /// Description (Week)") is not a column name at all - NumericValues would return every sample NaN
+    /// and the fit would report that it had nothing to fit.
+    /// </remarks>
+    public static double[] AxisValues(DifferentialDataset ds, string trendOver)
+    {
+        var axis = TrendAxis.Find(trendOver, ds.MetadataColumns, ds.MetadataValues)
+            ?? throw new ArgumentException($"No trend axis '{trendOver}' in this run.");
+        return TrendAxis.Read(ds.MetadataValues(axis.Column), axis);
+    }
+
+    /// <summary>
+    /// Whether the run read a subject column, and so whether the record and the command name it: every
+    /// design that needs one, and an interaction that was given one.
+    /// </summary>
+    public static bool SubjectRecorded(DifferentialOptions options) =>
+        options.Design.UsesSubjects() || (options.Design.AcceptsSubjects() && options.SubjectLabels is not null);
+
+    /// <summary>What an interaction's effect is called in the hit rule and the plots.</summary>
+    public static string InteractionEffectName(string trendOver) =>
+        $"difference in log2 change across {trendOver}";
+
     /// <summary>Run every view and write the report.</summary>
     public static QuantAnalysisResult Run(QuantRequest request)
     {
@@ -275,27 +303,43 @@ public static class QuantAnalysis
             if (!string.IsNullOrEmpty(ds.FeatureGenes[i]))
                 geneById[ds.FeatureIds[i]] = ds.FeatureGenes[i];
         }
-        var isTrend = options.Design is DifferentialDesign.LinearTrend
-            or DifferentialDesign.LinearTrendWithinSubject;
+        var isTrend = options.Design.IsTrend();
+        var isInteraction = options.Design.IsInteraction();
 
         // --- the contrast, and what differential.csv's header records about it ---
         DifferentialResult res;
         string groupBy, aLabel, bLabel, contrastLabel, effectName;
         QuantContrast contrast;
         int[]? trendColumns = null;
+        double[]? interactionX = null;
         var restricted = request.Restrictions.Where(r => r.Values.Count > 0).ToList();
-        if (isTrend)
+        if (isInteraction)
+        {
+            var trendOver = options.TrendColumn
+                ?? throw new ArgumentException("An interaction design needs Options.TrendColumn.", nameof(request));
+            groupBy = request.GroupBy
+                ?? throw new ArgumentException("An interaction design needs GroupBy.", nameof(request));
+            if (request.ALevels.Count == 0 || request.BLevels.Count == 0)
+                throw new ArgumentException("An interaction design needs the levels of both arms.", nameof(request));
+            if (restricted.Count > 0)
+                throw new ArgumentException(
+                    "An interaction is fitted over its two arms; a restriction applies to a trend only.",
+                    nameof(request));
+            interactionX = AxisValues(ds, trendOver);
+            aLabel = ContrastArms.Describe(request.ALevels);
+            bLabel = ContrastArms.Describe(request.BLevels);
+            res = request.Differential
+                ?? Differential.RunInteraction(ds.ExprLog2, ds.FeatureIds, request.GroupA, request.GroupB,
+                    interactionX, options);
+            effectName = InteractionEffectName(trendOver);
+            contrast = new QuantContrast(groupBy, request.ALevels, request.BLevels, trendOver);
+            contrastLabel = contrast.Describe();
+        }
+        else if (isTrend)
         {
             var trendOver = options.TrendColumn
                 ?? throw new ArgumentException("A trend design needs Options.TrendColumn.", nameof(request));
-            // Through TrendAxis, not NumericValues: TrendColumn carries the axis LABEL, which on a
-            // column whose values embed a number ("Longitudinal Draw Description (Week)") is not a
-            // column name at all - NumericValues would return every sample NaN and the trend would
-            // report that it had nothing to fit.
-            var axis = TrendAxis.Find(trendOver, ds.MetadataColumns, ds.MetadataValues)
-                ?? throw new ArgumentException(
-                    $"No trend axis '{trendOver}' in this run.", nameof(request));
-            var x = TrendAxis.Read(ds.MetadataValues(axis.Column), axis);
+            var x = AxisValues(ds, trendOver);
             trendColumns = TrendColumnsFor(request, ds);
             res = request.Differential
                 ?? Differential.RunTrend(ds.ExprLog2, ds.FeatureIds, trendColumns, x, options);
@@ -335,6 +379,13 @@ public static class QuantAnalysis
         {
             notes.Add("No differential_values.csv: a trend does not record which samples entered the fit.");
         }
+        else if (isInteraction)
+        {
+            // The samples the interaction was fitted over: those with an axis value and, when blocked,
+            // a subject - decided in one place, so this table cannot list a sample the fit never saw.
+            var used = InteractionSamples.Resolve(request.GroupA, request.GroupB, interactionX!, options.SubjectLabels);
+            valueColumns = used.A.Concat(used.B).ToList();
+        }
         else
         {
             var (usedA, usedB) = PairedSamples.ColumnsUsed(options.Design, options.SubjectLabels,
@@ -345,9 +396,23 @@ public static class QuantAnalysis
         // --- detection: the test the design calls for, two-arm contrasts only ---
         DetectionMatrixData? detMatrix = request.CachedDetection;
         DetectionAnalysisResult? detection = null;
+        // Why the report has no detection result, when it has none - said in the report itself, not
+        // only on the console, so a reader of the file knows it was not run rather than empty.
+        string? detectionNotRun = null;
         if (isTrend)
         {
-            notes.Add("Detection skipped: it compares two groups, and a trend has none.");
+            detectionNotRun = "Detection skipped: it compares two groups, and a trend has none.";
+        }
+        else if (isInteraction)
+        {
+            detectionNotRun = "Detection skipped: it does not apply to the interaction design - it compares "
+                + "how often a feature is detected in two groups, and has no way to ask whether that "
+                + "changes differently along an axis.";
+        }
+
+        if (detectionNotRun is not null)
+        {
+            notes.Add(detectionNotRun);
         }
         else
         {
@@ -367,14 +432,16 @@ public static class QuantAnalysis
             {
                 // merged_data is there; the contrast's samples are not in it. A different fix from a
                 // missing merged_data, so a different sentence.
-                notes.Add("Detection skipped: none of an arm's samples are in merged_data.");
+                detectionNotRun = "Detection skipped: none of an arm's samples are in merged_data.";
+                notes.Add(detectionNotRun);
             }
             catch (Exception ex)
             {
                 // Broad on purpose, as the pane's was: a missing or unreadable merged_data surfaces as
                 // anything from a DirectoryNotFoundException to a DuckDB error, and none of them is a
                 // reason to lose the rest of the report.
-                notes.Add("Detection skipped (needs merged_data in the output directory): " + ex.Message);
+                detectionNotRun = "Detection skipped (needs merged_data in the output directory): " + ex.Message;
+                notes.Add(detectionNotRun);
             }
         }
 
@@ -404,7 +471,7 @@ public static class QuantAnalysis
                     enrichmentRun = run;
                     enrichment = run.Terms;
                     foreach (var q in run.Queries.Where(q => q.SignificantGenes == 0))
-                        notes.Add($"Enrichment: no significant genes {Enrichment.Enrichment.DescribeDirection(q.Direction, bLabel)} - nothing to enrich in that direction.");
+                        notes.Add($"Enrichment: no significant genes {Enrichment.Enrichment.DescribeDirection(q.Direction, bLabel, isInteraction)} - nothing to enrich in that direction.");
                 }
             }
             catch (Exception ex)
@@ -486,7 +553,7 @@ public static class QuantAnalysis
             Command: commandLine,
             CommandUnavailable: noCommand,
             CovariateTypes: options.Covariates?.Select(c => $"{c.Name}={CovariateTyping.Token(c.Kind)}").ToList(),
-            Subject: options.Design.UsesSubjects() ? request.SubjectColumn : null,
+            Subject: SubjectRecorded(options) ? request.SubjectColumn : null,
             BlockCorrelation: res.IsBlocked ? res.BlockCorrelation : null,
             DetectionTest: detection is null
                 ? null
@@ -508,6 +575,7 @@ public static class QuantAnalysis
             Dataset = ds,
             ContrastColumns = valueColumns,
             Detection = detection,
+            DetectionNotRun = detectionNotRun,
             Enrichment = enrichment,
             EnrichmentRun = enrichmentRun,
             Markers = markers,

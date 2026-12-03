@@ -35,7 +35,7 @@ public static class QuantCommand
         var ds = request.Dataset;
         var o = options;
         var rule = request.Rule;
-        var isTrend = o.Design is DifferentialDesign.LinearTrend or DifferentialDesign.LinearTrendWithinSubject;
+        var isTrend = o.Design.IsTrend();
         var inv = CultureInfo.InvariantCulture;
         var problems = new List<string>();
 
@@ -90,9 +90,10 @@ public static class QuantCommand
         args.AddRange(new[] { "--level", DifferentialTokens.Level(ds.Level) });
         args.AddRange(new[] { "--design", DifferentialTokens.Design(o.Design) });
 
+        if (o.Design.UsesAxis())
+            Single(args, "--trend-over", o.TrendColumn ?? string.Empty, "the trend column");
         if (isTrend)
         {
-            Single(args, "--trend-over", o.TrendColumn ?? string.Empty, "the trend column");
             // Recorded, or the command reproduces the analysis over a DIFFERENT set of samples -
             // every sample with a value on the axis rather than the subset that was fitted - and
             // nothing in its output would say so.
@@ -118,7 +119,7 @@ public static class QuantCommand
             Listed(args, "-b", request.BLevels, "an arm B level");
         }
 
-        if (o.Design.UsesSubjects() && request.SubjectColumn is not null)
+        if (QuantAnalysis.SubjectRecorded(o) && request.SubjectColumn is not null)
             Single(args, "--subject", request.SubjectColumn, "the subject column");
 
         args.AddRange(new[] { "--test", DifferentialTokens.Test(o.Test) });

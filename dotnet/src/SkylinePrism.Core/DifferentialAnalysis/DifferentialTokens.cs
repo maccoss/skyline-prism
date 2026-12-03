@@ -19,6 +19,7 @@ public static class DifferentialTokens
         DifferentialDesign.LinearTrend => "trend",
         DifferentialDesign.LinearTrendWithinSubject => "trend-within-subject",
         DifferentialDesign.BlockedBySubject => "blocked",
+        DifferentialDesign.Interaction => "interaction",
         _ => "unpaired",
     };
 
