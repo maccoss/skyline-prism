@@ -12,7 +12,7 @@ reproduced numerically and has since replaced — that engine was retired after 
 | `SkylinePrism.Cli` (`prism`) | `net10.0` | the CLI (cross-platform) |
 | `SkylinePrism.Skyline` | `net10.0-windows` | Skyline JSON-RPC + report driver (Windows) |
 | `SkylinePrism.App` (`SkylinePrism.exe`) | `net10.0-windows` | WPF external tool (Windows) |
-| `SkylinePrism.Pwiz` | `net10.0` | reads instrument files through pwiz-sharp: acquired and assigned ions per spectrum, and the isolation windows |
+| `SkylinePrism.Pwiz` | `net10.0` | reads instrument files through ProteoWizard (pwiz master's .NET 10 core): acquired and assigned ions per spectrum, and the isolation windows |
 | `SkylinePrism.Tests` | `net10.0` | unit + cross-language parity tests |
 | `SkylinePrism.Tests.Windows` | `net10.0-windows` | RPC / WPF smoke tests |
 
@@ -349,29 +349,36 @@ tell people to type. Neither half of that measurement can come from a Skyline ex
 value per replicate and MS1 by construction, and a peak area divided by a summed TIC is a ratio
 carrying units of time rather than a fraction.
 
-The reader is built from [pwiz-sharp](https://github.com/ProteoWizard/pwiz/pull/4619), which has no
-package feed, so the reference is optional and external - a developer without a checkout still builds
-and tests everything else:
+The reader is built from the .NET 10 core of [ProteoWizard](https://github.com/ProteoWizard/pwiz)
+master (the former pwiz-sharp port, merged in [#4619](https://github.com/ProteoWizard/pwiz/pull/4619)),
+which has no package feed, so the reference is optional and external - a developer without a checkout
+still builds and tests everything else. `PwizDir` is the root of the pwiz checkout, the directory
+holding its `global.json` and `pwiz/`:
 
 ```bash
-# pwiz-sharp cloned beside this repo (../../ProteoWizard/pwiz/pwiz-sharp) is found automatically
+# pwiz cloned beside this repo (../../ProteoWizard/pwiz) is found automatically
 dotnet build -p:PrismWithPwiz=true -p:IAgreeToVendorLicenses=true
-dotnet build -p:PrismWithPwiz=true -p:PwizSharpDir=/path/to/pwiz/pwiz-sharp   # or point at it
+dotnet build -p:PrismWithPwiz=true -p:PwizDir=/path/to/pwiz   # or point at it
 ```
+
+A full checkout of pwiz is ~1.8 GB; `.github/actions/checkout-pwiz/action.yml` lists the ~21 MB
+sparse set the reader actually builds from, and the master commit CI and releases are pinned to.
+`PwizSharpDir`, the old name, still works as an alias for `PwizDir` but warns, because its old value
+(the `pwiz-sharp/` subfolder of the PR branch) does not exist on master.
 
 Two switches, and both are needed:
 
 | switch | effect |
 |---|---|
-| `PrismWithPwiz=true` | reference it at all. Off by default so the standard build stays warning-free - pwiz-sharp brings 58 of its own warnings - and so a developer without a checkout can still build |
+| `PrismWithPwiz=true` | reference it at all. Off by default so a developer without a checkout can still build, and so the ordinary build does not compile the pwiz core and extract vendor SDKs |
 | `IAgreeToVendorLicenses=true` | extract the vendor SDKs. Without it the readers compile to stubs that recognize a `.raw` and then refuse to open it |
 
 `build/package.proj` sets both and **refuses to package without a checkout** (override with
 `/p:AllowNoPwiz=true`) - a zip that looks complete while quietly unable to open a raw file is worse
 than a build that stops. `dotnet-ci.yml` packages the tool zip with `AllowNoPwiz=true` on purpose, so
 its artifact is named `SkylinePrism-zip-no-raw-reader`; `dotnet-release.yml` does the real checkout,
-pinned to a commit by `.github/actions/checkout-pwiz-sharp`, for the tool zip **and** for every CLI in
-the release matrix.
+pinned to a pwiz master commit by `.github/actions/checkout-pwiz`, for the tool zip **and** for every
+CLI in the release matrix.
 
 **Both are asserted, not assumed**, because the failure is silent: a publish that quietly dropped the
 reference produces a CLI that builds, runs, and cannot count ions. The release workflow checks each
@@ -380,16 +387,19 @@ missing; `build/verify-zip-contents.ps1` checks the same for the zip, where the 
 launches, passes its smoke test, and never shows the Ion accounting pane - it hides itself when
 nothing has been measured.
 
-**Thermo only, for now.** Bruker's native staging reaches across four more directories of the pwiz
-tree and adds ~20 MB to the zip; a Bruker `.d` reports "no registered reader recognized the file",
-which the accounting handles as an unknown acquired total with every other number unaffected. Adding
-`$(PwizBrukerProject)` back in `SkylinePrism.Pwiz.csproj` is all it takes.
+**Thermo only, for now.** Bruker's native staging reaches across more of the pwiz tree and adds
+~20 MB to the zip; a Bruker `.d` reports "no registered reader recognized the file", which the
+accounting handles as an unknown acquired total with every other number unaffected. Adding it back
+means adding `$(PwizBrukerProject)` in `SkylinePrism.Pwiz.csproj` and the Bruker reader and vendor
+archives to the sparse set in `.github/actions/checkout-pwiz/action.yml`.
 
 **This bundling is temporary.** Skyline is being ported to C# and will install pwiz itself. PRISM is a
 Skyline external tool, so once that ships the tool should resolve these assemblies from Skyline's own
 installation instead of carrying copies - which also retires the vendor-SDK redistribution and the
-~4 MB the reader adds to the zip. Keep the dependency reachable through `SkylinePrism.Pwiz` alone so
-that swap stays a one-reference change.
+~4 MB the reader adds to the zip. The port being merged into pwiz master does not change this: a
+master commit is not a formal release, and PRISM still cannot resolve the reader from a Skyline
+installation. Keep the dependency reachable through `SkylinePrism.Pwiz` alone so that swap stays a
+one-reference change.
 
 The tool zip is **framework-dependent** — install the **.NET 10 Desktop Runtime**
 (`winget install Microsoft.DotNet.DesktopRuntime.10`) once, then install the zip via Skyline's
@@ -405,7 +415,7 @@ which then fails to load; reinstalling with the tool closed fixes it.
   - **Coverage gate (Core + CLI)** — `line,branch` at `75` on the `total` statistic. It fails the
     build, so a feature of any size needs its own tests rather than relying on the floor moving.
   - **CLI carries the instrument-file reader (all release targets)** — publishes all six release RIDs
-    with pwiz-sharp and fails if the reader assemblies are absent from any of them. This is the one
+    with the pwiz reader and fails if the reader assemblies are absent from any of them. This is the one
     that would have caught a published CLI that could not read a file, which is what shipped before.
 - `.github/workflows/dotnet-release.yml` — on a `dotnet-v*` tag, verifies both version sources
   (`Directory.Build.props` and the tool-inf manifest) match the tag, tests, and publishes a GitHub

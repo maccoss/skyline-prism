@@ -36,14 +36,14 @@
   -->
   <Target Name="RequirePwiz" BeforeTargets="Pack"
           Condition="'$(PwizAvailable)' != 'true' and '$(AllowNoPwiz)' != 'true'">
-    <Error Text="No pwiz-sharp checkout at $(PwizSharpDir), so the packaged tool could not read instrument files and acquired MS2 signal would report as unknown. Clone ProteoWizard/pwiz (branch chambem2/pwiz-sharp) beside this repo, or point -p:PwizSharpDir at it, or pass -p:AllowNoPwiz=true to package without the reader on purpose." />
+    <Error Text="No pwiz checkout at $(PwizDir) (looked for $(PwizMsDataProject)), so the packaged tool could not read instrument files and acquired MS2 signal would report as unknown. Clone ProteoWizard/pwiz (master) to ../../ProteoWizard/pwiz from this repository, or point -p:PwizDir at the root of a checkout, or pass -p:AllowNoPwiz=true to package without the reader on purpose." />
   </Target>
 
   <Target Name="Pack">
     <RemoveDir Directories="$(PublishDir)" />
     <MakeDir Directories="$(PublishDir);$(ZipDir)" />
     <!--
-      PwizSharpDir and IAgreeToVendorLicenses are forwarded explicitly: the publish runs as a
+      PwizDir and IAgreeToVendorLicenses are forwarded explicitly: the publish runs as a
       separate MSBuild invocation, so properties passed to this project do NOT reach it. Without
       the licence flag the vendor archives are never extracted and the readers publish as stubs
       that recognize a .raw and then refuse to open it - a zip that looks complete and is not.
@@ -53,7 +53,7 @@
       &quot; of /p:PublishDir=&quot;...\&quot; as escaped and swallows whatever follows into the path -
       which put the two properties below inside the directory name and failed with MSB3191.
     -->
-    <Exec Command="dotnet publish &quot;$(AppProject)&quot; -c $(Configuration) -r $(RuntimeIdentifier) --self-contained false /p:UseAppHost=true /p:PrismWithPwiz=true /p:PwizSharpDir=&quot;$(PwizSharpDir)&quot; /p:IAgreeToVendorLicenses=$(IAgreeToVendorLicenses) /p:PublishDir=&quot;$(PublishDir)&quot;" />
+    <Exec Command="dotnet publish &quot;$(AppProject)&quot; -c $(Configuration) -r $(RuntimeIdentifier) --self-contained false /p:UseAppHost=true /p:PrismWithPwiz=true /p:PwizDir=&quot;$(PwizDir)&quot; /p:IAgreeToVendorLicenses=$(IAgreeToVendorLicenses) /p:PublishDir=&quot;$(PublishDir)&quot;" />
     <Delete Files="$(ZipPath)" Condition="Exists('$(ZipPath)')" />
     <ZipDirectory SourceDirectory="$(PublishDir)" DestinationFile="$(ZipPath)" />
     <Message Importance="high" Text="Packaged $(ZipPath)" />
