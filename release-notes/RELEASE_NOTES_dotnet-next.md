@@ -53,7 +53,7 @@ as the GitHub Release description and fails if it is missing.
   report's Detection section, the console and `quant_parameters` (`detection: enabled: false` with a
   `not_run:` reason) say it was not run, and the recorded command does not ask for it. On ordinary
   proteins the test repeated the abundance test - on the mink plasma EV data its top peptides all
-  belonged to proteins the moderated t had already called - and over about 60,000 peptides at 12 vs 12
+  belonged to proteins the moderated t had already called - and over about 60,000 peptides at 11 vs 13
   samples Benjamini-Hochberg leaves only perfectly separated peptides. It is for genuinely on/off
   features such as cryptic-exon peptides. See "Detection is off by default" in
   `docs/differential-analysis.md`.
@@ -62,4 +62,4 @@ as the GitHub Release description and fails if it is missing.
   the symbols that happened to match human genes were enriched against human annotations and the
   result read as the species' own. Enrichment is now skipped with the reason in the report, on the
   console or status line, and in `quant_parameters` (`enrichment: not_run:`). Name the organism with
-  `--organism`, or use `--enrichment-orthologs hsapiens` to reach human annotations deliberately.
+  `--organism`, and add `--enrichment-orthologs hsapiens` to reach human annotations deliberately.

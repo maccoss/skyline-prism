@@ -710,7 +710,7 @@ contrast:
   gene symbol, or by UniProt accession where a protein has none. A run whose species is unknown or not
   in g:Profiler is not queried as human: the status line says enrichment was not run, and why (the
   command line's `--organism` names any g:Profiler organism, and `--enrichment-orthologs hsapiens`
-  enriches through human orthologs).
+  added to it enriches through human orthologs).
 
   > [!IMPORTANT]
   > **This sends data off the machine, to a third party.** Running it POSTs gene symbols (and UniProt

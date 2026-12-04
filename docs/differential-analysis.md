@@ -725,8 +725,8 @@ Without it, the organism is inferred from the species code most of the run's Uni
 carry (`ICAM1_MOUSE`), taken as a majority so contaminants (human keratins, a yeast spike-in) do not
 decide it. A run whose species is unknown - no species code in the names, or a code with no
 g:Profiler organism mapped - is **not** queried as human: enrichment is skipped and the report says
-why (see "Enrichment for non-model species" below). `--enrichment-orthologs hsapiens` reaches human
-annotations deliberately, through orthologs. The recorded command names the direction, the organism
+why (see "Enrichment for non-model species" below). Name it with `--organism`; adding
+`--enrichment-orthologs hsapiens` then reaches human annotations deliberately, through orthologs. The recorded command names the direction, the organism
 when one was resolved, and the ortholog target, so a re-run queries what the report did.
 
 The report contains:

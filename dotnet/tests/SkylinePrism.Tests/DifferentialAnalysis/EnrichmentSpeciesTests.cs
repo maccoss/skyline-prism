@@ -27,6 +27,9 @@ public class EnrichmentSpeciesTests
     {
         public HashSet<string> NoOrtholog { get; } = new(StringComparer.Ordinal);
         public string? TwoOrthologs { get; init; }
+
+        /// <summary>Identifiers whose ortholog is another identifier's (<c>ENSG_</c> + the value), not their own.</summary>
+        public Dictionary<string, string> SharesOrthologWith { get; } = new(StringComparer.Ordinal);
         public List<(string Url, IReadOnlyDictionary<string, object?> Payload)> Calls { get; } = new();
 
         public JsonElement Post(string url, IReadOnlyDictionary<string, object?> payload)
@@ -42,6 +45,12 @@ public class EnrichmentSpeciesTests
                     if (NoOrtholog.Contains(id))
                     {
                         rows.Add(new Dictionary<string, object?> { ["incoming"] = id, ["ortholog_ensg"] = "N/A" });
+                        continue;
+                    }
+
+                    if (SharesOrthologWith.TryGetValue(id, out var other))
+                    {
+                        rows.Add(new Dictionary<string, object?> { ["incoming"] = id, ["ortholog_ensg"] = "ENSG_" + other });
                         continue;
                     }
 
@@ -227,6 +236,23 @@ public class EnrichmentSpeciesTests
         Assert.Equal(new[] { "LCN2" }, run.Terms.Single().IntersectingGenes);
         Assert.StartsWith("Mode: orthologs - 2 of 4 tested nvison identifiers have a hsapiens ortholog (g:Orth) "
             + "and were tested against hsapiens annotations; the rest are left out", run.DescribeMode());
+    }
+
+    /// <summary>
+    /// A term names only the hits behind it: a background protein that shares a hit's ortholog is not
+    /// one of the term's members, though the ortholog it maps to is.
+    /// </summary>
+    [Fact]
+    public void Orthologs_ATermNamesOnlyTheHits_NotABackgroundProteinSharingTheirOrtholog()
+    {
+        var (res, ids) = Contrast();
+        var poster = new GProfilerStub();
+        poster.SharesOrthologWith["TJAP1"] = "LCN2"; // N1, unchanged, maps where the hit UP1 does
+
+        var run = Enrichment.RunByDirection(res, ids, Rule, pooled: true, "nvison", "test", poster, "hsapiens");
+
+        Assert.Contains("ENSG_LCN2", poster.Sent(1, "query"));
+        Assert.Equal(new[] { "A0A8C7AZH5", "LCN2" }, run.Terms.Single().IntersectingGenes.OrderBy(g => g, StringComparer.Ordinal));
     }
 
     [Fact]

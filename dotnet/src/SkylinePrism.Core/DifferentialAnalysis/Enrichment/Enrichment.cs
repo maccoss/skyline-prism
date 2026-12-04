@@ -431,8 +431,9 @@ public static class Enrichment
     /// the symbols it can by name, drops the rest, and the result reads as an enrichment of that
     /// species. A report that says enrichment was not run, and why, cannot be mistaken for one.</para>
     /// <para>The same for a run with no species code at all: nothing says which species it is, so
-    /// nothing says human either. Name it with <c>--organism</c>, or reach human annotations
-    /// deliberately with <c>--enrichment-orthologs hsapiens</c>.</para>
+    /// nothing says human either. Name it with <c>--organism</c>; to reach human annotations
+    /// deliberately, add <c>--enrichment-orthologs hsapiens</c> to that - g:Orth needs the source
+    /// organism too, so orthologs alone do not stand in for it.</para>
     /// </remarks>
     public static string? ResolveOrganism(string? requested, IEnumerable<string?> entryNames, out string source)
     {
@@ -547,17 +548,12 @@ public static class Enrichment
         var background = BackgroundGenes(res, identifiers.Get);
         var byAccession = background.Count(identifiers.IsAccession);
 
-        // Under orthologs: source identifier -> its target genes, and back, for naming a term's members.
+        // Under orthologs: source identifier -> its target genes.
         Dictionary<string, List<string>>? orthologs = null;
-        Dictionary<string, List<string>>? sourceOf = null;
         List<string> domain = background;
         if (orthologTarget is not null)
         {
             orthologs = Orthologs(background, organism, orthologTarget, poster);
-            sourceOf = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            foreach (var (source, targets) in orthologs)
-                foreach (var t in targets)
-                    (sourceOf.TryGetValue(t, out var list) ? list : sourceOf[t] = new List<string>()).Add(source);
             domain = ToTargets(background, orthologs);
         }
 
@@ -565,6 +561,9 @@ public static class Enrichment
         {
             var sig = SignificantGenes(res, identifiers.Get, rule, direction);
             var submitted = orthologs is null ? sig : ToTargets(sig, orthologs);
+            // Back from target genes to the identifiers they stand for, over THIS query's hits only: a
+            // background identifier sharing an ortholog with a hit is not a member of the hit's term.
+            var sourceOf = orthologs is null ? null : SourcesOf(sig, orthologs);
             var found = submitted.Count == 0
                 ? new List<EnrichmentTerm>()
                 : Gost(submitted, domain, poster, DefaultSources, orthologTarget ?? organism, 0.05, sourceOf)
@@ -583,6 +582,23 @@ public static class Enrichment
             ByAccession = byAccession,
             OrthologsMapped = orthologs?.Count ?? 0,
         };
+    }
+
+    /// <summary>Each target gene of <paramref name="identifiers"/> and the identifiers among them it is an ortholog of.</summary>
+    private static Dictionary<string, List<string>> SourcesOf(IEnumerable<string> identifiers,
+        Dictionary<string, List<string>> orthologs)
+    {
+        var sourceOf = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var id in identifiers)
+            if (orthologs.TryGetValue(id, out var targets))
+                foreach (var t in targets)
+                {
+                    if (!sourceOf.TryGetValue(t, out var list))
+                        sourceOf[t] = list = new List<string>();
+                    if (!list.Contains(id, StringComparer.Ordinal))
+                        list.Add(id);
+                }
+        return sourceOf;
     }
 
     /// <summary>The distinct target genes of <paramref name="identifiers"/>, in order; identifiers without one drop out.</summary>
