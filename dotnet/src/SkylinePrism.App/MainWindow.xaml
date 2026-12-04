@@ -666,6 +666,10 @@
                                 ToolTipService.ShowOnDisabled="True" ToolTipOpening="OnTrendItemToolTipOpening">Trend</ListBoxItem>
                                 <ListBoxItem x:Name="DiffDesignTrendSubjectItem" Tag="LinearTrendWithinSubject"
                                 ToolTipService.ShowOnDisabled="True" ToolTipOpening="OnTrendItemToolTipOpening">Trend by subject</ListBoxItem>
+                                <!-- Two arms AND an axis: do A and B change differently along it? Grayed
+                                with the trend entries, for the same reason - it needs a numeric column. -->
+                                <ListBoxItem x:Name="DiffDesignInteractionItem" Tag="Interaction"
+                                ToolTipService.ShowOnDisabled="True" ToolTipOpening="OnTrendItemToolTipOpening">Group &#x00D7; trend</ListBoxItem>
                                 </ListBox>
                                 <TextBlock Text="Level" Margin="0,10,0,3" Foreground="#555" />
                                 <ListBox x:Name="DiffLevelCombo" SelectionChanged="OnDiffLevelChanged"
@@ -956,7 +960,13 @@
                                 has too many already. -->
                                 <Button x:Name="QuantReportButton" Content="Quant report..." Padding="12,2"
                                 Click="OnGenerateQuantReport"
-                                ToolTip="Run the current contrast across every view and write a self-contained quant_report.html plus result tables (CSV) to a quant/ folder in the output directory. Includes differential, detection, GO/pathway enrichment (needs internet), and the ticked Markers-pane panels." Margin="12,0,0,0" DockPanel.Dock="Right" />
+                                ToolTip="Run the current contrast across every view and write a self-contained quant_report.html plus result tables (CSV) to a quant/ folder in the output directory. Includes differential, GO/pathway enrichment (needs internet), the ticked Markers-pane panels and, with Detection ticked, the peptide detection test." Margin="12,0,0,0" DockPanel.Dock="Right" />
+                                <!-- Opt-in, as the CLI flag detection is: off, the report says the test was not run.
+                                Grayed under a trend or an interaction, which have no two groups to compare. -->
+                                <CheckBox x:Name="QuantDetectionCheck" Content="Detection" IsChecked="False"
+                                VerticalAlignment="Center" Margin="12,0,0,0" DockPanel.Dock="Right"
+                                ToolTipService.ShowOnDisabled="True"
+                                ToolTip="Also run the peptide on/off detection test in the quant report (Fisher; McNemar when paired; the Firth GLM when adjusted; DetectionQValue &lt; 0.01). Off by default: on ordinary proteins it repeats the abundance test, and over tens of thousands of peptides the correction leaves almost nothing. For features that are genuinely on or off, such as cryptic-exon peptides. Two-group designs only." />
                             </DockPanel>
                             <DockPanel DockPanel.Dock="Top" Margin="8,2,8,4">
                                 <!-- Shown only once work has run past a second (BeginDiffBusy). -->

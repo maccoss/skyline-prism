@@ -513,7 +513,7 @@ public static class QuantAnalysis
                 {
                     enrichmentRun = run;
                     enrichment = run.Terms;
-                    notes.Add($"Enrichment: organism {run.Organism} ({run.OrganismSource}). {run.DescribeMode()}");
+                    notes.Add($"Enrichment: organism {run.Organism} - {run.OrganismSource}. {run.DescribeMode()}");
                     foreach (var q in run.Queries.Where(q => q.SignificantGenes == 0))
                         notes.Add($"Enrichment: no significant genes {Enrichment.Enrichment.DescribeDirection(q.Direction, bLabel, isInteraction)} - nothing to enrich in that direction.");
                 }

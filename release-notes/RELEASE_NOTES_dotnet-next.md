@@ -17,8 +17,11 @@ as the GitHub Release description and fails if it is missing.
   blocked design does it. Pinned to limma: unblocked by a new `interaction.json` (inmoose `lmFit` +
   `eBayes`), blocked by R limma's `time_by_group` case in `blocked.json`. On the mink plasma EV
   prototype it reproduced the hand-written analysis to 1.7e-13 in log2fc once both used the same
-  intra-subject correlation. See "Do two groups change differently?" in
-  `docs/differential-analysis.md`.
+  intra-subject correlation. In the tool it is the Differential pane's **Group × trend** design, and
+  clicking a point plots both arms against the axis with each arm's line. See "Do two groups change
+  differently?" in `docs/differential-analysis.md`.
+- **Show Command Line now includes the Differential pane's `prism differential ... --report` line**,
+  built from the same request the Quant report button runs.
 - **Enrichment works for non-model species.** The UniProt species codes PRISM recognises grew from 18
   to about 120 (the American mink, `_NEOVI` → `nvison`, the ferret, polar bear and giant panda among
   them), each checked against g:Profiler's organism list. A protein with no gene symbol - most of a

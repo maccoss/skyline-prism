@@ -214,8 +214,8 @@ public static class QuantReport
         if (inputs.EnrichmentRun is { } run)
         {
             sb.Append("<div class=\"section-header\">Functional enrichment (g:Profiler)</div>");
-            sb.Append("<p class=\"note\">Organism <code>").Append(HtmlEncode(run.Organism)).Append("</code> (")
-              .Append(HtmlEncode(run.OrganismSource)).Append("). ")
+            sb.Append("<p class=\"note\">Organism <code>").Append(HtmlEncode(run.Organism)).Append("</code> - ")
+              .Append(HtmlEncode(run.OrganismSource)).Append(". ")
               .Append(HtmlEncode(run.DescribeMode())).Append(" Background: ")
               .Append(run.OrthologTarget is null
                   ? "the " + run.Background.ToString(Inv) + " genes tested. "

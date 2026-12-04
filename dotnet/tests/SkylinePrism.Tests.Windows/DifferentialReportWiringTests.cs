@@ -30,8 +30,51 @@ public class DifferentialReportWiringTests
     [Fact]
     public void TheQuantReport_CarriesThePanesRestriction()
     {
-        var request = Between(Source("MainWindow.QuantReport.cs"), "var request = new QuantRequest", "};");
+        var request = Between(Source("MainWindow.QuantReport.cs"), "request = new QuantRequest", "};");
         Assert.Contains("Restrictions = DiffIsTrend() ? DiffRestrictions()", request, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Detection is opt-in from the pane as from the CLI: the report runs it only when the Detection
+    /// box is ticked, and never under a design with no two groups to compare.
+    /// </summary>
+    [Fact]
+    public void TheQuantReport_RunsDetectionOnlyWhenTicked()
+    {
+        var request = Between(Source("MainWindow.QuantReport.cs"), "request = new QuantRequest", "};");
+        Assert.Contains("RunDetection = QuantDetectionCheck.IsChecked == true && !options.Design.UsesAxis()",
+            request, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"QuantDetectionCheck\" Content=\"Detection\" IsChecked=\"False\"",
+            File.ReadAllText(Path.Combine(AppDir, "MainWindow.xaml")), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Show Command Line carries the Differential pane's <c>prism differential</c> line, built by
+    /// QuantCommand from the SAME request the Quant report button runs - one builder, so the line and
+    /// the report cannot describe different analyses.
+    /// </summary>
+    [Fact]
+    public void ShowCommandLine_CarriesTheDifferentialCommand_FromTheReportsOwnRequest()
+    {
+        var show = Between(Source("MainWindow.xaml.cs"), "private void OnShowCommandLine(", "\n    }\n");
+        Assert.Contains("DifferentialCommandLine(outputDir)", show, StringComparison.Ordinal);
+        var line = Between(Source("MainWindow.QuantReport.cs"), "private string? DifferentialCommandLine(", "\n    }\n");
+        Assert.Contains("TryBuildQuantRequest(", line, StringComparison.Ordinal);
+        Assert.Contains("QuantCommand.For(", line, StringComparison.Ordinal);
+        var generate = Between(Source("MainWindow.QuantReport.cs"), "private async Task GenerateQuantReportAsync()", "\n    }\n");
+        Assert.Contains("TryBuildQuantRequest(dir, out var request", generate, StringComparison.Ordinal);
+    }
+
+    /// <summary>The pane's interaction runs Core's RunInteraction - the call the report and the CLI make.</summary>
+    [Fact]
+    public void TheInteractionDesign_RunsCoresInteraction()
+    {
+        var source = Source("MainWindow.Differential.cs");
+        Assert.Contains("\"Interaction\" => DifferentialDesign.Interaction", source, StringComparison.Ordinal);
+        var run = Between(source, "private async Task RunInteractionVolcanoAsync(", "\n    }\n");
+        Assert.Contains("Differential.RunInteraction(", run, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"Interaction\"", File.ReadAllText(Path.Combine(AppDir, "MainWindow.xaml")),
+            StringComparison.Ordinal);
     }
 
     [Fact]

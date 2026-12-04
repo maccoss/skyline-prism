@@ -600,6 +600,7 @@ or skip it, such as a patient ID nested in the groups. Switching the type or rem
 | **Unpaired** (default) | Two independent groups. |
 | **Trend, independent** | Fits a slope against a **numeric** column - a timepoint, a dose, a numeric stage - and tests whether it differs from zero. No arms. Assumes one sample per subject. |
 | **Trend, within subject** | The same slope where the same subjects are followed across that column, fitted as `[1, x, subject dummies]` - the paired design generalized from a two-level column to a numeric one. Use this whenever a subject contributes more than one sample, or the standard error is understated. |
+| **Group × trend** | Do the two arms change differently along a numeric column? Keeps **Group by / A / B** and adds **Trend over**; fits `log2 ~ group + x + group:x` and tests the difference between the arms' slopes. The effect is that difference times the observed span - positive means B rises faster than A - and the status line states the span and the sign. **Subject** is optional (`(none)` to leave it out); picked, each subject's samples are modeled as correlated, as Blocked by subject does. Moderated t only; Detection does not apply. Clicking a point plots both arms against the axis, each with the line of its own modeled change. |
 | **Paired** | Matches each subject's two samples by a **Subject** column and tests the within-subject change. The moderated t fits it as `[1, group, subject dummies]` — a *fixed*-effect subject block, as the lab's toolkit does, which takes each subject's overall level out of the residual. That is the whole point: a within-subject shift gets tested against within-subject noise rather than against the spread between people. Subjects present in only one arm, or with more than one sample in an arm, are left out and counted in the status line. |
 
 A trend design replaces **Group by / A / B** with a **Trend over** picker and a **Restrict to** picker.
@@ -752,10 +753,14 @@ in the output directory — the quantification counterpart to the QC report. It 
 contrast across every view and bundles them into one page that shares the QC report's Analysis
 Information header, so the report names the version, date, host and inputs of the run behind the
 numbers. It records the analysis parameters as a table and as YAML in `prism differential`'s own flag
-values, then renders a section per view (differential, detection, enrichment, and each panel ticked in
-the Markers pane) with embedded plots. The detection section runs the same test this pane's Detection
-view would for the contrast - Fisher, McNemar when paired, the Firth GLM when covariates are ticked -
-because both call the same code.
+values, then renders a section per view (differential, enrichment, each panel ticked in the Markers
+pane, and - when the **Detection** box beside the button is ticked - detection) with embedded plots.
+Detection is off by default and grayed under a trend or Group × trend design; unticked, the report's
+Detection section says it was not run. When it runs, it is the same test this pane's Detection view
+would run for the contrast - Fisher, McNemar when paired, the Firth GLM when covariates are ticked -
+because both call the same code. **Show Command Line** (bottom of the window) adds the
+`prism differential ... --report` line for the pane's current contrast, built from the same request the
+button runs.
 
 Beside the HTML it writes the underlying tables as CSVs, including the **raw per-sample abundances in
 linear scale** (`differential_values.csv`, `markers_<panel>_values.csv`) so the export stands on its

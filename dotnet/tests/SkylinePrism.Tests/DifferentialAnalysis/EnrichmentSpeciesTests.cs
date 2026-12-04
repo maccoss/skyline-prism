@@ -327,9 +327,9 @@ public class EnrichmentSpeciesTests
             });
 
             var html = File.ReadAllText(r.HtmlPath);
-            Assert.Contains("Organism <code>mmusculus</code> (inferred from the UniProt entry names (_MOUSE))", html);
+            Assert.Contains("Organism <code>mmusculus</code> - inferred from the UniProt entry names (_MOUSE). Mode: orthologs - ", html);
             Assert.Contains("Mode: orthologs - ", html);
-            Assert.Contains(r.Notes, n => n.StartsWith("Enrichment: organism mmusculus (inferred", StringComparison.Ordinal)
+            Assert.Contains(r.Notes, n => n.StartsWith("Enrichment: organism mmusculus - inferred", StringComparison.Ordinal)
                 && n.Contains("Mode: orthologs", StringComparison.Ordinal));
             var yaml = File.ReadAllText(Path.Combine(dir, "quant", "quant_parameters.yaml")).Replace("\r\n", "\n");
             Assert.Contains("  organism: mmusculus\n  orthologs: hsapiens\n  mode: ", yaml);

@@ -1133,6 +1133,11 @@ public partial class MainWindow : Window
             command += "\r\n\r\nprism ion-accounting -d \"" + outputDir + "\" -r \"" + raw + "\""
                 + " --product-tolerance \"10 ppm\" --precursor-tolerance \"10 ppm\"";
         }
+        // The Differential pane's contrast, as its Quant report would record it - built by the same
+        // QuantCommand from the same request the button runs, so the two cannot disagree.
+        var differential = DifferentialCommandLine(outputDir);
+        if (differential is not null)
+            command += "\r\n\r\n" + differential;
         var body =
             "Command-line equivalent of the current GUI settings.\r\n\r\n" +
             "The tool exports each input into <output>\\skyline-reports\\ (named after its batch label) and\r\n" +
