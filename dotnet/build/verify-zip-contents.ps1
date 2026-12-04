@@ -15,7 +15,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Zip,
     # The instrument-file reader is deliberately absent from the CI pack job, which packages with
-    # AllowNoPwiz to avoid cloning ~270 MB of pwiz-sharp on every push. Every PUBLISHED zip has it.
+    # AllowNoPwiz to avoid checking out and building pwiz on every push. Every PUBLISHED zip has it.
     [switch]$RequireReader
 )
 $ErrorActionPreference = 'Stop'
@@ -80,7 +80,7 @@ try {
         foreach ($dll in @('SkylinePrism.Pwiz.dll', 'Pwiz.Data.MsData.dll')) {
             if (-not ($entries.Path -contains $dll)) {
                 $problems += ("missing $dll - acquired ion counts would be unmeasurable and the " +
-                    "Ion accounting pane would never appear. Check that the pwiz-sharp checkout " +
+                    "Ion accounting pane would never appear. Check that the pwiz checkout " +
                     "is present and that Pwiz.props resolves it")
             }
         }

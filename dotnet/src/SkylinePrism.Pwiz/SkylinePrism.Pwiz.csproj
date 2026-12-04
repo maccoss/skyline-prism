@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    PRISM's bridge to pwiz-sharp: reads the acquired MS2 total ion current out of instrument
-    data files, which is the denominator the MS2 signal accounting cannot get from any Skyline
-    export.
+    PRISM's bridge to pwiz, the .NET 10 ProteoWizard core: reads the acquired MS2 total ion
+    current out of instrument data files, which is the denominator the MS2 signal accounting
+    cannot get from any Skyline export.
 
     OPTIONAL by design - see ..\Pwiz.props. With no pwiz checkout this project still builds and
     simply registers no reader, so the accounting reports the acquired total as unknown and
@@ -15,9 +15,9 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <RootNamespace>SkylinePrism.Pwiz</RootNamespace>
     <AssemblyName>SkylinePrism.Pwiz</AssemblyName>
-    <Description>Reads acquired MS2 signal from instrument data files, through pwiz-sharp.</Description>
+    <Description>Reads acquired MS2 signal from instrument data files, through ProteoWizard.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <!-- pwiz-sharp is a large third-party tree with its own documentation conventions; its
+    <!-- pwiz is a large third-party tree with its own documentation conventions; its
          CS1591s are not ours to fix and would drown the warning-free build we do keep. -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
@@ -30,6 +30,7 @@
 
   <ItemGroup Condition="'$(PwizAvailable)' != 'true'">
     <Compile Remove="PwizMs2SignalReader.cs" />
+    <Compile Remove="PwizMs2SignalReader.Ions.cs" />
     <Compile Remove="VendorReaders.cs" />
   </ItemGroup>
 
@@ -66,9 +67,13 @@
 
   <Target Name="ReportPwizAvailability" BeforeTargets="Build">
     <Message Condition="'$(PwizAvailable)' == 'true'" Importance="normal"
-             Text="SkylinePrism.Pwiz: building against pwiz-sharp at $(PwizSharpDir)" />
+             Text="SkylinePrism.Pwiz: building against the pwiz checkout at $(PwizDir)" />
     <Message Condition="'$(PwizAvailable)' != 'true'" Importance="normal"
-             Text="SkylinePrism.Pwiz: no pwiz-sharp at $(PwizSharpDir); acquired MS2 signal will read as unknown. Set -p:PwizSharpDir to enable it." />
+             Text="SkylinePrism.Pwiz: no pwiz checkout at $(PwizDir) (looked for $(PwizMsDataProject)); acquired MS2 signal will read as unknown. Set -p:PwizDir to the root of a ProteoWizard/pwiz master checkout to enable it." />
+    <!-- The old property named the pwiz-sharp/ subfolder of the PR branch. Still honored as the
+         repository root, but say so: an old value silently drops the reader. -->
+    <Warning Condition="'$(PwizSharpDir)' != ''"
+             Text="SkylinePrism.Pwiz: PwizSharpDir is deprecated; pass -p:PwizDir with the ROOT of a ProteoWizard/pwiz master checkout (the reader is no longer under a pwiz-sharp/ subfolder)." />
   </Target>
 
 </Project>
