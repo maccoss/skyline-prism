@@ -38,7 +38,9 @@ public static class DifferentialCsv
             Directory.CreateDirectory(dirName);
 
         using var w = new StreamWriter(path);
-        w.WriteLine(result.IsTrend
+        if (result.Interaction is { } axis)
+            w.WriteLine(InteractionHeader(axis, groupBy, aLabel, bLabel));
+        else w.WriteLine(result.IsTrend
             ? $"# trend: {groupBy} from {aLabel} to {bLabel} (span {result.TrendRange.ToString("0.####", CultureInfo.InvariantCulture)}); "
               + "log2fc is the modeled change ACROSS that span, slope = log2fc / span"
             : $"# contrast: {groupBy} = {bLabel} vs {aLabel} (positive log2FC is higher in {bLabel})");
@@ -79,6 +81,16 @@ public static class DifferentialCsv
             }));
         }
     }
+
+    /// <summary>
+    /// The first header line of an interaction's table: the arms, the axis and its span, what
+    /// <c>log2fc</c> and the two <c>mean_</c> columns are, and which way round the sign is.
+    /// </summary>
+    public static string InteractionHeader(InteractionAxis axis, string groupBy, string aLabel, string bLabel) =>
+        $"# interaction: {groupBy} = {bLabel} vs {aLabel} along {axis.DescribeRange()}; "
+        + $"log2fc = ({bLabel} slope - {aLabel} slope) x span, the difference between the two arms' "
+        + $"modeled changes across that span ({axis.SignConvention(aLabel, bLabel)}); "
+        + "mean_a and mean_b are each arm's own modeled change across the span";
 
     /// <summary>The correction's full name, as the CSV header and the CLI's summary line print it.</summary>
     public static string CorrectionName(MultipleTesting correction) => correction switch

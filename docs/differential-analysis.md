@@ -49,13 +49,16 @@ prior** - which is how `proteomics-toolkit` models it too.
 | blocked by subject | moderated t | R `limma::duplicateCorrelation` + `lmFit(block=, correlation=)` + `eBayes` |
 | trend, independent | moderated t | the same composition over `[1, x]` |
 | trend, within subject | moderated t | the same composition over `[1, x, subject dummies]` |
+| group by trend interaction | moderated t | inmoose `lmFit` + `eBayes` on `~ group * x`; with a subject, R `limma::duplicateCorrelation` + `lmFit(block=, correlation=)` + `eBayes` |
 
 Detection (the peptide on/off view) follows the design too: Fisher exact unpaired, McNemar's exact
 test paired (`statsmodels.stats.contingency_tables.mcnemar(exact=True)`), and the Firth-penalized LRT
 when covariates are set — the last being unpaired whatever the design, since a paired adjusted binary
 outcome needs conditional logistic regression, which is not implemented. Under the blocked design
 detection has no counterpart: it runs Fisher (or Firth) on samples and says that its p-values do not
-account for subjects sampled more than once.
+account for subjects sampled more than once. Under the interaction design detection does not
+apply at all: it compares how often a feature is seen in two groups, and has no way to ask whether
+that changes differently along an axis.
 
 Variance priors: **global** (Smyth 2004), **limma-trend** (`trend=TRUE`, the default at peptide
 level), **limma-trend-intensity-n-peptides** (limma-trend plus peptide count, the default at protein
@@ -456,14 +459,72 @@ What it is not:
   trend and the toolkit has no blocked fit. The prior's shape comes from the controls (or design
   groups) as always, and its level and `d0` are calibrated to the GLS residual variances by the same
   step `toolkit_end_to_end.json` pins; the GLS itself is pinned by `blocked.json`.
-- **Two-arm only.** A trend, or time by group with a subject block, is not offered yet; the GLS fit
-  itself takes any design, and `blocked.json`'s `time_by_group` case already pins it on one.
+- **Two-arm only.** A trend with a subject block is not offered. Time by group with a subject block
+  is: the interaction design below, whose GLS is pinned by `blocked.json`'s `time_by_group` case.
 - Samples with no subject are left out and counted. A run where no subject has two samples is the
   unpaired fit, at a correlation of 0, and says so.
 - Each arm needs at least two subjects (`--min-per-group`), however many samples it holds. Between
   subjects the subjects are the replicates, and with one subject per arm the subject indicators are
   the group column itself: `duplicateCorrelation` then answers 0, and the "blocked" fit would be the
   unpaired one under another name. It is refused instead, with each arm's subject count.
+
+### Do two groups change differently? The interaction design
+
+**Group by trend interaction** (`--design interaction`) asks whether two arms change DIFFERENTLY
+along a numeric axis - whether pregnant animals' plasma changes over the days to whelping in a way
+pseudopregnant animals' does not. Each feature is fitted as
+
+```
+log2 ~ 1 + group + x + group:x  (+ any --adjust-for covariates)
+```
+
+with `x` the `--trend-over` axis (any axis a trend takes, including one read out of a text column),
+`group` from `--group-by` with `-a` as the reference arm, and the `group:x` coefficient - the
+difference between the two arms' slopes - tested with the moderated t under any of the priors, then
+corrected as usual.
+
+**The effect is the difference in modeled change across the observed range**: the coefficient times
+the span of `x` over the samples used, in log2 units, exactly as a trend reports a slope. So
+`--min-log2fc 1` means "one arm's modeled change across the range differs from the other's by at
+least two-fold", whatever units the axis is in. **Positive means B rises faster than A** (or falls
+more slowly). `differential.csv`'s first line states the arms, the axis, its endpoints and span, and
+the sign; its `mean_a` and `mean_b` columns are each arm's own modeled change across the span, so
+`mean_b - mean_a = log2fc`, and a feature where only B moves reads that way at a glance. The quant
+report's parameter table carries the same two lines.
+
+**With `--subject`, each subject's samples are modeled as correlated**, exactly as the blocked design
+models them: one consensus correlation from `duplicateCorrelation` on the interaction design, then
+generalized least squares (`lmFit(block=, correlation=)`). That is the design for subjects followed
+along the axis, which is the usual reason to ask this question. Without `--subject` every sample is
+independent and, as everywhere else, a feature with missing values is fitted on its observed samples;
+with it, only features observed in every selected sample are tested, as under the blocked design.
+
+PRISM fits `[1, group:x, group, x, covariates]` with `x` centered on the samples used. Centering
+moves the meaning of the group column (the difference at the mean of `x` rather than at `x = 0`) but
+not the interaction coefficient or its standard error, so the test is limma's on the uncentered
+`~ group * x`, and the goldens fit that uncentered design to prove it:
+
+- `interaction.json` (`generate.py`'s `gen_interaction`): inmoose's `lmFit` and `eBayes`, global and
+  `trend=TRUE`, on complete data and on data with a numeric covariate and scattered missing values.
+  PRISM agrees to 7.5e-14 on t and 8.5e-13 relative on p.
+- `blocked.json`'s `time_by_group` (R limma 3.68.5): the same design blocked by subject. PRISM
+  estimates the correlation itself and agrees to 1.4e-14 on t and 5.7e-14 relative on p.
+
+Each arm needs `--min-per-group` samples and at least two distinct axis values - otherwise its slope,
+and the difference, cannot be estimated - and the refusal says which arm fell short. Samples with no
+axis value, and (with `--subject`) samples with no subject, are left out and counted. Detection is not
+run under this design (above), and a trend's `--restrict-to` does not apply: the arms already choose
+the samples.
+
+**Against the mink prototype.** The design was first prototyped by hand
+(`interaction_prototype.py`: GLS at a fixed correlation, global eBayes, BH) on an 84-sample,
+40-animal mink plasma EV run, Pregnant vs Pseudopregnant along Days_to_Whelp (-83 to 46). Run with
+`--prior global`, PRISM reproduces it on all 5,719 proteins to 0.021 in log2fc and 2.8% relative in p,
+with the same top 20 proteins in the same order of evidence (TJAP1 first) and the same verdict - no
+protein at adjusted p < 0.05. All of that difference is the correlation: the prototype borrowed 0.0801
+from PRISM's additive blocked model, where PRISM estimates 0.0829 on the interaction design itself,
+as limma does when `duplicateCorrelation` is given the design that is fitted. Rerun at 0.0829, the
+prototype and PRISM agree to 1.7e-13 in log2fc and 1.1e-10 relative in p.
 
 ### Paired is a fixed-effect subject block
 
@@ -566,6 +627,14 @@ A between-subject contrast where subjects were sampled more than once takes the 
 prism differential -d output/ --group-by Sex -a F -b M --design blocked --subject patient_id
 ```
 
+Whether two arms change differently along an axis takes the interaction design: the arms and the
+axis together, and optionally the subject column (see "Do two groups change differently?" above):
+
+```bash
+prism differential -d output/ --design interaction --group-by Sample_Group \
+    -a Pseudopregnant -b Pregnant --trend-over Days_to_Whelp --subject Subject_ID
+```
+
 A trend takes `--trend-over` in place of the arms, and the within-subject form also takes
 `--subject`:
 
@@ -651,14 +720,16 @@ higher in B and those lower in B as two lists against the same background, so ev
 way its genes moved; `pooled` submits every hit as one list. Pooling is the weaker test when the
 biology is directional: a pathway whose members all rise shares the list with an unrelated one whose
 members all fall, each diluting the other's over-representation, and the term cannot say which way
-it went. `--organism` names the g:Profiler organism (`hsapiens`, `mmusculus`, `rnorvegicus`, ...).
+it went. `--organism` names the g:Profiler organism (`hsapiens`, `mmusculus`, `nvison`, ...).
 Without it, the organism is inferred from the species code most of the run's UniProt entry names
 carry (`ICAM1_MOUSE`), taken as a majority so contaminants (human keratins, a yeast spike-in) do not
-decide it; with no species code in the names it falls back to `hsapiens` and the report says so. Up
-to this release every run was queried as human. g:Profiler matches symbols without regard to case,
-so mouse symbols mostly landed on their human namesakes and results looked plausible, but the
-annotations were human and mouse-only genes dropped out of both query and background. The recorded
-command always names both flags, so a re-run queries what the report did.
+decide it. When no name carries a species code, the species most headers of the run's FASTA name is
+used instead (UniProt `OX=` taxonomy id or `OS=`, or NCBI's trailing `[Genus species]`; the FASTA
+is the one `parameters.json` records, or the run's archived copy). A run whose species is still
+unknown, or has no g:Profiler organism mapped, is **not** queried as human: enrichment is skipped and
+the report says why (see "Enrichment for non-model species" below). Name it with `--organism`; adding
+`--enrichment-orthologs hsapiens` then reaches human annotations deliberately, through orthologs. The recorded command names the direction, the organism
+when one was resolved, and the ortholog target, so a re-run queries what the report did.
 
 The report contains:
 
@@ -682,15 +753,22 @@ The report contains:
   report says so, and records `command_unavailable:` with the reason, in place of a command that
   would quietly select a different contrast;
 - **differential abundance** - the volcano and a ranked hit table;
-- **detection frequency** - the peptide on/off test, for a two-group contrast, chosen exactly as the
-  Detection pane chooses it (`DetectionAnalysis` in Core serves both): the Firth-penalized GLM when
-  covariates are set, McNemar's exact test over the matched subjects when the design is paired, and
-  Fisher exact otherwise. The section names the test, and a paired design that had to run unpaired
-  says why;
+- **detection frequency, only when asked for** (`--detection`, or the **Detection** box beside the
+  pane's Quant report button; off by default - see "Detection is off by default" below) - the peptide
+  on/off test, for a two-group contrast, chosen exactly as the Detection pane chooses it
+  (`DetectionAnalysis` in Core serves both): the Firth-penalized GLM when covariates are set,
+  McNemar's exact test over the matched subjects when the design is paired, and Fisher exact
+  otherwise. The section names the test, and a paired design that had to run unpaired says why. When
+  it did not run, the section says why instead, and `quant_parameters` records
+  `detection: enabled: false` with a `not_run:` reason. The recorded command carries `--detection`
+  only when the test ran;
 - **functional enrichment** - the g:Profiler bars and terms, one block for the hits higher in B and
-  one for those lower (or a single block when pooled), with the organism queried and how it was
-  chosen, when the network is reachable and there are significant genes. `enrichment_terms.csv`
-  leads with a `direction` column (`up`, `down` or `pooled`), since one term can be enriched both ways;
+  one for those lower (or a single block when pooled), with the organism, how it was chosen, and the
+  mode (`native`, or `orthologs` with how many proteins mapped), when the network is reachable and
+  there are significant genes. When it did not run - not asked for, an unknown species, no hits, no
+  network - the section says why, and `quant_parameters` records `enrichment: not_run:`.
+  `enrichment_terms.csv` leads with a `direction` column (`up`, `down` or `pooled`), since one term
+  can be enriched both ways;
 - **marker panels** - a heatmap and panel-score boxplot for each selected panel.
 
 Beside the HTML it writes the result tables as CSVs (`differential.csv` - the same file, from the
@@ -700,8 +778,68 @@ abundances in LINEAR scale** (`differential_values.csv`, `markers_<panel>_values
 `2^log2`, matching `corrected_*.parquet`) so the export stands on its own for reanalysis. Long tables
 are capped to a preview in the HTML; the full rows are in the companion CSV. A view with nothing to
 show is omitted with a note rather than failing the report - no merged_data (detection), no network or
-no significant genes (enrichment), no panels (markers), a trend (detection and the raw-value table) -
-and each omission is printed on the console or the pane's status line with its reason.
+no significant genes (enrichment), no panels (markers), a trend (detection and the raw-value table),
+an interaction (detection) - and each omission is printed on the console or the pane's status line
+with its reason. A skipped detection test also says so in the report's own Detection section, so a
+reader of the file knows it was not run rather than that it found nothing.
+
+### Enrichment for non-model species
+
+Enrichment used to assume a well-annotated species: it submitted gene symbols, and an organism it
+could not identify was queried as human. Both fail for a species such as the American mink, which
+g:Profiler carries (`nvison`, from Ensembl) but whose UniProt entries are mostly unreviewed TrEMBL
+records without a gene name.
+
+**More species.** The species-code table covers about 120 UniProt mnemonics - the model organisms,
+primates, carnivores (`NEOVI` → `nvison`, `MUSPF` → `mpfuro`, `URSMA` → `umaritimus`,
+`AILME` → `amelanoleuca`), livestock, cetaceans, rodents, birds, fish, insects and crop plants. Every
+id was checked against g:Profiler's own organism list by scientific name, so the table never sends an
+organism g:Profiler does not have.
+
+**Accessions where there is no symbol.** Each protein is submitted by its gene symbol when it has
+one, else by its UniProt accession (`leading_uniprot_id`, or the accession inside a FASTA-style
+`leading_protein`). g:Profiler maps each identifier in a list on its own, whatever its namespace, so
+one query carries both; it accepts accessions for the background as well as the query (checked on
+the mink run: 260 of the top 300 accessions mapped, and the full 5,719-protein accession background
+was taken as the custom domain). Measured with g:Convert on two real runs:
+
+| Run | Proteins | With a symbol | Symbols map | Accessions map | Symbol, else accession |
+|---|---|---|---|---|---|
+| American mink plasma EVs (`nvison`) | 5,719 | 3,575 | 3,497 | 5,131 | **5,586** |
+| Human plasma (`hsapiens`) | 6,660 | 6,650 | 6,620 | 6,603 | **6,620** |
+
+Symbol-first rather than accessions everywhere, because for a well-annotated species the accession
+is the worse identifier: in the human run it reached slightly fewer genes, and it mapped to more than
+one Ensembl gene 482 times against 71 for a symbol (immunoglobulin and HLA entries). Symbol-first
+leaves a human or mouse query exactly what it was and adds, for the mink, 2,089 proteins a symbol
+could not name. The report counts how many proteins went by accession.
+
+**Unknown species are skipped, not queried as human.** With no `--organism`, a run whose majority
+species code has no g:Profiler organism here (the sea otter, `_ENHLU`, is not in g:Profiler at all)
+- or whose protein names carry no species code - gets no enrichment, and the report, the console or
+status line and `quant_parameters.yaml` say why. Querying it as human is what made mouse runs look
+plausible before organism inference, and for a non-model species it is worse: the symbols that happen
+to match a human gene are enriched against human annotations, the rest vanish from query and
+background, and the result reads as the species' own. A species g:Profiler carries but this table
+does not can be named with `--organism`, or in the Differential pane's **Organism** box, which
+also lists every organism PRISM knows by common name.
+
+**Orthologs, on request.** `--enrichment-orthologs hsapiens` maps every tested protein to its human
+orthologs with g:Profiler's g:Orth (one request for the whole background), replaces the hits and the
+background by those orthologs, and runs g:GOSt in `hsapiens`. A protein with no ortholog leaves both
+lists, so the domain stays one the hits could have come from. Use it when a species' own annotation
+is thin; most GO terms of a newly sequenced mammal are inferred electronically from human orthologs
+anyway, while the human genes carry the curated annotation and the Reactome and KEGG pathways. It is
+opt-in because it changes what a term means - the hits' human counterparts are enriched, not the hits
+- and the report says so: `Mode: orthologs - N of M tested nvison identifiers have a hsapiens
+ortholog`, with per-direction counts. A term still names the proteins that were measured (their
+symbols or accessions), not the human gene ids. The organism the proteins came from must still be
+known (inferred or `--organism`), because g:Orth needs it.
+
+```bash
+prism differential -d output/ --group-by Group_Stage -a Pseudopregnant_Late_pregnancy \
+    -b Pregnant_Late_pregnancy --min-log2fc 0 --report --enrichment-orthologs hsapiens
+```
 
 ## PRISM, `proteomics-toolkit` and limma
 
@@ -825,6 +963,31 @@ trend log2fc is the change across the observed span; divide by the span to compa
 toolkit's per-unit slope.
 
 ## Detection (peptide on/off)
+
+### Detection is off by default
+
+The quant report runs the detection test only when asked: `prism differential --report --detection`,
+or the **Detection** box beside the pane's **Quant report...** button. The test is unchanged; it
+moved out of the default because on ordinary data it does not earn its place.
+
+- **On ordinary proteins it repeats the abundance test.** A peptide drops below detection in one
+  group mostly because its protein is less abundant there, which the moderated t on the protein
+  already measures, with far more information than a detected/not-detected call. On the mink plasma
+  EV data, the top detection peptides all belonged to proteins the moderated t had already called.
+- **It cannot reach significance at the scale it is run at.** It tests every peptide - about 60,000
+  on that run - with Fisher's exact test at about 12 vs 12 samples. A peptide seen in every sample
+  of one arm and none of the other reaches p = 7.4e-7, the smallest that design allows, which
+  Benjamini-Hochberg over 60,000 tests raises to about 0.04. Only perfect separation can survive, and
+  nothing short of it does: one sample out of place gives p = 9.6e-6 and, even ranked first, an
+  adjusted p of about 0.6.
+- **It is for features that are genuinely on or off**, where abundance is the wrong question: a
+  cryptic-exon peptide that exists only where splicing failed, a variant peptide present only in
+  carriers. Ask for it there.
+
+When it does not run, the report's Detection section and `quant_parameters` (`detection: enabled:
+false`, `not_run:`) say why, so a reader knows it was not run rather than that it found nothing. It
+never runs under a trend or an interaction (no two groups to compare on detection); `--detection`
+there is refused. The pane's own Detection view is separate and runs whenever it is opened.
 
 The Detection view tests whether a peptide is observed at different rates between the groups. With
 no covariates that is Fisher's exact test, pinned to `scipy.stats.fisher_exact`. With covariates it

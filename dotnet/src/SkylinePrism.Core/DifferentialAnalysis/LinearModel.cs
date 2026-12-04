@@ -55,7 +55,7 @@ public sealed class LinearModelFit
 public sealed class ObservedLinearModelFit
 {
     internal ObservedLinearModelFit(double[] coefficient, double[] stdevUnscaled, double[] sigma,
-        double[] dfResidual, double[] amean, int[] nObserved)
+        double[] dfResidual, double[] amean, int[] nObserved, double[]? companion = null)
     {
         Coefficient = coefficient;
         StdevUnscaled = stdevUnscaled;
@@ -63,7 +63,16 @@ public sealed class ObservedLinearModelFit
         DfResidual = dfResidual;
         Amean = amean;
         NObserved = nObserved;
+        Companion = companion;
     }
+
+    /// <summary>
+    /// The coefficient of the companion column <see cref="LinearModel.FitObserved"/> was asked to keep
+    /// as well - not tested, only reported (the reference arm's slope under an interaction design) -
+    /// or null when none was asked for. NaN where that column cannot be estimated from a feature's
+    /// observed samples.
+    /// </summary>
+    public double[]? Companion { get; }
 
     /// <summary>
     /// The samples each feature was observed in - those with a finite value - out of the columns
@@ -230,8 +239,12 @@ public static class LinearModel
     /// <param name="columns">The matrix columns the design's rows stand for, in design order.</param>
     /// <param name="designSamplesByCoef">The design over those columns; full column rank.</param>
     /// <param name="testedColumn">The design column whose coefficient is tested.</param>
+    /// <param name="companionColumn">A second design column whose coefficient is kept too
+    /// (<see cref="ObservedLinearModelFit.Companion"/>), held to the same estimability rule as the
+    /// tested one; negative for none.</param>
     public static ObservedLinearModelFit FitObserved(
-        double[,] exprLog2, IReadOnlyList<int> columns, double[,] designSamplesByCoef, int testedColumn)
+        double[,] exprLog2, IReadOnlyList<int> columns, double[,] designSamplesByCoef, int testedColumn,
+        int companionColumn = -1)
     {
         var nFeatures = exprLog2.GetLength(0);
         var nSamples = columns.Count;
@@ -251,6 +264,9 @@ public static class LinearModel
         Array.Fill(stdevUnscaled, double.NaN);
         Array.Fill(sigma, double.NaN);
         Array.Fill(amean, double.NaN);
+        var companion = companionColumn >= 0 ? new double[nFeatures] : null;
+        if (companion is not null)
+            Array.Fill(companion, double.NaN);
 
         // Group the features by which samples they were observed in. A value that is not finite is
         // missing, as limma's lmFit takes it (is.finite): an infinity is not a measurement. A complete
@@ -327,6 +343,8 @@ public static class LinearModel
 
             var at = kept.IndexOf(testedColumn);
             var estimable = at >= 0 && TestedIsEstimable(observedDesign, testedColumn);
+            var companionAt = companion is null ? -1 : kept.IndexOf(companionColumn);
+            var companionEstimable = companionAt >= 0 && TestedIsEstimable(observedDesign, companionColumn);
             for (var i = 0; i < members.Count; i++)
             {
                 var f = members[i];
@@ -338,10 +356,14 @@ public static class LinearModel
                     coefficient[f] = fit.Coefficients[i, at];
                     stdevUnscaled[f] = fit.StdevUnscaled[at];
                 }
+
+                if (companionEstimable)
+                    companion![f] = fit.Coefficients[i, companionAt];
             }
         }
 
-        return new ObservedLinearModelFit(coefficient, stdevUnscaled, sigma, dfResidual, amean, nObserved);
+        return new ObservedLinearModelFit(coefficient, stdevUnscaled, sigma, dfResidual, amean, nObserved,
+            companion);
     }
 
     /// <summary>

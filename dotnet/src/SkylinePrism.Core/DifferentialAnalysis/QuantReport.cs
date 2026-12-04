@@ -54,7 +54,21 @@ public sealed class QuantReportInputs
 
     /// <summary>The detection test the design called for (<see cref="DetectionAnalysis"/>); null omits the section.</summary>
     public DetectionAnalysisResult? Detection { get; init; }
+
+    /// <summary>
+    /// Why there is no <see cref="Detection"/> result - not requested, not applicable to the design,
+    /// or no merged_data - shown in the report's Detection section, so a reader knows the test was not
+    /// run rather than that it found nothing. Null with no result omits the section.
+    /// </summary>
+    public string? DetectionNotRun { get; init; }
     public IReadOnlyList<EnrichmentTerm>? Enrichment { get; init; }
+
+    /// <summary>
+    /// Why there is no enrichment - not requested, an organism that is unknown or not in g:Profiler, no
+    /// hits, the network - shown in the report's enrichment section, so an unknown species reads as
+    /// "not run, and why" rather than as an empty result. Null with no result omits the section.
+    /// </summary>
+    public string? EnrichmentNotRun { get; init; }
 
     /// <summary>How <see cref="Enrichment"/> was produced - organism, direction, genes per query - or null.</summary>
     public EnrichmentRun? EnrichmentRun { get; init; }
@@ -69,7 +83,7 @@ public sealed class QuantReportInputs
 /// <c>qc_report.html</c>. It shares the QC report's Analysis Information header (via
 /// <see cref="QcReport.AppendRunInfo"/>, read from the run's <c>parameters.json</c>), records the quant
 /// analysis parameters as a table and re-runnable YAML, and renders a section per requested view
-/// (Differential, Detection, Enrichment, Markers) with embedded plots. Alongside it, the same result
+/// (Differential, Detection when asked for, Enrichment, Markers) with embedded plots. Alongside it, the same result
 /// tables are written as CSVs under a <c>quant/</c> folder, the way the pipeline writes its own outputs.
 /// </summary>
 public static class QuantReport
@@ -148,7 +162,12 @@ public static class QuantReport
         AppendMessages(sb, "Warnings", res.Warnings);
 
         // --- Detection ---
-        if (inputs.Detection is { } det)
+        if (inputs.Detection is null && inputs.DetectionNotRun is { } notRun)
+        {
+            sb.Append("<div class=\"section-header\">Detection frequency</div>");
+            sb.Append("<p class=\"note\">").Append(HtmlEncode(notRun)).Append("</p>");
+        }
+        else if (inputs.Detection is { } det)
         {
             sb.Append("<div class=\"section-header\">Detection frequency</div>");
             // The same test the Detection pane runs for this contrast (DetectionAnalysis chooses it for
@@ -195,25 +214,36 @@ public static class QuantReport
         if (inputs.EnrichmentRun is { } run)
         {
             sb.Append("<div class=\"section-header\">Functional enrichment (g:Profiler)</div>");
-            sb.Append("<p class=\"note\">Organism <code>").Append(HtmlEncode(run.Organism)).Append("</code> (")
-              .Append(HtmlEncode(run.OrganismSource)).Append("); background: the ")
-              .Append(run.Background.ToString(Inv)).Append(" genes tested. ")
+            sb.Append("<p class=\"note\">Organism <code>").Append(HtmlEncode(run.Organism)).Append("</code> - ")
+              .Append(HtmlEncode(run.OrganismSource)).Append(". ")
+              .Append(HtmlEncode(run.DescribeMode())).Append(" Background: ")
+              .Append(run.OrthologTarget is null
+                  ? "the " + run.Background.ToString(Inv) + " genes tested. "
+                  : "the " + run.Background.ToString(Inv) + " " + HtmlEncode(run.OrthologTarget)
+                    + " genes those tested identifiers map to. ")
               .Append(run.Pooled
                   ? "Every hit was submitted as one list, whichever way it moved."
-                  : "Hits higher and lower in " + HtmlEncode(inputs.BLabel) + " were submitted as two lists, so "
+                  : (res.IsInteraction ? "Hits rising faster and slower in " : "Hits higher and lower in ")
+                    + HtmlEncode(inputs.BLabel) + " were submitted as two lists, so "
                     + "each term says which way its genes moved.")
               .Append("</p>");
             foreach (var q in run.Queries)
             {
-                var label = Enrichment.Enrichment.DescribeDirection(q.Direction, inputs.BLabel);
+                var label = Enrichment.Enrichment.DescribeDirection(q.Direction, inputs.BLabel, res.IsInteraction);
                 var mine = run.Terms.Where(t => t.Direction == q.Direction).ToList();
                 sb.Append("<h3>").Append(HtmlEncode(char.ToUpperInvariant(label[0]) + label[1..]))
-                  .Append($": {mine.Count} term{(mine.Count == 1 ? "" : "s")} from {q.SignificantGenes} gene{(q.SignificantGenes == 1 ? "" : "s")}</h3>");
+                  .Append($": {mine.Count} term{(mine.Count == 1 ? "" : "s")} from {q.SignificantGenes} gene{(q.SignificantGenes == 1 ? "" : "s")}")
+                  .Append(q.OrthologsMapped is { } mapped
+                      ? $" ({mapped} with a {HtmlEncode(run.OrthologTarget!)} ortholog)"
+                      : string.Empty)
+                  .Append("</h3>");
                 if (mine.Count == 0)
                 {
                     sb.Append(q.SignificantGenes == 0
                         ? "<p class=\"note\">No significant genes in this direction - nothing was submitted.</p>"
-                        : "<p class=\"note\">No term was enriched.</p>");
+                        : q.OrthologsMapped == 0
+                            ? "<p class=\"note\">None of them has an ortholog there - nothing was submitted.</p>"
+                            : "<p class=\"note\">No term was enriched.</p>");
                     continue;
                 }
 
@@ -222,6 +252,11 @@ public static class QuantReport
                 AppendEnrichmentTable(sb, mine.Take(maxHitRows));
                 AppendPreviewNote(sb, mine.Count, maxHitRows, "enrichment_terms.csv (every term, full gene lists)");
             }
+        }
+        else if (inputs.Enrichment is not { Count: > 0 } && inputs.EnrichmentNotRun is { } enrichmentNotRun)
+        {
+            sb.Append("<div class=\"section-header\">Functional enrichment (g:Profiler)</div>");
+            sb.Append("<p class=\"note\">").Append(HtmlEncode(enrichmentNotRun)).Append("</p>");
         }
         else if (inputs.Enrichment is { Count: > 0 } terms)
         {
@@ -282,6 +317,13 @@ public static class QuantReport
             Kv(sb, "Blocked by subject", blocking);
         Kv(sb, "Multiple testing", DifferentialCsv.CorrectionName(options.Correction));
         Kv(sb, "Hit rule", rule.Describe(effectName));
+        if (res.Interaction is { } axis)
+        {
+            Kv(sb, "Interaction", $"{axis.DescribeRange()}; the effect is (B slope - A slope) x span, the "
+                + "difference between the two arms' modeled changes across that span");
+            Kv(sb, "Sign", axis.SignConvention(QuantAxisLabel(quant.Contrast.GroupA), QuantAxisLabel(quant.Contrast.GroupB)));
+        }
+
         Kv(sb, "Groups", res.IsTrend
             ? $"n = {res.NA}" + (res.NSubjects > 0 ? $" ({res.NSubjects} subjects)" : string.Empty)
             : res.DescribeArms());
@@ -571,6 +613,9 @@ public static class QuantReport
             sb.Append("<li>").Append(HtmlEncode(m)).Append("</li>");
         sb.Append("</ul></div>");
     }
+
+    private static string QuantAxisLabel(IReadOnlyList<string>? levels) =>
+        ContrastArms.Describe(levels ?? Array.Empty<string>());
 
     private static void Kv(StringBuilder sb, string key, string value) =>
         sb.Append("<tr><td>").Append(HtmlEncode(key)).Append("</td><td>")

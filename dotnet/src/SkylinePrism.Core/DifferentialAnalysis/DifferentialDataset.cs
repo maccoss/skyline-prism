@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using SkylinePrism.Core.IO;
+using SkylinePrism.Core.Pipeline;
 
 namespace SkylinePrism.Core.DifferentialAnalysis;
 
@@ -88,10 +89,11 @@ public sealed class DifferentialDataset
 
     private DifferentialDataset(FeatureLevel level, double[,] exprLog2, string[] featureIds,
         string[] featureLabels, string[] featureGenes, string[] featureGroups,
-        string[] featureAccessions, string[] featureProteinNames, double[]? peptideCounts,
-        string[] sampleIds, string idColumn, string labelColumn,
+        string[] featureAccessions, string[] featureProteinNames, string[] featureUniProtAccessions,
+        double[]? peptideCounts, string[] sampleIds, string idColumn, string labelColumn,
         IReadOnlyList<string> metadataColumns, Dictionary<string, string?[]> metaByColumn)
     {
+        FeatureUniProtAccessions = featureUniProtAccessions;
         PeptideCounts = peptideCounts;
         _featureGroups = featureGroups;
         _featureAccessions = featureAccessions;
@@ -123,6 +125,24 @@ public sealed class DifferentialDataset
     /// <see cref="FeatureIds"/>. The species code in them is what enrichment infers its organism from.
     /// </summary>
     public IReadOnlyList<string> FeatureProteinNames => _featureProteinNames;
+
+    /// <summary>
+    /// The protein FASTA the run used, as its <c>parameters.json</c> records it (the run's archived
+    /// copy when the original has gone), or null when it recorded none or the file is not there.
+    /// Enrichment falls back to the species its headers name when the entry names carry no species
+    /// code (<see cref="Enrichment.Enrichment.ResolveOrganism(string?, IEnumerable{string?}, string?, out string)"/>).
+    /// </summary>
+    public string? FastaPath { get; init; }
+
+    /// <summary>
+    /// Each feature's leading UniProt accession(s) (<c>A0A8C7ATY9</c>), parallel to
+    /// <see cref="FeatureIds"/>: <c>leading_uniprot_id</c>, member by member, else the accession
+    /// read out of <c>leading_protein</c> (the middle field of <c>sp|P02768|ALBU_HUMAN</c>, or the
+    /// whole value when it is not a FASTA id); <c>;</c>-separated for a shared peptide, empty where
+    /// the matrix names none. What enrichment submits for a protein with no gene symbol
+    /// (<see cref="Enrichment.EnrichmentIdentifiers"/>).
+    /// </summary>
+    public IReadOnlyList<string> FeatureUniProtAccessions { get; }
 
     /// <summary>
     /// Human-readable feature labels, parallel to <see cref="FeatureIds"/>: for a protein its gene,
@@ -530,9 +550,39 @@ public sealed class DifferentialDataset
             metaByColumn[metaColumns[m]] = values;
         }
 
+        var featureUniProtAccessions = featureUniProtIds
+            .Select((u, i) => UniProtAccessions(u, featureAccessions[i])).ToArray();
         return new DifferentialDataset(level, exprLog2, featureIds, featureLabels, featureGenes,
-            featureGroups, featureAccessions, featureProteinNames, peptideCounts,
-            sampleCols, idColumn, labelColumn, metaColumns, metaByColumn);
+            featureGroups, featureAccessions, featureProteinNames, featureUniProtAccessions, peptideCounts,
+            sampleCols, idColumn, labelColumn, metaColumns, metaByColumn)
+        {
+            FastaPath = RunFasta(outputDir),
+        };
+    }
+
+    /// <summary>
+    /// The FASTA <paramref name="outputDir"/>'s <c>parameters.json</c> names - the search database
+    /// (<c>parsimony.fasta_path</c>), else iBAQ's - or null. Never throws: a directory with no
+    /// parameters.json, or one that cannot be read, still loads; enrichment then has only the entry
+    /// names to go on.
+    /// </summary>
+    private static string? RunFasta(string outputDir)
+    {
+        try
+        {
+            var path = Path.Combine(outputDir, "parameters.json");
+            if (!File.Exists(path))
+                return null;
+            var config = Provenance.LoadConfig(path);
+            var fasta = config.Parsimony.FastaPath ?? config.ProteinRollup.Ibaq.FastaPath;
+            return !string.IsNullOrWhiteSpace(fasta) && File.Exists(fasta) ? fasta : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException or InvalidOperationException
+                                       or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -720,6 +770,33 @@ public sealed class DifferentialDataset
         table.HasColumn(name)
             ? table.GetString(name).Select(NamePlaceholder.Clean).ToArray()
             : Enumerable.Repeat(string.Empty, nFeatures).ToArray();
+
+    /// <summary>
+    /// The UniProt accession of each member of a feature, aligned by position: the
+    /// <c>leading_uniprot_id</c> member where it names one, else the <c>leading_protein</c> member,
+    /// with a FASTA id (<c>sp|P02768|ALBU_HUMAN</c>) reduced to its accession. Empty when neither
+    /// names anything.
+    /// </summary>
+    internal static string UniProtAccessions(string uniProtIds, string leadingProteins)
+    {
+        var ids = NamePlaceholder.SplitAligned(uniProtIds);
+        var proteins = NamePlaceholder.SplitAligned(leadingProteins);
+        var members = new string[Math.Max(ids.Count, proteins.Count)];
+        for (var k = 0; k < members.Length; k++)
+        {
+            if (k < ids.Count && ids[k].Length > 0)
+                members[k] = ids[k];
+            else if (k < proteins.Count && proteins[k].Length > 0)
+            {
+                var fields = proteins[k].Split('|');
+                members[k] = fields.Length >= 3 ? fields[1].Trim() : proteins[k];
+            }
+            else
+                members[k] = string.Empty;
+        }
+
+        return NamePlaceholder.JoinAligned(members);
+    }
 
     /// <summary>
     /// The first of <paramref name="candidates"/> whose FIRST member names something, with any empty

@@ -64,6 +64,24 @@ public enum DifferentialDesign
     /// contrast, as in limma. Moderated t only: the simple tests have no way to use it.</para>
     /// </remarks>
     BlockedBySubject,
+
+    /// <summary>
+    /// Whether two groups CHANGE DIFFERENTLY along a numeric axis: the group-by-axis interaction in
+    /// <c>log2 ~ 1 + group + x + group:x</c> (plus any covariates), limma's test of the
+    /// <c>group:x</c> coefficient. Group A is the reference, so a positive effect means B rises
+    /// faster than A across the axis.
+    /// </summary>
+    /// <remarks>
+    /// <para>The reported effect is the coefficient times the span of x over the samples used - the
+    /// difference between the two arms' modeled changes across the observed range - the same scaling
+    /// a <see cref="LinearTrend"/> uses, so one <c>--min-log2fc</c> means the same thing on every
+    /// design.</para>
+    /// <para>With a subject column the samples of one subject are modeled as correlated, exactly as
+    /// <see cref="BlockedBySubject"/> does it (one consensus correlation, then generalized least
+    /// squares): the design for subjects followed along the axis. Without one, every sample is
+    /// independent. Moderated t only.</para>
+    /// </remarks>
+    Interaction,
 }
 
 /// <summary>Questions about a <see cref="DifferentialDesign"/> that several callers ask.</summary>
@@ -73,10 +91,25 @@ public static class DifferentialDesigns
     public static bool IsTrend(this DifferentialDesign design) =>
         design is DifferentialDesign.LinearTrend or DifferentialDesign.LinearTrendWithinSubject;
 
-    /// <summary>Whether the design reads a subject column.</summary>
+    /// <summary>Whether the design needs a subject column.</summary>
     public static bool UsesSubjects(this DifferentialDesign design) =>
         design is DifferentialDesign.Paired or DifferentialDesign.LinearTrendWithinSubject
             or DifferentialDesign.BlockedBySubject;
+
+    /// <summary>
+    /// Whether the design can read a subject column: every design that needs one, and the
+    /// interaction, for which one is optional.
+    /// </summary>
+    public static bool AcceptsSubjects(this DifferentialDesign design) =>
+        design.UsesSubjects() || design == DifferentialDesign.Interaction;
+
+    /// <summary>Whether the design tests a group-by-axis interaction - two arms AND a numeric axis.</summary>
+    public static bool IsInteraction(this DifferentialDesign design) =>
+        design == DifferentialDesign.Interaction;
+
+    /// <summary>Whether the design reads a numeric axis (<c>--trend-over</c>): a trend or an interaction.</summary>
+    public static bool UsesAxis(this DifferentialDesign design) =>
+        design.IsTrend() || design.IsInteraction();
 }
 
 /// <summary>The estimator applied to the design.</summary>
@@ -336,6 +369,8 @@ public sealed record DifferentialOptions
             DifferentialDesign.LinearTrend => $"linear trend{over}",
             DifferentialDesign.LinearTrendWithinSubject => $"linear trend{over}, within subject",
             DifferentialDesign.BlockedBySubject => "unpaired, blocked by subject",
+            DifferentialDesign.Interaction => $"group by trend interaction{over}"
+                + (SubjectLabels is null ? string.Empty : ", blocked by subject"),
             _ => "unpaired",
         };
         return $"{test}, {design}";

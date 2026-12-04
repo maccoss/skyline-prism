@@ -42,12 +42,28 @@ public sealed record EnrichmentTerm(
 }
 
 /// <summary>One g:Profiler query of an <see cref="EnrichmentRun"/>: its direction and how many genes it sent.</summary>
-public sealed record EnrichmentQuery(EnrichmentDirection Direction, int SignificantGenes, int Terms);
+public sealed record EnrichmentQuery(EnrichmentDirection Direction, int SignificantGenes, int Terms)
+{
+    /// <summary>
+    /// Under <see cref="EnrichmentRun.OrthologTarget"/>, how many of the
+    /// <see cref="SignificantGenes"/> have an ortholog there and were submitted; null when the run
+    /// queried the organism's own annotations.
+    /// </summary>
+    public int? OrthologsMapped { get; init; }
+}
 
 /// <summary>
-/// What <see cref="Enrichment.RunByDirection"/> did: the organism queried, the background size, one
-/// entry per query, and every term found, each tagged with its <see cref="EnrichmentTerm.Direction"/>.
+/// What <see cref="Enrichment.RunByDirection(DifferentialResult, EnrichmentIdentifiers, SignificanceRule, bool, string, string, IJsonPoster, string?)"/>
+/// did: the organism, how the proteins were named to g:Profiler, the background size, one entry per
+/// query, and every term found, each tagged with its <see cref="EnrichmentTerm.Direction"/>.
 /// </summary>
+/// <param name="Organism">The g:Profiler organism the features come from (<c>nvison</c>).</param>
+/// <param name="OrganismSource">Where <paramref name="Organism"/> came from, in words a report prints.</param>
+/// <param name="Pooled">One query of every hit, rather than one per direction.</param>
+/// <param name="Background">The genes of the statistical domain: every tested feature's identifier,
+/// or under <see cref="OrthologTarget"/> their distinct orthologs.</param>
+/// <param name="Queries">One per direction queried.</param>
+/// <param name="Terms">Every term found.</param>
 public sealed record EnrichmentRun(
     string Organism,
     string OrganismSource,
@@ -58,6 +74,40 @@ public sealed record EnrichmentRun(
 {
     /// <summary>The genes submitted across every query.</summary>
     public int SignificantGenes => Queries.Sum(q => q.SignificantGenes);
+
+    /// <summary>
+    /// The organism whose annotations were queried through g:Orth orthologs (<c>hsapiens</c>), or
+    /// null when <see cref="Organism"/>'s own annotations were.
+    /// </summary>
+    public string? OrthologTarget { get; init; }
+
+    /// <summary>The tested features' distinct identifiers - what g:Orth was asked about under <see cref="OrthologTarget"/>.</summary>
+    public int Identifiers { get; init; }
+
+    /// <summary>Of <see cref="Identifiers"/>, those submitted as a UniProt accession because the feature has no gene symbol.</summary>
+    public int ByAccession { get; init; }
+
+    /// <summary>Under <see cref="OrthologTarget"/>, how many of <see cref="Identifiers"/> have an ortholog there.</summary>
+    public int OrthologsMapped { get; init; }
+
+    /// <summary>The organism g:GOSt was run in: <see cref="OrthologTarget"/> when set, else <see cref="Organism"/>.</summary>
+    public string QueriedOrganism => OrthologTarget ?? Organism;
+
+    /// <summary>
+    /// The mode in a sentence a report and the status line print: which organism's annotations, and
+    /// how the proteins reached them.
+    /// </summary>
+    public string DescribeMode()
+    {
+        var naming = ByAccession == 0
+            ? "proteins named by gene symbol"
+            : $"proteins named by gene symbol, or by UniProt accession where they have none ({ByAccession} of {Identifiers})";
+        return OrthologTarget is null
+            ? $"Mode: native - {Organism}'s own g:Profiler annotations; {naming}."
+            : $"Mode: orthologs - {OrthologsMapped} of {Identifiers} tested {Organism} identifiers have a "
+              + $"{OrthologTarget} ortholog (g:Orth) and were tested against {OrthologTarget} annotations; "
+              + $"the rest are left out of both the hits and the background; {naming}.";
+    }
 }
 
 /// <summary>One gene's novelty classification against Open Targets association scores.</summary>
@@ -173,34 +223,140 @@ public static class Enrichment
         return CleanSymbols(res.Rows.Where(Passes).Select(r => geneForFeature(r.FeatureId)));
     }
 
-    /// <summary>The g:Profiler organism used when none is given and none can be inferred.</summary>
-    public const string DefaultOrganism = "hsapiens";
+    /// <summary>g:Profiler's ortholog service (g:Orth): one organism's genes to another's.</summary>
+    public const string GOrthUrl = "https://biit.cs.ut.ee/gprofiler/api/orth/orth/";
 
     /// <summary>
     /// UniProt species mnemonics (the part after the underscore in an entry name such as
     /// <c>ICAM1_MOUSE</c>) and the g:Profiler organism id each maps to.
     /// </summary>
+    /// <remarks>
+    /// Every id was checked against g:Profiler's own organism list
+    /// (<c>/api/util/organisms_list/</c>) by scientific name, so a code here is never sent as an
+    /// organism g:Profiler does not have. A species g:Profiler carries in several strains or breeds
+    /// maps to the reference one (<c>sscrofa</c>, not a breed assembly). A code missing here is not
+    /// queried as some other species: <see cref="ResolveOrganism"/> skips enrichment and says why,
+    /// and <c>--organism</c> names any g:Profiler organism directly.
+    /// </remarks>
     public static IReadOnlyDictionary<string, string> OrganismBySpeciesCode { get; } =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            // Model organisms.
             ["HUMAN"] = "hsapiens",
             ["MOUSE"] = "mmusculus",
             ["RAT"] = "rnorvegicus",
-            ["BOVIN"] = "btaurus",
-            ["PIG"] = "sscrofa",
-            ["SHEEP"] = "oaries",
-            ["HORSE"] = "ecaballus",
-            ["CANLF"] = "clfamiliaris",
-            ["FELCA"] = "fcatus",
-            ["RABIT"] = "ocuniculus",
-            ["MACMU"] = "mmulatta",
-            ["CHICK"] = "ggallus",
             ["DANRE"] = "drerio",
             ["DROME"] = "dmelanogaster",
             ["CAEEL"] = "celegans",
             ["YEAST"] = "scerevisiae",
             ["SCHPO"] = "spombe",
             ["ARATH"] = "athaliana",
+            ["XENTR"] = "xtropicalis",
+            ["CHICK"] = "ggallus",
+            // Primates.
+            ["MACMU"] = "mmulatta",
+            ["MACFA"] = "mfascicularis",
+            ["PANTR"] = "ptroglodytes",
+            ["PANPA"] = "ppaniscus",
+            ["GORGO"] = "ggorilla",
+            ["PONAB"] = "pabelii",
+            ["NOMLE"] = "nleucogenys",
+            ["PAPAN"] = "panubis",
+            ["CHLSB"] = "csabaeus",
+            ["RHIRO"] = "rroxellana",
+            ["CALJA"] = "cjacchus",
+            ["MICMU"] = "mmurinus",
+            ["OTOGA"] = "ogarnettii",
+            // Carnivores - the zoo and wildlife species among them.
+            ["CANLF"] = "clfamiliaris",
+            ["VULVU"] = "vvulpes",
+            ["FELCA"] = "fcatus",
+            ["NEOVI"] = "nvison",
+            ["MUSPF"] = "mpfuro",
+            ["URSMA"] = "umaritimus",
+            ["AILME"] = "amelanoleuca",
+            // Hoofed animals, whales and other mammals.
+            ["BOVIN"] = "btaurus",
+            ["BISBI"] = "bbbison",
+            ["SHEEP"] = "oaries",
+            ["CAPHI"] = "chircus",
+            ["PIG"] = "sscrofa",
+            ["HORSE"] = "ecaballus",
+            ["EQUAS"] = "easinus",
+            ["CAMDR"] = "cdromedarius",
+            ["VICPA"] = "vpacos",
+            ["TURTR"] = "ttruncatus",
+            ["PHOSI"] = "psinus",
+            ["BALMU"] = "bmusculus",
+            ["DELLE"] = "dleucas",
+            ["MONMO"] = "mmonoceros",
+            ["PHYMC"] = "pcatodon",
+            ["LOXAF"] = "lafricana",
+            ["PROCA"] = "pcapensis",
+            ["ECHTE"] = "etelfairi",
+            ["DASNO"] = "dnovemcinctus",
+            ["CHOHO"] = "choffmanni",
+            ["ERIEU"] = "eeuropaeus",
+            ["SORAR"] = "saraneus",
+            ["MYOLU"] = "mlucifugus",
+            ["PTEVA"] = "pvampyrus",
+            ["TUPBE"] = "tbelangeri",
+            // Rodents and rabbits.
+            ["RABIT"] = "ocuniculus",
+            ["OCHPR"] = "oprinceps",
+            ["MUSPA"] = "mpahari",
+            ["MUSCR"] = "mcaroli",
+            ["PERMB"] = "pmbairdii",
+            ["CRIGR"] = "cgchok1gshd",
+            ["MESAU"] = "mauratus",
+            ["CAVPO"] = "cporcellus",
+            ["HETGA"] = "hgfemale",
+            ["CHILA"] = "clanigera",
+            ["OCTDE"] = "odegus",
+            ["JACJA"] = "jjaculus",
+            ["NANGA"] = "ngalili",
+            ["DIPOR"] = "dordii",
+            ["MARMM"] = "mmmarmota",
+            // Marsupials and monotremes.
+            ["MONDO"] = "mdomestica",
+            ["SARHA"] = "sharrisii",
+            ["ORNAN"] = "oanatinus",
+            // Birds and reptiles.
+            ["MELGA"] = "mgallopavo",
+            ["ANAPL"] = "aplatyrhynchos",
+            ["TAEGU"] = "tguttata",
+            ["ANOCA"] = "acarolinensis",
+            ["PELSI"] = "psinensis",
+            // Fish and other chordates.
+            ["ORYLA"] = "olatipes",
+            ["TAKRU"] = "trubripes",
+            ["TETNG"] = "tnigroviridis",
+            ["GASAC"] = "gaculeatus",
+            ["ONCMY"] = "omykiss",
+            ["SALSA"] = "ssalar",
+            ["ICTPU"] = "ipunctatus",
+            ["GADMO"] = "gmorhua",
+            ["ORENI"] = "oniloticus",
+            ["POEFO"] = "pformosa",
+            ["XIPMA"] = "xmaculatus",
+            ["ASTMX"] = "amexicanus",
+            ["NOTFU"] = "nfurzeri",
+            ["LEPOC"] = "loculatus",
+            ["LATCH"] = "lchalumnae",
+            ["PETMA"] = "pmarinus",
+            ["CIOIN"] = "cintestinalis",
+            ["CIOSA"] = "csavignyi",
+            // Insects.
+            ["ANOGA"] = "agambiae",
+            ["AEDAE"] = "aalvpagwg",
+            ["APIME"] = "amellifera",
+            ["BOMMO"] = "bmgca030269925v1rs",
+            // Plants.
+            ["ORYSJ"] = "osativa",
+            ["MAIZE"] = "zmays",
+            ["SOYBN"] = "gmax",
+            ["SOLLC"] = "slycopersicum",
+            ["VITVI"] = "vvinifera",
         };
 
     /// <summary>
@@ -219,8 +375,8 @@ public static class Enrichment
     /// group's other members say nothing the leading one does not.</para>
     /// <para>The majority is taken over EVERY species code, mapped or not, and only the winner is
     /// mapped. Dropping the codes this table does not know first would let a contaminant decide: a
-    /// <c>_XENTR</c> run with one mouse keratin would be queried as mouse and reported as inferred.
-    /// An unmapped winner gives null, so the caller falls back and says so.</para>
+    /// <c>_XENLA</c> run with one mouse keratin would be queried as mouse and reported as inferred.
+    /// An unmapped winner gives null, so the caller skips enrichment and says so.</para>
     /// </remarks>
     public static string? InferOrganism(IEnumerable<string?> entryNames) =>
         MajoritySpeciesCode(entryNames) is { } code ? OrganismBySpeciesCode.GetValueOrDefault(code) : null;
@@ -264,10 +420,38 @@ public static class Enrichment
 
     /// <summary>
     /// The organism to query: <paramref name="requested"/> when given, else the one inferred from
-    /// <paramref name="entryNames"/>, else <see cref="DefaultOrganism"/>. <paramref name="source"/>
-    /// says which, in words a report can print.
+    /// <paramref name="entryNames"/>, else null - enrichment is then skipped, and
+    /// <paramref name="source"/> is the reason. Otherwise <paramref name="source"/> says where the
+    /// organism came from, in words a report can print.
     /// </summary>
-    public static string ResolveOrganism(string? requested, IEnumerable<string?> entryNames, out string source)
+    /// <remarks>
+    /// <para>Null rather than human. Querying an unknown species as <c>hsapiens</c> is what made
+    /// mouse runs look plausible while reporting human annotations (see
+    /// <see cref="InferOrganism"/>), and for a non-model species it is worse: g:Profiler matches
+    /// the symbols it can by name, drops the rest, and the result reads as an enrichment of that
+    /// species. A report that says enrichment was not run, and why, cannot be mistaken for one.</para>
+    /// <para>The same for a run with no species code at all: nothing says which species it is, so
+    /// nothing says human either. Name it with <c>--organism</c>; to reach human annotations
+    /// deliberately, add <c>--enrichment-orthologs hsapiens</c> to that - g:Orth needs the source
+    /// organism too, so orthologs alone do not stand in for it.</para>
+    /// </remarks>
+    public static string? ResolveOrganism(string? requested, IEnumerable<string?> entryNames, out string source) =>
+        ResolveOrganism(requested, entryNames, fastaPath: null, out source);
+
+    /// <summary>
+    /// As <see cref="ResolveOrganism(string?, IEnumerable{string?}, out string)"/>, then, when no entry
+    /// name carries a species code, the species the run's FASTA headers name (<see cref="FastaSpecies"/>):
+    /// UniProt's <c>OX=</c> taxonomy id or <c>OS=</c>, or NCBI's trailing <c>[Genus species]</c>.
+    /// </summary>
+    /// <remarks>
+    /// The entry names come first because they are what was measured: the FASTA is the whole search
+    /// database, and its majority species is the run's only when the run was searched against one
+    /// species. The headers are the fallback for a database whose names carry no UniProt species
+    /// code - NCBI RefSeq, Ensembl, or a lab's own - and whose proteins otherwise say nothing about
+    /// species.
+    /// </remarks>
+    public static string? ResolveOrganism(string? requested, IEnumerable<string?> entryNames, string? fastaPath,
+        out string source)
     {
         if (!string.IsNullOrWhiteSpace(requested))
         {
@@ -278,16 +462,42 @@ public static class Enrichment
         var code = MajoritySpeciesCode(entryNames);
         if (code is not null && OrganismBySpeciesCode.TryGetValue(code, out var inferred))
         {
-            source = "inferred from the UniProt entry names";
+            source = $"inferred from the UniProt entry names (_{code})";
             return inferred;
         }
 
-        // Said without naming --organism: this text reaches the tool's status line and the report it
-        // writes, and the tool has no organism control to point at.
-        source = code is null
-            ? "default - no UniProt species code (such as _MOUSE) in the protein names"
-            : $"default - most protein names are _{code}, which has no g:Profiler organism mapped here";
-        return DefaultOrganism;
+        // Only when the names carry no species code at all. A code with no organism mapped still says
+        // which species was measured, and the FASTA's majority can be another one - a combined
+        // database's larger half, or its contaminants - which this must not substitute for it.
+        var fasta = code is null ? FastaSpecies.Read(fastaPath) : null;
+        if (fasta?.Organism is { } fromFasta)
+        {
+            source = $"inferred from the FASTA headers ({fasta.Describe()})";
+            return fromFasta.Id;
+        }
+
+        // Read on the pane's status line as well as in a report and on the console, so it names
+        // both ways out: the pane's Organism box and the command-line flag.
+        const string nameIt = "choose it in the Differential pane's Organism box or name it with --organism";
+        if (code is not null)
+        {
+            source = $"most protein names are _{code}, a species with no g:Profiler organism mapped here, so "
+                     + "enrichment was not run rather than query another species' annotations; if g:Profiler "
+                     + "carries it, " + nameIt;
+        }
+        else if (fasta is not null)
+        {
+            source = $"the FASTA headers name {fasta.Describe()}, which has no g:Profiler organism mapped "
+                     + "here, so enrichment was not run rather than query another species' annotations; if "
+                     + "g:Profiler carries it, " + nameIt;
+        }
+        else
+        {
+            source = "the organism is unknown - no protein name carries a UniProt species code (such as _MOUSE)"
+                     + (string.IsNullOrWhiteSpace(fastaPath) ? "" : " and the FASTA headers name no one species")
+                     + " - so enrichment was not run rather than assume human; " + nameIt;
+        }
+        return null;
     }
 
     /// <summary>The token for a direction choice, as <c>--enrichment-direction</c> takes it and a report records it.</summary>
@@ -317,13 +527,17 @@ public static class Enrichment
         _ => "#2ca02c",
     };
 
-    /// <summary>What one direction's hit list is, named after arm B: "higher in KO".</summary>
-    public static string DescribeDirection(EnrichmentDirection direction, string bLabel) => direction switch
-    {
-        EnrichmentDirection.Up => $"higher in {bLabel}",
-        EnrichmentDirection.Down => $"lower in {bLabel}",
-        _ => "either direction (pooled)",
-    };
+    /// <summary>
+    /// What one direction's hit list is, named after arm B: "higher in KO" - or, under an interaction,
+    /// where the sign is a difference between slopes, "rising faster in KO".
+    /// </summary>
+    public static string DescribeDirection(EnrichmentDirection direction, string bLabel, bool interaction = false) =>
+        direction switch
+        {
+            EnrichmentDirection.Up => interaction ? $"rising faster in {bLabel}" : $"higher in {bLabel}",
+            EnrichmentDirection.Down => interaction ? $"rising slower in {bLabel}" : $"lower in {bLabel}",
+            _ => "either direction (pooled)",
+        };
 
     /// <summary>
     /// Run enrichment for a contrast's hits: by default as two queries - the features higher in B and
@@ -338,26 +552,149 @@ public static class Enrichment
     /// same footing. A direction with no hits is recorded with zero genes and no request is sent.</para>
     /// </remarks>
     public static EnrichmentRun RunByDirection(DifferentialResult res, Func<string, string?> geneForFeature,
-        SignificanceRule rule, bool pooled, string organism, string organismSource, IJsonPoster poster)
+        SignificanceRule rule, bool pooled, string organism, string organismSource, IJsonPoster poster) =>
+        RunByDirection(res, EnrichmentIdentifiers.FromGenes(geneForFeature), rule, pooled, organism,
+            organismSource, poster);
+
+    /// <summary>
+    /// <see cref="RunByDirection(DifferentialResult, Func{string, string}, SignificanceRule, bool, string, string, IJsonPoster)"/>
+    /// over each feature's <see cref="EnrichmentIdentifiers"/> - its gene symbol, or its UniProt
+    /// accession where it has none - and, with <paramref name="orthologTarget"/>, through g:Orth: every
+    /// tested identifier is mapped to its orthologs in that organism, the hits and the background both
+    /// become those orthologs, and g:GOSt runs there.
+    /// </summary>
+    /// <remarks>
+    /// <para>Orthologs are one request for the whole background, because the hits are a subset of it:
+    /// each direction's query is then read off the same map, so a hit and the background never
+    /// disagree about a gene's ortholog. An identifier with no ortholog leaves both the hits and the
+    /// background, which keeps the domain honest - a background the hits cannot reach would inflate
+    /// every term - and the run counts how many did (<see cref="EnrichmentRun.OrthologsMapped"/>).</para>
+    /// <para>The terms' <see cref="EnrichmentTerm.IntersectingGenes"/> are the identifiers this side
+    /// submitted, not the target's gene ids, so a term still names the proteins that were measured.</para>
+    /// </remarks>
+    public static EnrichmentRun RunByDirection(DifferentialResult res, EnrichmentIdentifiers identifiers,
+        SignificanceRule rule, bool pooled, string organism, string organismSource, IJsonPoster poster,
+        string? orthologTarget = null)
     {
+        if (string.Equals(orthologTarget, organism, StringComparison.Ordinal))
+            orthologTarget = null;
         var directions = pooled
             ? new[] { EnrichmentDirection.Both }
             : new[] { EnrichmentDirection.Up, EnrichmentDirection.Down };
         var queries = new List<EnrichmentQuery>(directions.Length);
         var terms = new List<EnrichmentTerm>();
         // Built once and shared: it is every tested gene whichever direction is queried.
-        var background = BackgroundGenes(res, geneForFeature);
+        var background = BackgroundGenes(res, identifiers.Get);
+        var byAccession = background.Count(identifiers.IsAccession);
+
+        // Under orthologs: source identifier -> its target genes.
+        Dictionary<string, List<string>>? orthologs = null;
+        List<string> domain = background;
+        if (orthologTarget is not null)
+        {
+            orthologs = Orthologs(background, organism, orthologTarget, poster);
+            domain = ToTargets(background, orthologs);
+        }
+
         foreach (var direction in directions)
         {
-            var sig = SignificantGenes(res, geneForFeature, rule, direction);
-            var found = sig.Count == 0
+            var sig = SignificantGenes(res, identifiers.Get, rule, direction);
+            var submitted = orthologs is null ? sig : ToTargets(sig, orthologs);
+            // Back from target genes to the identifiers they stand for, over THIS query's hits only: a
+            // background identifier sharing an ortholog with a hit is not a member of the hit's term.
+            var sourceOf = orthologs is null ? null : SourcesOf(sig, orthologs);
+            var found = submitted.Count == 0
                 ? new List<EnrichmentTerm>()
-                : GProfiler(sig, background, poster, organism: organism).Select(t => t with { Direction = direction }).ToList();
-            queries.Add(new EnrichmentQuery(direction, sig.Count, found.Count));
+                : Gost(submitted, domain, poster, DefaultSources, orthologTarget ?? organism, 0.05, sourceOf)
+                    .Select(t => t with { Direction = direction }).ToList();
+            queries.Add(new EnrichmentQuery(direction, sig.Count, found.Count)
+            {
+                OrthologsMapped = orthologs is null ? null : sig.Count(orthologs.ContainsKey),
+            });
             terms.AddRange(found);
         }
 
-        return new EnrichmentRun(organism, organismSource, pooled, background.Count, queries, terms);
+        return new EnrichmentRun(organism, organismSource, pooled, domain.Count, queries, terms)
+        {
+            OrthologTarget = orthologTarget,
+            Identifiers = background.Count,
+            ByAccession = byAccession,
+            OrthologsMapped = orthologs?.Count ?? 0,
+        };
+    }
+
+    /// <summary>Each target gene of <paramref name="identifiers"/> and the identifiers among them it is an ortholog of.</summary>
+    private static Dictionary<string, List<string>> SourcesOf(IEnumerable<string> identifiers,
+        Dictionary<string, List<string>> orthologs)
+    {
+        var sourceOf = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var id in identifiers)
+            if (orthologs.TryGetValue(id, out var targets))
+                foreach (var t in targets)
+                {
+                    if (!sourceOf.TryGetValue(t, out var list))
+                        sourceOf[t] = list = new List<string>();
+                    if (!list.Contains(id, StringComparer.Ordinal))
+                        list.Add(id);
+                }
+        return sourceOf;
+    }
+
+    /// <summary>The distinct target genes of <paramref name="identifiers"/>, in order; identifiers without one drop out.</summary>
+    private static List<string> ToTargets(IEnumerable<string> identifiers, Dictionary<string, List<string>> orthologs)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var targets = new List<string>();
+        foreach (var id in identifiers)
+            if (orthologs.TryGetValue(id, out var genes))
+                foreach (var g in genes)
+                    if (seen.Add(g))
+                        targets.Add(g);
+        return targets;
+    }
+
+    /// <summary>
+    /// g:Orth: each of <paramref name="identifiers"/> (gene symbols or UniProt accessions of
+    /// <paramref name="organism"/>) and the Ensembl gene ids of its orthologs in
+    /// <paramref name="target"/>. An identifier with none - unknown to g:Profiler, or with no
+    /// ortholog - is absent from the map.
+    /// </summary>
+    /// <remarks>
+    /// Ensembl ids rather than the orthologs' names, because the ids are what g:GOSt maps without
+    /// ambiguity: two source genes whose orthologs share a symbol stay two genes, and nothing
+    /// depends on the target's naming of a gene.
+    /// </remarks>
+    public static Dictionary<string, List<string>> Orthologs(IReadOnlyList<string> identifiers, string organism,
+        string target, IJsonPoster poster)
+    {
+        var map = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        if (identifiers.Count == 0)
+            return map;
+
+        var data = poster.Post(GOrthUrl, new Dictionary<string, object?>
+        {
+            ["organism"] = organism,
+            ["target"] = target,
+            ["query"] = identifiers.ToList(),
+        });
+        if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("result", out var result)
+            || result.ValueKind != JsonValueKind.Array)
+            return map;
+
+        foreach (var row in result.EnumerateArray())
+        {
+            var incoming = GetString(row, "incoming");
+            var gene = GetString(row, "ortholog_ensg");
+            // g:Orth reports "no ortholog" as a row whose id is N/A (or null), not as a missing row.
+            if (incoming.Length == 0 || IO.NamePlaceholder.Is(gene))
+                continue;
+            if (!map.TryGetValue(incoming, out var genes))
+                map[incoming] = genes = new List<string>();
+            if (!genes.Contains(gene, StringComparer.Ordinal))
+                genes.Add(gene);
+        }
+
+        return map;
     }
 
     /// <summary>
@@ -365,11 +702,25 @@ public static class Enrichment
     /// the query is empty or nothing is enriched. A non-empty <paramref name="background"/> is sent as a
     /// custom statistical domain (recommended for proteomics).
     /// </summary>
+    /// <remarks>
+    /// The genes may be gene symbols, UniProt accessions or a mix: g:Profiler maps each identifier on
+    /// its own, whatever its namespace, so a protein with no symbol is still found by its accession.
+    /// </remarks>
     public static List<EnrichmentTerm> GProfiler(IEnumerable<string?> genes,
         IEnumerable<string?>? background, IJsonPoster poster, string[]? sources = null,
-        string organism = "hsapiens", double userThreshold = 0.05)
+        string organism = "hsapiens", double userThreshold = 0.05) =>
+        Gost(CleanSymbols(genes), CleanSymbols(background ?? Enumerable.Empty<string?>()), poster,
+            sources ?? DefaultSources, organism, userThreshold, null);
+
+    /// <summary>
+    /// <see cref="GProfiler"/> over identifiers already cleaned. <paramref name="sourceOf"/>, when given,
+    /// renames each term's member genes - the target-organism ids an ortholog query submitted - back to
+    /// the identifiers they came from.
+    /// </summary>
+    private static List<EnrichmentTerm> Gost(List<string> query, List<string> bg, IJsonPoster poster,
+        IEnumerable<string> sources, string organism, double userThreshold,
+        IReadOnlyDictionary<string, List<string>>? sourceOf)
     {
-        var query = CleanSymbols(genes);
         if (query.Count == 0)
             return new List<EnrichmentTerm>();
 
@@ -377,7 +728,7 @@ public static class Enrichment
         {
             ["organism"] = organism,
             ["query"] = query,
-            ["sources"] = (sources ?? DefaultSources).ToList(),
+            ["sources"] = sources.ToList(),
             ["user_threshold"] = userThreshold,
             ["significance_threshold_method"] = "g_SCS",
             // Ask for the per-gene evidence so each term can report WHICH of the query's genes it
@@ -386,7 +737,6 @@ public static class Enrichment
             ["no_evidences"] = false,
         };
 
-        var bg = CleanSymbols(background ?? Enumerable.Empty<string?>());
         if (bg.Count > 0)
         {
             payload["background"] = bg;
@@ -416,7 +766,7 @@ public static class Enrichment
             terms.Add(new EnrichmentTerm(
                 GetString(t, "source"), GetString(t, "native"), GetString(t, "name"),
                 GetDouble(t, "p_value"), termSize, querySize, intersection, domainSize, fold,
-                IntersectingGenesOf(t, ensgOrder, ensgToSymbol)));
+                Renamed(IntersectingGenesOf(t, ensgOrder, ensgToSymbol), sourceOf)));
         }
 
         return terms.OrderBy(x => x.PValue).ToList();
@@ -453,6 +803,23 @@ public static class Enrichment
         }
 
         return (Array.Empty<string>(), new Dictionary<string, string>(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// <paramref name="genes"/> with each one replaced by the identifiers it stands for in
+    /// <paramref name="sourceOf"/> (order kept, duplicates dropped); unchanged without a map.
+    /// </summary>
+    private static IReadOnlyList<string> Renamed(List<string> genes, IReadOnlyDictionary<string, List<string>>? sourceOf)
+    {
+        if (sourceOf is null)
+            return genes;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var named = new List<string>();
+        foreach (var g in genes)
+            foreach (var s in sourceOf.TryGetValue(g, out var sources) ? sources : new List<string> { g })
+                if (seen.Add(s))
+                    named.Add(s);
+        return named;
     }
 
     /// <summary>The input symbols one term contains, from its <c>intersections</c> evidence lists.</summary>

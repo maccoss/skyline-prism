@@ -8,19 +8,29 @@ using System.Text.Json.Serialization;
 
 namespace SkylinePrism.Core.DifferentialAnalysis;
 
-/// <summary>The two arms of a contrast, or a trend column - what the analysis compares.</summary>
-/// <param name="GroupBy">The grouping column (two-arm contrasts).</param>
+/// <summary>
+/// The two arms of a contrast, a trend column, or both (an interaction: how the arms differ in their
+/// change along the axis) - what the analysis compares.
+/// </summary>
+/// <param name="GroupBy">The grouping column (two-arm contrasts and interactions).</param>
 /// <param name="GroupA">Arm A's levels - a list, as <c>-a</c> takes one, so a union arm records as one.</param>
 /// <param name="GroupB">Arm B's levels.</param>
 /// <param name="TrendOver">The axis a trend is fitted against (trend designs): a column, or one
-/// reading of a text column (<see cref="TrendAxis"/>).</param>
+/// reading of a text column (<see cref="TrendAxis"/>) - for an interaction too.</param>
 /// <param name="RestrictTo">The samples a trend was fitted on, when not all of them.</param>
 public sealed record QuantContrast(
     string? GroupBy, IReadOnlyList<string>? GroupA, IReadOnlyList<string>? GroupB, string? TrendOver,
     IReadOnlyList<QuantRestriction>? RestrictTo = null)
 {
+    /// <summary>Whether this records an interaction: arms AND an axis.</summary>
+    [JsonIgnore]
+    public bool IsInteraction => TrendOver is not null && GroupBy is not null;
+
     /// <summary>A one-line description for the report and the status line.</summary>
-    public string Describe() => TrendOver is not null
+    public string Describe() => IsInteraction
+        ? $"{ContrastArms.Describe(GroupB ?? Array.Empty<string>())} vs "
+          + $"{ContrastArms.Describe(GroupA ?? Array.Empty<string>())} by {GroupBy}: difference in trend over {TrendOver}"
+        : TrendOver is not null
         ? $"trend over {TrendOver}"
           + (RestrictTo is { Count: > 0 } r ? $" (restricted to {QuantRestriction.Describe(r)})" : string.Empty)
         : $"{ContrastArms.Describe(GroupB ?? Array.Empty<string>())} vs "
@@ -45,7 +55,15 @@ public sealed record QuantContrast(
 /// <c>--covariate-type</c> takes - the type it was fitted as, inferred or set.</param>
 /// <param name="Subject">The subject column, for a design that reads one (paired, blocked, trend within subject).</param>
 /// <param name="BlockCorrelation">The intra-subject correlation a blocked contrast was fitted at.</param>
-/// <param name="EnrichmentOrganism">The g:Profiler organism enrichment queried (or would query), e.g. <c>mmusculus</c>.</param>
+/// <param name="EnrichmentOrganism">The g:Profiler organism the features come from, e.g. <c>mmusculus</c>
+/// - the one enrichment queried or would query; null when it is unknown (enrichment then did not run).</param>
+/// <param name="EnrichmentOrthologs">The organism enrichment reached through g:Orth orthologs
+/// (<c>hsapiens</c>), when it was asked to; null for the organism's own annotations.</param>
+/// <param name="EnrichmentMode">How enrichment ran (<see cref="Enrichment.EnrichmentRun.DescribeMode"/>), when it did.</param>
+/// <param name="EnrichmentNotRun">Why enrichment did not run - not asked for, an unknown organism, no
+/// hits, the network - when it did not.</param>
+/// <param name="DetectionNotRun">Why the detection test did not run - not asked for, not applicable to
+/// the design, or no merged_data - when it did not.</param>
 public sealed record QuantConfig(
     string Level,
     QuantContrast Contrast,
@@ -69,7 +87,11 @@ public sealed record QuantConfig(
     IReadOnlyList<string>? CovariateTypes = null,
     string? Subject = null,
     double? BlockCorrelation = null,
-    string? EnrichmentOrganism = null)
+    string? EnrichmentOrganism = null,
+    string? DetectionNotRun = null,
+    string? EnrichmentOrthologs = null,
+    string? EnrichmentMode = null,
+    string? EnrichmentNotRun = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -92,8 +114,16 @@ public sealed record QuantConfig(
         if (AdditionalMetadataCsvs is { Count: > 0 })
             sb.Append("additional_metadata_csv: ").Append(YamlList(AdditionalMetadataCsvs)).Append('\n');
         sb.Append("contrast:\n");
+        // An interaction records both the arms and the axis; a trend the axis; a contrast the arms.
+        if (Contrast.GroupBy is not null)
+        {
+            sb.Append("  group_by: ").Append(Yaml(Contrast.GroupBy)).Append('\n');
+            sb.Append("  group_a: ").Append(YamlList(Contrast.GroupA ?? Array.Empty<string>())).Append('\n');
+            sb.Append("  group_b: ").Append(YamlList(Contrast.GroupB ?? Array.Empty<string>())).Append('\n');
+        }
+
         if (Contrast.TrendOver is not null)
-            // Through Yaml() like group_by below: a trend column named "1.0", or one holding a colon,
+            // Through Yaml() like group_by above: a trend column named "1.0", or one holding a colon,
             // would otherwise be emitted bare and read back as something other than its name.
         {
             sb.Append("  trend_over: ").Append(Yaml(Contrast.TrendOver)).Append('\n');
@@ -104,12 +134,6 @@ public sealed record QuantConfig(
                     sb.Append("    - column: ").Append(Yaml(r.Column)).Append('\n')
                       .Append("      values: ").Append(YamlList(r.Values)).Append('\n');
             }
-        }
-        else
-        {
-            sb.Append("  group_by: ").Append(Yaml(Contrast.GroupBy)).Append('\n');
-            sb.Append("  group_a: ").Append(YamlList(Contrast.GroupA ?? Array.Empty<string>())).Append('\n');
-            sb.Append("  group_b: ").Append(YamlList(Contrast.GroupB ?? Array.Empty<string>())).Append('\n');
         }
 
         sb.Append("design: ").Append(Design).Append('\n');
@@ -134,6 +158,8 @@ public sealed record QuantConfig(
         sb.Append("  enabled: ").Append(DetectionEnabled ? "true" : "false").Append('\n');
         if (DetectionTest is not null)
             sb.Append("  test: ").Append(Yaml(DetectionTest)).Append('\n');
+        if (DetectionNotRun is not null)
+            sb.Append("  not_run: ").Append(Yaml(DetectionNotRun)).Append('\n');
         sb.Append("  q_threshold: ").Append(DetectionQ.ToString("0.####", inv)).Append('\n');
         sb.Append("enrichment:\n");
         sb.Append("  enabled: ").Append(EnrichmentEnabled ? "true" : "false").Append('\n');
@@ -141,6 +167,12 @@ public sealed record QuantConfig(
         sb.Append("  direction: ").Append(EnrichmentDirection).Append('\n');
         if (!string.IsNullOrEmpty(EnrichmentOrganism))
             sb.Append("  organism: ").Append(EnrichmentOrganism).Append('\n');
+        if (!string.IsNullOrEmpty(EnrichmentOrthologs))
+            sb.Append("  orthologs: ").Append(EnrichmentOrthologs).Append('\n');
+        if (!string.IsNullOrEmpty(EnrichmentMode))
+            sb.Append("  mode: ").Append(Yaml(EnrichmentMode)).Append('\n');
+        if (!string.IsNullOrEmpty(EnrichmentNotRun))
+            sb.Append("  not_run: ").Append(Yaml(EnrichmentNotRun)).Append('\n');
         sb.Append("markers:\n");
         sb.Append("  panels: ").Append(YamlList(MarkerPanels)).Append('\n');
         // A literal block, not a quoted scalar: the command carries quotes and Windows backslashes,

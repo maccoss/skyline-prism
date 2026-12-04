@@ -60,8 +60,11 @@ public partial class MainWindow
     private DifferentialDataset? _diffDataset;
     private Dictionary<string, string> _diffLabelById = new(StringComparer.Ordinal);
 
-    /// <summary>Feature id -> gene symbol(s), for enrichment only. No entry where none is known.</summary>
-    private Dictionary<string, string> _diffGeneById = new(StringComparer.Ordinal);
+    /// <summary>
+    /// What enrichment calls each feature - its gene symbol(s), else its UniProt accession(s) - the
+    /// same <see cref="EnrichmentIdentifiers"/> the quant report submits. No entry where neither is known.
+    /// </summary>
+    private EnrichmentIdentifiers _diffEnrichIds = EnrichmentIdentifiers.FromGenes(_ => null);
     private DetectionMatrixData? _detectionData;
     private string? _detectionDir;
     private string? _clinicalCsvPath;
@@ -130,7 +133,8 @@ public partial class MainWindow
         var trend = DiffIsTrend();
         int[]? trendColumns = trend ? DiffTrendColumns() : null;
         var x = trend ? DiffTrendValues() : null;
-        var testedColumn = trend ? DiffTrendAxis()?.Column : null;
+        // An interaction tests its axis as well as its groups, so the axis is left out there too.
+        var testedColumn = DiffSelectedDesign().UsesAxis() ? DiffTrendAxis()?.Column : null;
         List<int>? a = null, b = null;
         if (!trend && !TryGetGroups(out _, out a, out b, out _, out _))
             a = b = null;
@@ -140,7 +144,9 @@ public partial class MainWindow
             if (testedColumn is not null && string.Equals(row.Name, testedColumn, StringComparison.Ordinal))
             {
                 // WithoutTestedTerm removes it from the run; say so rather than preview a fit it gets no part in.
-                row.Note = "This is the column the trend is fitted against, so it is left out of the adjustment.";
+                row.Note = DiffIsInteraction()
+                    ? "This is the axis the two arms are compared along, so it is left out of the adjustment."
+                    : "This is the column the trend is fitted against, so it is left out of the adjustment.";
                 continue;
             }
 
@@ -271,6 +277,9 @@ public partial class MainWindow
         _diffPriorSourceDefaulted = false;
         _detectionData = null;
         _detectionDir = null;
+        // Blank the Organism box until a run loads; null-checked, as this can run before the XAML has.
+        if (DiffOrganismCombo is not null)
+            ShowDiffOrganism();
     }
 
     private FeatureLevel DiffSelectedLevel() =>
@@ -302,19 +311,26 @@ public partial class MainWindow
             "BlockedBySubject" => DifferentialDesign.BlockedBySubject,
             "LinearTrend" => DifferentialDesign.LinearTrend,
             "LinearTrendWithinSubject" => DifferentialDesign.LinearTrendWithinSubject,
+            "Interaction" => DifferentialDesign.Interaction,
             _ => DifferentialDesign.Unpaired,
         };
+
+    /// <summary>The Subject picker's "no subject" entry: an interaction's subject is optional.</summary>
+    private const string SubjectNone = "(none)";
+
+    /// <summary>The Subject column picked, or null for none (or "(none)").</summary>
+    private string? DiffSubjectColumn() =>
+        _diffDataset is not null && DiffPairByCombo.SelectedItem is string col
+                                 && _diffDataset.MetadataColumns.Contains(col)
+            ? col
+            : null;
 
     /// <summary>
     /// The subject key per sample, aligned to the dataset's sample order, or null when no subject
     /// column is chosen.
     /// </summary>
-    private string?[]? DiffSubjectLabels()
-    {
-        if (_diffDataset is null || DiffPairByCombo.SelectedItem is not string col)
-            return null;
-        return _diffDataset.MetadataColumns.Contains(col) ? _diffDataset.MetadataValues(col) : null;
-    }
+    private string?[]? DiffSubjectLabels() =>
+        DiffSubjectColumn() is { } col ? _diffDataset!.MetadataValues(col) : null;
 
     /// <summary>The estimator the Test combo is pointing at.</summary>
     private DifferentialTest DiffSelectedTest() =>
@@ -380,7 +396,7 @@ public partial class MainWindow
     {
         var axis = DiffTrendOverCombo.SelectedItem as TrendAxisOption;
         var line = axis is null ? string.Empty : TrendAxis.DescribePreview(axis);
-        if (!DiffIsTrend() || line.Length == 0)
+        if (!DiffSelectedDesign().UsesAxis() || line.Length == 0)
         {
             DiffTrendPreviewText.Visibility = Visibility.Collapsed;
             return;
@@ -396,8 +412,8 @@ public partial class MainWindow
         {
             if (!IsInitialized || _diffSuppress || _diffDataset is null)
                 return;
-            if (!DiffIsTrend())
-                return; // the column is only consulted by a trend design
+            if (!DiffSelectedDesign().UsesAxis())
+                return; // the column is only consulted by a trend or an interaction
             await RunCurrentViewAsync();
         }
         catch (Exception ex)
@@ -456,6 +472,9 @@ public partial class MainWindow
     /// <summary>Whether the current design fits a slope rather than contrasting two arms.</summary>
     private bool DiffIsTrend() => DiffSelectedDesign()
         is DifferentialDesign.LinearTrend or DifferentialDesign.LinearTrendWithinSubject;
+
+    /// <summary>Whether the current design asks whether the two arms change differently along an axis.</summary>
+    private bool DiffIsInteraction() => DiffSelectedDesign() == DifferentialDesign.Interaction;
 
     /// <summary>
     /// The trend axis's name, or null when none is picked. The LABEL, not the bare column: on a
@@ -708,11 +727,22 @@ public partial class MainWindow
     /// </remarks>
     private string DiffEffectName() => DiffIsTrend()
         ? $"log2 change across {DiffTrendColumn() ?? "the trend"}"
-        : "log2FC";
+        : DiffIsInteraction()
+            ? QuantAnalysis.InteractionEffectName(DiffTrendColumn() ?? "the axis")
+            : "log2FC";
 
     /// <summary>The volcano's x-axis name.</summary>
     private string DiffXAxisLabel()
     {
+        if (DiffIsInteraction())
+        {
+            // As short as the trend's own title: the long form ("difference in log2 change across
+            // Days_to_Whelp (-83 to 46)") ran off both ends of the plot in the launched pane.
+            var axis = DiffTrendAxis()?.Short is { Length: > 0 } s ? s : DiffTrendColumn() ?? "axis";
+            return _diffTrendRange is { } span
+                ? $"B - A log2 change, {axis} {span.Min:0.###} to {span.Max:0.###}"
+                : $"B - A log2 change across {axis}";
+        }
         if (!DiffIsTrend())
             return "log2 fold change (B / A)";
         // The SHORT name ("Week"), not the label: the label is what tells two readings of one column
@@ -749,7 +779,7 @@ public partial class MainWindow
             Prior = DiffSelectedPrior(),
             Correction = DiffSelectedCorrection(),
             SubjectLabels = DiffSubjectLabels(),
-            TrendColumn = DiffIsTrend() ? DiffTrendColumn() : null,
+            TrendColumn = DiffSelectedDesign().UsesAxis() ? DiffTrendColumn() : null,
             TimeValues = DiffIsTrend() ? DiffTrendValues() : null,
             PeptideCounts = _diffDataset?.PeptideCounts,
             PriorGroupColumns = DiffSelectedPrior() == VariancePrior.IntensityTrend
@@ -778,6 +808,7 @@ public partial class MainWindow
         var trend = design is DifferentialDesign.LinearTrend
             or DifferentialDesign.LinearTrendWithinSubject;
         var blocked = design == DifferentialDesign.BlockedBySubject;
+        var interaction = design == DifferentialDesign.Interaction;
 
         // A trend design needs an axis to fit against. With none - no run loaded, or a run with no
         // numeric column - both trend entries are GRAYED, with a tooltip saying what would enable
@@ -789,6 +820,7 @@ public partial class MainWindow
         PopulateTrendColumns(axes);
         GrayUnlessTrendable(DiffDesignTrendItem, axes.Count > 0);
         GrayUnlessTrendable(DiffDesignTrendSubjectItem, axes.Count > 0);
+        GrayUnlessTrendable(DiffDesignInteractionItem, axes.Count > 0);
         if (DiffDesignCombo.SelectedItem is ListBoxItem { IsEnabled: false })
         {
             using (SuppressDiff())
@@ -800,14 +832,15 @@ public partial class MainWindow
         }
 
         // The subject column is meaningful under a paired design, a blocked one and a within-subject
-        // trend, and nowhere else.
-        var pairVisibility = design.UsesSubjects() ? Visibility.Visible : Visibility.Collapsed;
+        // trend, and - optional there, "(none)" to leave it out - an interaction; nowhere else.
+        var pairVisibility = design.AcceptsSubjects() ? Visibility.Visible : Visibility.Collapsed;
         DiffPairByLabel.Visibility = pairVisibility;
         DiffPairByCombo.Visibility = pairVisibility;
 
         // "Trend over" replaces the whole Group by / A / B triple: a trend has no arms, so leaving
         // them on screen would invite a selection that takes no part in the result.
-        var trendVisibility = trend ? Visibility.Visible : Visibility.Collapsed;
+        // An interaction keeps both: two arms AND the axis they are compared along.
+        var trendVisibility = trend || interaction ? Visibility.Visible : Visibility.Collapsed;
         var armVisibility = trend ? Visibility.Collapsed : Visibility.Visible;
         DiffTrendOverLabel.Visibility = trendVisibility;
         DiffTrendOverCombo.Visibility = trendVisibility;
@@ -821,7 +854,7 @@ public partial class MainWindow
         UpdateTrendPreview();
 
         // The effect on a trend is a change across a range, not a fold change between arms.
-        DiffEffectLabel.Text = trend ? "|log2 change| >=" : "|log2FC| >=";
+        DiffEffectLabel.Text = trend ? "|log2 change| >=" : interaction ? "|change diff| >=" : "|log2FC| >=";
 
         // A test belongs to one design or the other. Collapsed AND disabled, because WPF's
         // arrow-key and type-ahead selection skip only disabled items, so hiding alone would leave
@@ -829,16 +862,19 @@ public partial class MainWindow
         // there are no two samples to compare, only a slope.
         // The blocked design runs the moderated t alone: the other tests count every sample as
         // independent and have nowhere to put the correlation.
-        ShowTest(DiffTestWelchItem, !paired && !trend && !blocked);
-        ShowTest(DiffTestStudentItem, !paired && !trend && !blocked);
-        ShowTest(DiffTestMannWhitneyItem, !paired && !trend && !blocked);
+        // So does an interaction: a difference between two slopes has no two-sample test.
+        ShowTest(DiffTestWelchItem, !paired && !trend && !blocked && !interaction);
+        ShowTest(DiffTestStudentItem, !paired && !trend && !blocked && !interaction);
+        ShowTest(DiffTestMannWhitneyItem, !paired && !trend && !blocked && !interaction);
         ShowTest(DiffTestPairedTItem, paired);
         ShowTest(DiffTestWilcoxonItem, paired);
 
         // Detection tests observed-versus-not between two GROUPS (Fisher, or McNemar when paired).
         // Its trend equivalent is a logistic regression of detection on x, which is not
         // implemented - so the view goes rather than running the wrong test under its name.
-        ShowTest(DiffViewDetectionItem, !trend);
+        // An interaction has two groups but asks about slopes, which an on/off rate cannot answer.
+        ShowTest(DiffViewDetectionItem, !trend && !interaction);
+        QuantDetectionCheck.IsEnabled = !trend && !interaction;
         // Enrichment takes its hit list from a two-arm contrast; under a trend it would run
         // TryGetGroups against the hidden arm pickers and surface Core's "call RunTrend instead"
         // message, which is written for a caller and not for a reader.
@@ -945,6 +981,13 @@ public partial class MainWindow
         + "own level, so the slope is estimated within subject. Treating one subject's repeated samples "
         + "as independent understates the standard error.";
 
+    private const string InteractionHelp =
+        "Do the two arms change differently along a numeric column? Fits each arm's own slope and tests "
+        + "their difference (the group-by-axis interaction). The effect is the difference in modeled change "
+        + "across the observed range; positive means B rises faster than A. Pick the arms and the axis; a "
+        + "Subject column is optional and, when picked, treats each subject's samples as correlated. Moderated "
+        + "t only; Detection does not apply.";
+
     /// <summary>Whether a run is being read, so the trend tooltip does not call it "not loaded".</summary>
     private bool _diffLoading;
 
@@ -968,7 +1011,9 @@ public partial class MainWindow
     {
         if (sender is not ListBoxItem item)
             return;
-        var help = ReferenceEquals(item, DiffDesignTrendSubjectItem) ? TrendBySubjectHelp : TrendHelp;
+        var help = ReferenceEquals(item, DiffDesignTrendSubjectItem) ? TrendBySubjectHelp
+            : ReferenceEquals(item, DiffDesignInteractionItem) ? InteractionHelp
+            : TrendHelp;
         item.ToolTip = item.IsEnabled
             ? help
             : _diffLoading
@@ -1136,6 +1181,7 @@ public partial class MainWindow
                 DiffCorrectionCombo.SelectedIndex = 0; // Benjamini-Hochberg
             if (DiffEnrichDirectionCombo.SelectedItem is null)
                 DiffEnrichDirectionCombo.SelectedIndex = 0; // up and down separately
+            InitDiffOrganismItems();
         }
 
         var level = DiffSelectedLevel();
@@ -1147,11 +1193,21 @@ public partial class MainWindow
         var request = ++_diffRequest;
 
         DifferentialDataset ds;
+        string? inferredOrganism;
+        string organismSource;
         _diffLoading = true;
         try
         {
+            // The organism is guessed here, off the UI thread, because the fallback reads the run's
+            // FASTA headers - a large database takes a moment, and the result is cached for later.
             using (BeginDiffBusy())
-                ds = await Task.Run(() => DifferentialDataset.Load(dir, level));
+                (ds, inferredOrganism, organismSource) = await Task.Run(() =>
+                {
+                    var loaded = DifferentialDataset.Load(dir, level);
+                    var guess = Enrichment.ResolveOrganism(null, loaded.FeatureProteinNames, loaded.FastaPath,
+                        out var source);
+                    return (loaded, guess, source);
+                });
         }
         catch (Exception ex)
         {
@@ -1181,16 +1237,12 @@ public partial class MainWindow
         _diffLoadedDir = dir;
         _diffLoadedLevel = level;
         _diffLabelById = new Dictionary<string, string>(StringComparer.Ordinal);
-        // Genes are kept in their own map: unlike the label there is NO falling back to the feature
-        // id, because a protein group id or a peptide sequence is not a gene symbol and enrichment
-        // would submit it as one.
-        _diffGeneById = new Dictionary<string, string>(StringComparer.Ordinal);
+        // Enrichment identifiers are kept apart from the label: there is NO falling back to the feature
+        // id, because a protein group id or a peptide sequence names nothing g:Profiler knows.
         for (var i = 0; i < ds.FeatureIds.Length; i++)
-        {
             _diffLabelById[ds.FeatureIds[i]] = ds.FeatureLabels[i]; // never empty: Load falls back to the id
-            if (!string.IsNullOrEmpty(ds.FeatureGenes[i]))
-                _diffGeneById[ds.FeatureIds[i]] = ds.FeatureGenes[i];
-        }
+        _diffEnrichIds = EnrichmentIdentifiers.Of(ds);
+        SetDiffOrganismGuess(dir, inferredOrganism, organismSource);
 
         // Re-apply a previously attached clinical CSV to the freshly loaded dataset (best-effort).
         if (_clinicalCsvPath is not null && File.Exists(_clinicalCsvPath))
@@ -1243,7 +1295,7 @@ public partial class MainWindow
             return; // nothing on the pickers to keep
         var (a, b) = SelectedArmLevels();
         _diffMemory.RememberArms(_diffArmsColumn, a, b);
-        _diffMemory.RememberSubject(DiffPairByCombo.SelectedItem as string);
+        _diffMemory.RememberSubject(DiffSubjectColumn());
         _diffMemory.RememberCovariates(_diffCovariateValues.Select(v =>
             (v.Name, v.IsSelected, v.Overridden ? v.Kind : (CovariateKind?)null)));
     }
@@ -1332,8 +1384,11 @@ public partial class MainWindow
 
         // Any metadata column can identify a subject except the one being contrasted - pairing by
         // the contrast column itself would put every subject in one arm.
+        // "(none)" first, so a Subject picked for an interaction - where it is optional - can be taken
+        // back; under the designs that need one it reads as not picked yet.
         var pairCandidates = _diffDataset.MetadataColumns
             .Where(m => !string.Equals(m, col, StringComparison.Ordinal))
+            .Prepend(SubjectNone)
             .ToList();
         // From memory too, not only the picker: a failed load empties the picker, and the retry
         // should not quietly lose the Subject a paired design needs.
@@ -1433,7 +1488,7 @@ public partial class MainWindow
         // The axis's COLUMN, not its label: a covariate is a metadata column, and the label of a
         // reading ("Longitudinal Draw Description (Week)") names none, so comparing with it kept the
         // column's own categories in the design - collinear with the very timepoints tested.
-        if (covariates is null || !DiffIsTrend() || DiffTrendAxis() is not { } axis)
+        if (covariates is null || !DiffSelectedDesign().UsesAxis() || DiffTrendAxis() is not { } axis)
             return covariates;
 
         var kept = covariates
@@ -1777,7 +1832,7 @@ public partial class MainWindow
         // An empty Subject picker under a within-subject trend is a choice not yet made, not a failure:
         // asked for here rather than letting the run start and come back as "Cannot run this trend".
         if (DiffSelectedDesign() == DifferentialDesign.LinearTrendWithinSubject
-            && DiffPairByCombo.SelectedItem is not string)
+            && DiffSubjectColumn() is null)
         {
             DiffStatusText.Text = "Pick the Subject column - the one that identifies each person or "
                 + "donor - so the slope is estimated within each subject.";
@@ -1832,6 +1887,7 @@ public partial class MainWindow
         _volcanoAName = trendColumn;
         _volcanoBName = string.Empty;
         _volcanoTrendX = xValues;
+        _volcanoInteraction = false;
 
         RenderVolcano(res, rule);
         DiffGrid.ItemsSource = res.Rows.Select(r => new VolcanoRow(
@@ -1887,11 +1943,101 @@ public partial class MainWindow
     /// </summary>
     private double[]? _volcanoTrendX;
 
+    /// <summary>
+    /// Whether the last volcano was an interaction: the per-feature window then plots each arm
+    /// against <see cref="_volcanoTrendX"/>, with its own line, rather than one trajectory.
+    /// </summary>
+    private bool _volcanoInteraction;
+
+    /// <summary>
+    /// The Volcano under the interaction design: do arms A and B change differently along the
+    /// Trend-over axis? Core's <see cref="Differential.RunInteraction"/>, the same call the quant
+    /// report and <c>prism differential --design interaction</c> make.
+    /// </summary>
+    private async Task RunInteractionVolcanoAsync(int request)
+    {
+        if (!TryGetGroups(out _, out var a, out var b, out var aVal, out var bVal))
+        {
+            DiffStatusText.Text = "Pick a group-by column, then tick at least one value for each "
+                + "arm. A value cannot be in both.";
+            ClearDiffOutput();
+            return;
+        }
+
+        if (DiffTrendColumn() is not { } axis || DiffTrendValues() is not { } xValues)
+        {
+            DiffStatusText.Text = "Pick what to compare the two arms' change along (Trend over).";
+            ClearDiffOutput();
+            return;
+        }
+
+        var dataset = _diffDataset!;
+        var options = DiffOptions(WithoutTestedTerm(SelectedCovariatesFor(dataset.SampleIds)));
+        var rule = DiffRule();
+        DifferentialResult res;
+        try
+        {
+            res = await Task.Run(() =>
+                Differential.RunInteraction(dataset.ExprLog2, dataset.FeatureIds, a, b, xValues, options));
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            if (StillCurrent(request))
+            {
+                DiffStatusText.Text = "Cannot run this interaction: " + ex.Message;
+                ClearDiffOutput();
+            }
+
+            return;
+        }
+
+        if (!StillCurrent(request))
+            return;
+
+        // The samples the fit used: each arm's, less those with no value on the axis (and, blocked,
+        // no subject) - the same resolution Core made.
+        var used = InteractionSamples.Resolve(a, b, xValues, DiffSubjectLabels());
+        _volcanoGroupA = used.A.ToList();
+        _volcanoGroupB = used.B.ToList();
+        _volcanoAName = aVal;
+        _volcanoBName = bVal;
+        _volcanoTrendX = xValues;
+        _volcanoInteraction = true;
+        _diffTrendRange = res.Interaction is { } range ? (range.Min, range.Max) : null;
+
+        RenderVolcano(res, rule);
+        DiffGrid.ItemsSource = res.Rows.Select(r => new VolcanoRow(
+            _diffLabelById.GetValueOrDefault(r.FeatureId, r.FeatureId), r.LogFc, r.PValue, r.AdjPValue,
+            r.FeatureId))
+            .ToList();
+
+        var nSig = res.Rows.Count(rule.IsSignificant);
+        var adj = res.CovariatesAdjusted.Count > 0
+            ? $"; adjusted for {string.Join(", ", res.CovariatesAdjusted)}"
+            : string.Empty;
+        var note = res.Messages.Count > 0 ? " " + string.Join(" ", res.Messages) : string.Empty;
+        var blocking = res.DescribeBlocking() is { } blocked ? $" Blocked by subject: {blocked}." : string.Empty;
+        var sign = res.Interaction is { } ax
+            ? $" {ax.DescribeRange()}; {ax.SignConvention(aVal, bVal)}."
+            : string.Empty;
+        DiffStatusText.Text =
+            $"{options.Describe(res.VariancePrior)}: {aVal} (n={res.NA}) vs {bVal} (n={res.NB}) along {axis} - "
+            + $"{res.NFeaturesTested} tested, {nSig} significant ({rule.Describe(DiffEffectName())})"
+            + $"{adj}.{sign}{PriorFitNote(res)}{blocking}{note} "
+            + "Click a point (or a row) for both arms against the axis; it also selects in Skyline.";
+    }
+
     private async Task RunVolcanoAsync(int request)
     {
         if (DiffIsTrend())
         {
             await RunTrendVolcanoAsync(request);
+            return;
+        }
+
+        if (DiffIsInteraction())
+        {
+            await RunInteractionVolcanoAsync(request);
             return;
         }
 
@@ -1936,6 +2082,7 @@ public partial class MainWindow
         // Cleared, not merely unset: left over from a previous trend run it would send the next
         // per-feature click to the trajectory view against a column this contrast never used.
         _volcanoTrendX = null;
+        _volcanoInteraction = false;
         _diffTrendRange = null;
         RenderVolcano(res, rule);
         DiffGrid.ItemsSource = res.Rows.Select(r => new VolcanoRow(
@@ -2138,25 +2285,51 @@ public partial class MainWindow
         // enrichment. leading_gene_name is stamped onto corrected_peptides for exactly this, so
         // peptide-level enrichment works; it is only impossible on a peptide file written before
         // that column existed, and then we say so rather than guess.
-        if (dataset.FeatureGenes.All(string.IsNullOrEmpty))
+        if (dataset.FeatureGenes.All(string.IsNullOrEmpty) && dataset.FeatureUniProtAccessions.All(string.IsNullOrEmpty))
         {
             ClearDiffOutput();
             DiffStatusText.Text =
-                "Enrichment needs gene symbols and this run carries none - its "
+                "Enrichment needs gene symbols or UniProt accessions and this run carries neither - its "
                 + (dataset.Level == FeatureLevel.Protein ? "protein" : "peptide")
-                + " matrix has no leading_gene_name column. Re-run the pipeline to add it.";
+                + " matrix has no leading_gene_name or leading_uniprot_id column. Re-run the pipeline to add them.";
             return;
         }
+
+        // An unknown species is not queried as human; said before the contrast runs, since nothing
+        // would be sent anyway.
+        // The Organism box's choice, else the guess made when the run loaded - taken from the fields
+        // rather than resolved again, which could read the whole FASTA here on the UI thread.
+        var requested = DiffOrganismRequested();
+        var organism = requested ?? _diffOrganismInferred;
+        var organismSource = requested is not null ? "as requested" : _diffOrganismInferredSource;
+        if (organism is null)
+        {
+            ClearDiffOutput();
+            DiffStatusText.Text = "Enrichment not run: " + organismSource + ".";
+            return;
+        }
+        // Read here, on the UI thread, like the organism.
+        var orthologs = DiffOrthologs();
 
         var covariates = WithoutTestedTerm(SelectedCovariatesFor(dataset.SampleIds));
         var options = DiffOptions(covariates);
         // Same reason as the volcano path: read on the UI thread, before the worker exists.
         var rule = DiffRule();
+        // An interaction's hits are the features whose arms change differently along the axis; the
+        // axis is read here, on the UI thread, like every other control.
+        var axisValues = DiffIsInteraction() ? DiffTrendValues() : null;
+        if (DiffIsInteraction() && axisValues is null)
+        {
+            DiffStatusText.Text = "Pick what to compare the two arms' change along (Trend over).";
+            ClearDiffOutput();
+            return;
+        }
         DifferentialResult res;
         try
         {
-            res = await Task.Run(() =>
-                Differential.Run(dataset.ExprLog2, dataset.FeatureIds, a, b, options));
+            res = await Task.Run(() => axisValues is not null
+                ? Differential.RunInteraction(dataset.ExprLog2, dataset.FeatureIds, a, b, axisValues, options)
+                : Differential.Run(dataset.ExprLog2, dataset.FeatureIds, a, b, options));
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
@@ -2175,11 +2348,10 @@ public partial class MainWindow
         // The map this load built, taken now: the query runs off the UI thread, and a reload started
         // meanwhile replaces the field and fills the new map in place, which a concurrent read must
         // never see.
-        var geneById = _diffGeneById;
+        var ids = _diffEnrichIds;
 
         // Counted before anything is sent, so "no hits" is said without a network round trip.
-        var (anySig, _) = Enrichment.SigAndBackgroundGenes(
-            res, fid => geneById.GetValueOrDefault(fid), rule);
+        var (anySig, _) = Enrichment.SigAndBackgroundGenes(res, ids.Get, rule);
         if (anySig.Count == 0)
         {
             ClearDiffOutput();
@@ -2190,14 +2362,14 @@ public partial class MainWindow
         }
 
         var pooled = DiffEnrichPooled();
-        var organism = Enrichment.ResolveOrganism(null, dataset.FeatureProteinNames, out var organismSource);
-        DiffStatusText.Text = $"Querying g:Profiler ({organism}) for {anySig.Count} genes"
+        DiffStatusText.Text = $"Querying g:Profiler ({organism}"
+            + (orthologs is null ? "" : $", via {orthologs} orthologs") + $") for {anySig.Count} genes"
             + (pooled ? "..." : ", higher and lower separately...");
         EnrichmentRun run;
         try
         {
-            run = await Task.Run(() => Enrichment.RunByDirection(res, fid => geneById.GetValueOrDefault(fid),
-                rule, pooled, organism, organismSource, DiffPoster));
+            run = await Task.Run(() => Enrichment.RunByDirection(res, ids,
+                rule, pooled, organism, organismSource, DiffPoster, orthologs));
             if (!StillCurrent(request))
                 return;
         }
@@ -2226,24 +2398,25 @@ public partial class MainWindow
         _enrichTermsById = terms.ToDictionary(EnrichKey, t => t, StringComparer.Ordinal);
         _enrichFeaturesByGene = BuildEnrichFeaturesByGene(res, rule);
 
-        RenderEnrichment(run, bVal);
+        RenderEnrichment(run, bVal, res.IsInteraction);
         // Most significant first across both lists, so the table leads with the strongest term
         // whichever way it went; the direction column says which.
         DiffGrid.ItemsSource = terms.OrderBy(t => t.PValue).Take(1000)
-            .Select(t => new EnrichRow(EnrichDirectionWord(t.Direction, bVal), t.Source, t.TermName, t.PValue,
+            .Select(t => new EnrichRow(EnrichDirectionWord(t.Direction, bVal, res.IsInteraction), t.Source, t.TermName, t.PValue,
                 t.FoldEnrichment, EnrichKey(t)))
             .ToList();
         var perQuery = string.Join("; ", run.Queries.Select(q =>
-            $"{Enrichment.DescribeDirection(q.Direction, bVal)}: {q.Terms} term{(q.Terms == 1 ? "" : "s")} "
+            $"{Enrichment.DescribeDirection(q.Direction, bVal, res.IsInteraction)}: {q.Terms} term{(q.Terms == 1 ? "" : "s")} "
             + $"from {q.SignificantGenes} gene{(q.SignificantGenes == 1 ? "" : "s")}"));
-        DiffStatusText.Text = $"{perQuery} (background {run.Background}; {run.Organism}, {run.OrganismSource}).";
+        DiffStatusText.Text = $"{perQuery} (background {run.Background}). Organism {run.Organism} - {run.OrganismSource}. {run.DescribeMode()}";
     }
 
     /// <summary>The direction column's word for a term: "up in KO", "down in KO", or "pooled".</summary>
-    private static string EnrichDirectionWord(EnrichmentDirection direction, string bLabel) => direction switch
+    private static string EnrichDirectionWord(EnrichmentDirection direction, string bLabel,
+        bool interaction = false) => direction switch
     {
-        EnrichmentDirection.Up => "up in " + bLabel,
-        EnrichmentDirection.Down => "down in " + bLabel,
+        EnrichmentDirection.Up => (interaction ? "faster in " : "up in ") + bLabel,
+        EnrichmentDirection.Down => (interaction ? "slower in " : "down in ") + bLabel,
         _ => "pooled",
     };
 
@@ -2279,7 +2452,7 @@ public partial class MainWindow
     /// The enriched terms as horizontal bars: run separately, the top terms higher in B (red) above
     /// the top terms lower in B (blue), each block most significant first; pooled, one green block.
     /// </summary>
-    private void RenderEnrichment(EnrichmentRun run, string bLabel)
+    private void RenderEnrichment(EnrichmentRun run, string bLabel, bool interaction = false)
     {
         DiffPlot.Reset();
         var plt = DiffPlot.Plot;
@@ -2319,7 +2492,7 @@ public partial class MainWindow
                 var barPlot = plt.Add.Bars(bars);
                 barPlot.LegendText = direction == EnrichmentDirection.Both
                     ? "all hits (pooled)"
-                    : Enrichment.DescribeDirection(direction, bLabel);
+                    : Enrichment.DescribeDirection(direction, bLabel, interaction);
                 pos--; // the gap before the next block
             }
 
@@ -2491,8 +2664,8 @@ public partial class MainWindow
         {
             if (!IsInitialized || _diffSuppress || _diffDataset is null)
                 return;
-            _diffMemory.RememberSubject(DiffPairByCombo.SelectedItem as string);
-            if (!DiffSelectedDesign().UsesSubjects())
+            _diffMemory.RememberSubject(DiffSubjectColumn());
+            if (!DiffSelectedDesign().AcceptsSubjects())
                 return; // only those designs consult the subject column
             await RunCurrentViewAsync();
         }
@@ -2641,7 +2814,7 @@ public partial class MainWindow
             if (!rule.IsSignificant(r))
                 continue;
             var label = _diffLabelById.GetValueOrDefault(r.FeatureId, r.FeatureId);
-            foreach (var gene in Enrichment.CleanSymbols(new[] { _diffGeneById.GetValueOrDefault(r.FeatureId) }))
+            foreach (var gene in Enrichment.CleanSymbols(new[] { _diffEnrichIds.Get(r.FeatureId) }))
             {
                 if (!byGene.TryGetValue(gene, out var list))
                     byGene[gene] = list = new List<TermProtein>();
@@ -2942,6 +3115,38 @@ public partial class MainWindow
         _volcanoRowById.TryGetValue(featureId, out var dr);
 
         var window = FeatureDetail();
+
+        // An interaction plots both arms against the axis, each with the line of its own modeled
+        // change - the two slopes whose difference was tested.
+        if (_volcanoInteraction && _volcanoTrendX is { } axisX)
+        {
+            (List<double> X, List<double> Y, List<string> Reps) Arm(IEnumerable<int> columns)
+            {
+                var xs = new List<double>();
+                var ys = new List<double>();
+                var reps = new List<string>();
+                foreach (var s in columns)
+                {
+                    var v = _diffDataset.ExprLog2[row, s];
+                    if (!double.IsFinite(v) || s >= axisX.Length || !double.IsFinite(axisX[s]))
+                        continue;
+                    xs.Add(axisX[s]);
+                    ys.Add(v);
+                    reps.Add(_diffDataset.SampleIds[s]);
+                }
+                return (xs, ys, reps);
+            }
+
+            var armA = Arm(_volcanoGroupA);
+            var armB = Arm(_volcanoGroupB);
+            window.ShowInteractionFeature(label, featureId, dr?.LogFc ?? double.NaN, dr?.AdjPValue ?? double.NaN,
+                DiffTrendAxis()?.Short is { Length: > 0 } s2 ? s2 : DiffTrendColumn() ?? "axis",
+                _diffTrendRange,
+                new FeatureDetailWindow.InteractionArm(_volcanoAName, armA.X, armA.Y, armA.Reps, dr?.MeanA ?? double.NaN),
+                new FeatureDetailWindow.InteractionArm(_volcanoBName, armB.X, armB.Y, armB.Reps, dr?.MeanB ?? double.NaN));
+            PresentFeatureDetail(activate);
+            return;
+        }
 
         // A trend has no arms to box, so it gets the trajectory instead: abundance against the
         // trend column, the fitted line, and one faint line per subject where there are subjects.

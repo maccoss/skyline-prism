@@ -109,8 +109,36 @@ public sealed class QuantRequest
     /// </summary>
     public string? Organism { get; init; }
 
+    /// <summary>
+    /// A g:Profiler organism (<c>hsapiens</c>) to run enrichment in through g:Orth orthologs, or null
+    /// for <see cref="Organism"/>'s own annotations
+    /// (<see cref="Enrichment.Enrichment.RunByDirection(DifferentialResult, EnrichmentIdentifiers, SignificanceRule, bool, string, string, IJsonPoster, string?)"/>).
+    /// </summary>
+    /// <remarks>
+    /// For a species g:Profiler carries but annotates thinly - most GO terms of a newly sequenced
+    /// mammal are inferred electronically from its human orthologs anyway - testing against the
+    /// orthologs' own, curated annotations finds what the native query cannot. Opt-in, and named in
+    /// the report, because it changes what a term means: the hits' human counterparts are enriched,
+    /// not the hits.
+    /// </remarks>
+    public string? EnrichmentOrthologs { get; init; }
+
     /// <summary>A detection matrix already loaded for <see cref="OutputDir"/>, to reuse rather than re-read merged_data.</summary>
     public DetectionMatrixData? CachedDetection { get; init; }
+
+    /// <summary>
+    /// Run the detection test (peptide on/off: Fisher, McNemar or the Firth GLM on
+    /// DetectionQValue &lt; <see cref="QuantAnalysis.DetectionQ"/>). Off by default - the CLI's
+    /// <c>--detection</c>, the pane's Detection box - and the report says it was not run.
+    /// </summary>
+    /// <remarks>
+    /// Off because on ordinary proteins it answers the abundance test's question again, less well: a
+    /// peptide that drops below detection in one group is usually one whose protein the moderated t
+    /// already calls, and with tens of thousands of peptides tested by Fisher at a dozen samples per
+    /// arm, the correction leaves essentially nothing. It is for features that are genuinely on or off
+    /// - a cryptic-exon peptide that exists only where splicing failed - and is asked for there.
+    /// </remarks>
+    public bool RunDetection { get; init; }
 }
 
 /// <summary>What <see cref="QuantAnalysis.Run"/> produced.</summary>
@@ -253,6 +281,40 @@ public static class QuantAnalysis
         return kept;
     }
 
+    /// <summary>
+    /// Each sample's value on the axis <paramref name="trendOver"/> names, indexed by matrix column -
+    /// what a trend or an interaction is fitted against.
+    /// </summary>
+    /// <remarks>
+    /// Through <see cref="TrendAxis"/>, not <see cref="DifferentialDataset.NumericValues"/>: the axis is
+    /// named by its LABEL, which on a column whose values embed a number ("Longitudinal Draw
+    /// Description (Week)") is not a column name at all - NumericValues would return every sample NaN
+    /// and the fit would report that it had nothing to fit.
+    /// </remarks>
+    public static double[] AxisValues(DifferentialDataset ds, string trendOver)
+    {
+        var axis = TrendAxis.Find(trendOver, ds.MetadataColumns, ds.MetadataValues)
+            ?? throw new ArgumentException($"No trend axis '{trendOver}' in this run.");
+        return TrendAxis.Read(ds.MetadataValues(axis.Column), axis);
+    }
+
+    /// <summary>
+    /// Whether the run read a subject column, and so whether the record and the command name it: every
+    /// design that needs one, and an interaction that was given one.
+    /// </summary>
+    public static bool SubjectRecorded(DifferentialOptions options) =>
+        options.Design.UsesSubjects() || (options.Design.AcceptsSubjects() && options.SubjectLabels is not null);
+
+    /// <summary>Why the detection test did not run when nobody asked for it.</summary>
+    public const string DetectionNotRequested =
+        "Detection not run: it is off unless asked for (--detection, or Detection beside the pane's Quant "
+        + "report button). On ordinary proteins it repeats the abundance test; it is for features that are "
+        + "genuinely on or off.";
+
+    /// <summary>What an interaction's effect is called in the hit rule and the plots.</summary>
+    public static string InteractionEffectName(string trendOver) =>
+        $"difference in log2 change across {trendOver}";
+
     /// <summary>Run every view and write the report.</summary>
     public static QuantAnalysisResult Run(QuantRequest request)
     {
@@ -265,37 +327,50 @@ public static class QuantAnalysis
 
         // Built once, never looked up per feature: enrichment and the CSVs walk every tested feature,
         // and a per-feature scan is quadratic (see DifferentialDataset.IdentityOf). The label falls back
-        // to the id; the gene does NOT, because a protein group id or a peptide sequence is not a gene
-        // symbol and g:Profiler would be asked about it as one. The same maps the pane builds.
+        // to the id; the enrichment identifier does NOT - it is the gene, else the UniProt accession -
+        // because a protein group id or a peptide sequence names nothing g:Profiler knows. The same
+        // maps the pane builds.
         var labelById = new Dictionary<string, string>(StringComparer.Ordinal);
-        var geneById = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 0; i < ds.FeatureIds.Length; i++)
-        {
             labelById[ds.FeatureIds[i]] = ds.FeatureLabels[i]; // never empty: Load falls back to the id
-            if (!string.IsNullOrEmpty(ds.FeatureGenes[i]))
-                geneById[ds.FeatureIds[i]] = ds.FeatureGenes[i];
-        }
-        var isTrend = options.Design is DifferentialDesign.LinearTrend
-            or DifferentialDesign.LinearTrendWithinSubject;
+        var identifiers = EnrichmentIdentifiers.Of(ds);
+        var isTrend = options.Design.IsTrend();
+        var isInteraction = options.Design.IsInteraction();
 
         // --- the contrast, and what differential.csv's header records about it ---
         DifferentialResult res;
         string groupBy, aLabel, bLabel, contrastLabel, effectName;
         QuantContrast contrast;
         int[]? trendColumns = null;
+        double[]? interactionX = null;
         var restricted = request.Restrictions.Where(r => r.Values.Count > 0).ToList();
-        if (isTrend)
+        if (isInteraction)
+        {
+            var trendOver = options.TrendColumn
+                ?? throw new ArgumentException("An interaction design needs Options.TrendColumn.", nameof(request));
+            groupBy = request.GroupBy
+                ?? throw new ArgumentException("An interaction design needs GroupBy.", nameof(request));
+            if (request.ALevels.Count == 0 || request.BLevels.Count == 0)
+                throw new ArgumentException("An interaction design needs the levels of both arms.", nameof(request));
+            if (restricted.Count > 0)
+                throw new ArgumentException(
+                    "An interaction is fitted over its two arms; a restriction applies to a trend only.",
+                    nameof(request));
+            interactionX = AxisValues(ds, trendOver);
+            aLabel = ContrastArms.Describe(request.ALevels);
+            bLabel = ContrastArms.Describe(request.BLevels);
+            res = request.Differential
+                ?? Differential.RunInteraction(ds.ExprLog2, ds.FeatureIds, request.GroupA, request.GroupB,
+                    interactionX, options);
+            effectName = InteractionEffectName(trendOver);
+            contrast = new QuantContrast(groupBy, request.ALevels, request.BLevels, trendOver);
+            contrastLabel = contrast.Describe();
+        }
+        else if (isTrend)
         {
             var trendOver = options.TrendColumn
                 ?? throw new ArgumentException("A trend design needs Options.TrendColumn.", nameof(request));
-            // Through TrendAxis, not NumericValues: TrendColumn carries the axis LABEL, which on a
-            // column whose values embed a number ("Longitudinal Draw Description (Week)") is not a
-            // column name at all - NumericValues would return every sample NaN and the trend would
-            // report that it had nothing to fit.
-            var axis = TrendAxis.Find(trendOver, ds.MetadataColumns, ds.MetadataValues)
-                ?? throw new ArgumentException(
-                    $"No trend axis '{trendOver}' in this run.", nameof(request));
-            var x = TrendAxis.Read(ds.MetadataValues(axis.Column), axis);
+            var x = AxisValues(ds, trendOver);
             trendColumns = TrendColumnsFor(request, ds);
             res = request.Differential
                 ?? Differential.RunTrend(ds.ExprLog2, ds.FeatureIds, trendColumns, x, options);
@@ -335,6 +410,13 @@ public static class QuantAnalysis
         {
             notes.Add("No differential_values.csv: a trend does not record which samples entered the fit.");
         }
+        else if (isInteraction)
+        {
+            // The samples the interaction was fitted over: those with an axis value and, when blocked,
+            // a subject - decided in one place, so this table cannot list a sample the fit never saw.
+            var used = InteractionSamples.Resolve(request.GroupA, request.GroupB, interactionX!, options.SubjectLabels);
+            valueColumns = used.A.Concat(used.B).ToList();
+        }
         else
         {
             var (usedA, usedB) = PairedSamples.ColumnsUsed(options.Design, options.SubjectLabels,
@@ -345,9 +427,28 @@ public static class QuantAnalysis
         // --- detection: the test the design calls for, two-arm contrasts only ---
         DetectionMatrixData? detMatrix = request.CachedDetection;
         DetectionAnalysisResult? detection = null;
+        // Why the report has no detection result, when it has none - said in the report itself, not
+        // only on the console, so a reader of the file knows it was not run rather than empty.
+        string? detectionNotRun = null;
         if (isTrend)
         {
-            notes.Add("Detection skipped: it compares two groups, and a trend has none.");
+            detectionNotRun = "Detection skipped: it compares two groups, and a trend has none.";
+        }
+        else if (isInteraction)
+        {
+            detectionNotRun = "Detection skipped: it does not apply to the interaction design - it compares "
+                + "how often a feature is detected in two groups, and has no way to ask whether that "
+                + "changes differently along an axis.";
+        }
+
+        else if (!request.RunDetection)
+        {
+            detectionNotRun = DetectionNotRequested;
+        }
+
+        if (detectionNotRun is not null)
+        {
+            notes.Add(detectionNotRun);
         }
         else
         {
@@ -367,52 +468,65 @@ public static class QuantAnalysis
             {
                 // merged_data is there; the contrast's samples are not in it. A different fix from a
                 // missing merged_data, so a different sentence.
-                notes.Add("Detection skipped: none of an arm's samples are in merged_data.");
+                detectionNotRun = "Detection skipped: none of an arm's samples are in merged_data.";
+                notes.Add(detectionNotRun);
             }
             catch (Exception ex)
             {
                 // Broad on purpose, as the pane's was: a missing or unreadable merged_data surfaces as
                 // anything from a DirectoryNotFoundException to a DuckDB error, and none of them is a
                 // reason to lose the rest of the report.
-                notes.Add("Detection skipped (needs merged_data in the output directory): " + ex.Message);
+                detectionNotRun = "Detection skipped (needs merged_data in the output directory): " + ex.Message;
+                notes.Add(detectionNotRun);
             }
         }
 
         // --- enrichment: needs the network ---
         IReadOnlyList<EnrichmentTerm>? enrichment = null;
         EnrichmentRun? enrichmentRun = null;
+        string? enrichmentNotRun = null;
         // Resolved whether or not enrichment runs, so the recorded parameters and command name the
         // organism a re-run would query.
         var organism = Enrichment.Enrichment.ResolveOrganism(
-            request.Organism, ds.FeatureProteinNames, out var organismSource);
+            request.Organism, ds.FeatureProteinNames, ds.FastaPath, out var organismSource);
         if (request.EnrichmentPoster is null)
         {
-            notes.Add("Enrichment skipped: not requested.");
+            enrichmentNotRun = "Enrichment skipped: not requested.";
+        }
+        else if (organism is null)
+        {
+            // An unknown species is not queried as human: the reason says what to do instead.
+            enrichmentNotRun = "Enrichment skipped: " + organismSource + ".";
         }
         else
         {
             try
             {
-                var run = Enrichment.Enrichment.RunByDirection(res, id => geneById.GetValueOrDefault(id),
-                    rule, request.EnrichmentPooled, organism, organismSource, request.EnrichmentPoster);
+                var run = Enrichment.Enrichment.RunByDirection(res, identifiers, rule,
+                    request.EnrichmentPooled, organism, organismSource, request.EnrichmentPoster,
+                    request.EnrichmentOrthologs);
                 if (run.SignificantGenes == 0)
                 {
-                    notes.Add("Enrichment skipped: no significant genes to submit.");
+                    enrichmentNotRun = "Enrichment skipped: no significant genes to submit.";
                 }
                 else
                 {
                     enrichmentRun = run;
                     enrichment = run.Terms;
+                    notes.Add($"Enrichment: organism {run.Organism} - {run.OrganismSource}. {run.DescribeMode()}");
                     foreach (var q in run.Queries.Where(q => q.SignificantGenes == 0))
-                        notes.Add($"Enrichment: no significant genes {Enrichment.Enrichment.DescribeDirection(q.Direction, bLabel)} - nothing to enrich in that direction.");
+                        notes.Add($"Enrichment: no significant genes {Enrichment.Enrichment.DescribeDirection(q.Direction, bLabel, isInteraction)} - nothing to enrich in that direction.");
                 }
             }
             catch (Exception ex)
             {
                 // Any failure here is the network or the service, never a reason to lose the report.
-                notes.Add("Enrichment skipped (needs internet access to g:Profiler): " + ex.Message);
+                enrichmentNotRun = "Enrichment skipped (needs internet access to g:Profiler): " + ex.Message;
             }
         }
+
+        if (enrichmentNotRun is not null)
+            notes.Add(enrichmentNotRun);
 
         // --- marker panels ---
         var markers = new List<MarkerReportSection>();
@@ -477,16 +591,20 @@ public static class QuantAnalysis
             HitRule: rule.Describe(effectName),
             DetectionEnabled: detection is not null,
             DetectionQ: DetectionQ,
+            DetectionNotRun: detectionNotRun,
             EnrichmentEnabled: enrichment is not null,
             EnrichmentSources: Enrichment.Enrichment.DefaultSources,
             EnrichmentDirection: Enrichment.Enrichment.DirectionToken(request.EnrichmentPooled),
             EnrichmentOrganism: organism,
+            EnrichmentOrthologs: request.EnrichmentOrthologs,
+            EnrichmentMode: enrichmentRun?.DescribeMode(),
+            EnrichmentNotRun: enrichmentNotRun,
             MarkerPanels: markers.Select(m => m.PanelName).ToList(),
             AdditionalMetadataCsvs: ds.AttachedClinicalCsvs.ToList(),
             Command: commandLine,
             CommandUnavailable: noCommand,
             CovariateTypes: options.Covariates?.Select(c => $"{c.Name}={CovariateTyping.Token(c.Kind)}").ToList(),
-            Subject: options.Design.UsesSubjects() ? request.SubjectColumn : null,
+            Subject: SubjectRecorded(options) ? request.SubjectColumn : null,
             BlockCorrelation: res.IsBlocked ? res.BlockCorrelation : null,
             DetectionTest: detection is null
                 ? null
@@ -508,6 +626,8 @@ public static class QuantAnalysis
             Dataset = ds,
             ContrastColumns = valueColumns,
             Detection = detection,
+            DetectionNotRun = detectionNotRun,
+            EnrichmentNotRun = enrichmentNotRun,
             Enrichment = enrichment,
             EnrichmentRun = enrichmentRun,
             Markers = markers,

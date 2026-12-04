@@ -51,55 +51,11 @@ public partial class MainWindow
             return;
         }
 
-        // Everything that reads a WPF control is gathered here, on the UI thread; the analysis below runs
-        // on a worker.
-        var ds = _diffDataset;
-        var options = DiffOptions(WithoutTestedTerm(SelectedCovariatesFor(ds.SampleIds)));
-        string? groupBy = null;
-        List<int> groupA = new(), groupB = new();
-        List<string> aLevels = new(), bLevels = new();
-        if (DiffIsTrend())
+        if (!TryBuildQuantRequest(dir, out var request, out var problem))
         {
-            if (DiffTrendColumn() is null)
-            {
-                DiffStatusText.Text = "Pick a numeric trend column first.";
-                return;
-            }
-        }
-        else if (!TryGetGroups(out var col, out groupA, out groupB, out _, out _))
-        {
-            DiffStatusText.Text = "Pick a group-by column and two values before writing a report.";
+            DiffStatusText.Text = problem;
             return;
         }
-        else
-        {
-            groupBy = col;
-            (aLevels, bLevels) = SelectedArmLevels();
-        }
-
-        var request = new QuantRequest
-        {
-            OutputDir = dir,
-            Dataset = ds,
-            Options = options,
-            Rule = DiffRule(),
-            SubjectColumn = DiffPairByCombo.SelectedItem as string,
-            GroupBy = groupBy,
-            GroupA = groupA,
-            GroupB = groupB,
-            ALevels = aLevels,
-            BLevels = bLevels,
-            // The pane's restriction, or the report would fit the trend over every sample while the
-            // pane shows a subset - and its recorded command would leave out --restrict-to.
-            Restrictions = DiffIsTrend() ? DiffRestrictions() : Array.Empty<QuantRestriction>(),
-            MarkerPanels = _markersPanelItems.Where(i => i.IsSelected).Select(i => i.List).ToList(),
-            MarkerGroupBy = MarkersGroupByCombo.SelectedItem as string,
-            // Enrichment always runs from the button; with no network it becomes a note, not a failure.
-            EnrichmentPoster = DiffPoster,
-            // The Enrichment view's own choice, so the report enriches the way the pane just did.
-            EnrichmentPooled = DiffEnrichPooled(),
-            CachedDetection = _detectionData is not null && _detectionDir == dir ? _detectionData : null,
-        };
 
         DiffStatusText.Text = "Generating quant report...";
         QuantReportButton.IsEnabled = false;
@@ -132,5 +88,93 @@ public partial class MainWindow
             // becomes publishable here.
             UpdateReportButtons();
         }
+    }
+
+    /// <summary>
+    /// The pane's current contrast as the <see cref="QuantRequest"/> its Quant report button runs -
+    /// the one place it is gathered, so the report and Show Command Line's <c>prism differential</c>
+    /// line (<see cref="QuantCommand"/>) cannot describe two different analyses. False, with what is
+    /// missing, when the contrast is not complete.
+    /// </summary>
+    /// <remarks>Reads WPF controls: call it on the UI thread.</remarks>
+    private bool TryBuildQuantRequest(string dir, out QuantRequest request, out string problem)
+    {
+        request = null!;
+        problem = string.Empty;
+        if (_diffDataset is null)
+        {
+            problem = "Load a run and set up a contrast before writing a quant report.";
+            return false;
+        }
+
+        var ds = _diffDataset;
+        var options = DiffOptions(WithoutTestedTerm(SelectedCovariatesFor(ds.SampleIds)));
+        string? groupBy = null;
+        List<int> groupA = new(), groupB = new();
+        List<string> aLevels = new(), bLevels = new();
+        if (options.Design.UsesAxis() && DiffTrendColumn() is null)
+        {
+            problem = "Pick a numeric trend column first.";
+            return false;
+        }
+
+        if (!DiffIsTrend())
+        {
+            if (!TryGetGroups(out var col, out groupA, out groupB, out _, out _))
+            {
+                problem = "Pick a group-by column and two values before writing a report.";
+                return false;
+            }
+
+            groupBy = col;
+            (aLevels, bLevels) = SelectedArmLevels();
+        }
+
+        request = new QuantRequest
+        {
+            OutputDir = dir,
+            Dataset = ds,
+            Options = options,
+            Rule = DiffRule(),
+            SubjectColumn = DiffSubjectColumn(),
+            GroupBy = groupBy,
+            GroupA = groupA,
+            GroupB = groupB,
+            ALevels = aLevels,
+            BLevels = bLevels,
+            // The pane's restriction, or the report would fit the trend over every sample while the
+            // pane shows a subset - and its recorded command would leave out --restrict-to.
+            Restrictions = DiffIsTrend() ? DiffRestrictions() : Array.Empty<QuantRestriction>(),
+            MarkerPanels = _markersPanelItems.Where(i => i.IsSelected).Select(i => i.List).ToList(),
+            MarkerGroupBy = MarkersGroupByCombo.SelectedItem as string,
+            // Enrichment always runs from the button; with no network it becomes a note, not a failure.
+            EnrichmentPoster = DiffPoster,
+            // The Enrichment view's own choice, so the report enriches the way the pane just did.
+            EnrichmentPooled = DiffEnrichPooled(),
+            // The Organism box: its choice, or null while it holds the guess, which the report then
+            // infers again and says where from. Orthologs only as ticked, and never for human.
+            Organism = DiffOrganismRequested(),
+            EnrichmentOrthologs = DiffOrthologs(),
+            // Opt-in, as --detection is, and only where the design has two groups to compare.
+            RunDetection = QuantDetectionCheck.IsChecked == true && !options.Design.UsesAxis(),
+            CachedDetection = _detectionData is not null && _detectionDir == dir ? _detectionData : null,
+        };
+        return true;
+    }
+
+    /// <summary>
+    /// The <c>prism differential ... --report</c> line for the pane's current contrast - what its
+    /// Quant report would record as its command - for Show Command Line, or a sentence saying why
+    /// there is none; null when no run is loaded in the pane.
+    /// </summary>
+    private string? DifferentialCommandLine(string outputDir)
+    {
+        if (_diffDataset is null)
+            return null;
+        if (!TryBuildQuantRequest(outputDir, out var request, out var problem))
+            return "# Differential pane: " + problem;
+        var options = QuantAnalysis.EffectiveOptions(request.Options, out _);
+        return QuantCommand.For(request, options, out var reason)
+               ?? "# Differential pane: no command-line equivalent - " + reason;
     }
 }

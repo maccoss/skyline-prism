@@ -666,6 +666,10 @@
                                 ToolTipService.ShowOnDisabled="True" ToolTipOpening="OnTrendItemToolTipOpening">Trend</ListBoxItem>
                                 <ListBoxItem x:Name="DiffDesignTrendSubjectItem" Tag="LinearTrendWithinSubject"
                                 ToolTipService.ShowOnDisabled="True" ToolTipOpening="OnTrendItemToolTipOpening">Trend by subject</ListBoxItem>
+                                <!-- Two arms AND an axis: do A and B change differently along it? Grayed
+                                with the trend entries, for the same reason - it needs a numeric column. -->
+                                <ListBoxItem x:Name="DiffDesignInteractionItem" Tag="Interaction"
+                                ToolTipService.ShowOnDisabled="True" ToolTipOpening="OnTrendItemToolTipOpening">Group &#x00D7; trend</ListBoxItem>
                                 </ListBox>
                                 <TextBlock Text="Level" Margin="0,10,0,3" Foreground="#555" />
                                 <ListBox x:Name="DiffLevelCombo" SelectionChanged="OnDiffLevelChanged"
@@ -919,6 +923,25 @@
                                 </Expander>
                                 <TextBlock x:Name="DiffMethodSummary" Margin="2,2,0,0" FontSize="11" Foreground="#777"
                                            TextWrapping="Wrap" />
+                                <!-- Enrichment's organism: filled with the guess from the protein names (or, failing
+                                     that, the FASTA headers) when a run loads, and editable, so a wrong or
+                                     missing guess can be put right here rather than only on the command line.
+                                     Items are set from GProfilerOrganisms in code. -->
+                                <Border BorderBrush="#DDDDDD" BorderThickness="0,1,0,0" Margin="0,14,0,0">
+                                    <TextBlock Text="Enrichment" FontWeight="SemiBold" Margin="0,8,0,0" />
+                                </Border>
+                                <TextBlock Text="Organism:" Margin="0,8,0,3" Foreground="#555" />
+                                <ComboBox x:Name="DiffOrganismCombo" IsEditable="True" IsTextSearchEnabled="True"
+                                          AutomationProperties.Name="Enrichment organism"
+                                          DropDownClosed="OnDiffOrganismCommitted" LostKeyboardFocus="OnDiffOrganismCommitted"
+                                          KeyDown="OnDiffOrganismKeyDown"
+                                          ToolTip="The g:Profiler organism whose annotations enrichment uses. Filled in when a run loads: from the UniProt species code most protein names carry (A0A8C7AZH5_NEOVI is American mink), else from the species the run's FASTA headers name (OS= / OX=, or NCBI's [Genus species]). Pick another from the list, or type any g:Profiler organism id (g:Profiler's organism list names them). Clear the box to go back to the guess. With no organism, enrichment is not run rather than assume human." />
+                                <TextBlock x:Name="DiffOrganismSource" Margin="2,2,0,0" FontSize="11" Foreground="#777"
+                                           TextWrapping="Wrap" />
+                                <CheckBox x:Name="DiffOrthologsCheck" Content="Human orthologs (g:Orth)" IsChecked="False"
+                                          Margin="0,6,0,0" ToolTipService.ShowOnDisabled="True"
+                                          Checked="OnDiffOrthologsChanged" Unchecked="OnDiffOrthologsChanged"
+                                          ToolTip="Map every tested protein to its human orthologs with g:Orth and enrich against human annotations: the hits and the background both become those orthologs. For a species whose own annotations are thin, such as most non-model mammals. Proteins with no human ortholog drop out, and the report says how many mapped. Grayed when the organism is already human." />
                                         </StackPanel>
                                     </ScrollViewer>
                                 </DockPanel>
@@ -956,7 +979,13 @@
                                 has too many already. -->
                                 <Button x:Name="QuantReportButton" Content="Quant report..." Padding="12,2"
                                 Click="OnGenerateQuantReport"
-                                ToolTip="Run the current contrast across every view and write a self-contained quant_report.html plus result tables (CSV) to a quant/ folder in the output directory. Includes differential, detection, GO/pathway enrichment (needs internet), and the ticked Markers-pane panels." Margin="12,0,0,0" DockPanel.Dock="Right" />
+                                ToolTip="Run the current contrast across every view and write a self-contained quant_report.html plus result tables (CSV) to a quant/ folder in the output directory. Includes differential, GO/pathway enrichment (needs internet), the ticked Markers-pane panels and, with Detection ticked, the peptide detection test." Margin="12,0,0,0" DockPanel.Dock="Right" />
+                                <!-- Opt-in, as the CLI flag detection is: off, the report says the test was not run.
+                                Grayed under a trend or an interaction, which have no two groups to compare. -->
+                                <CheckBox x:Name="QuantDetectionCheck" Content="Detection" IsChecked="False"
+                                VerticalAlignment="Center" Margin="12,0,0,0" DockPanel.Dock="Right"
+                                ToolTipService.ShowOnDisabled="True"
+                                ToolTip="Also run the peptide on/off detection test in the quant report (Fisher; McNemar when paired; the Firth GLM when adjusted; DetectionQValue &lt; 0.01). Off by default: on ordinary proteins it repeats the abundance test, and over tens of thousands of peptides the correction leaves almost nothing. For features that are genuinely on or off, such as cryptic-exon peptides. Two-group designs only." />
                             </DockPanel>
                             <DockPanel DockPanel.Dock="Top" Margin="8,2,8,4">
                                 <!-- Shown only once work has run past a second (BeginDiffBusy). -->

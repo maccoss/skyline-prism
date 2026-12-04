@@ -483,6 +483,15 @@ public class CliIntegrationTests
         "--enrichment-direction", "pooled")]
     [InlineData("--organism needs --report", "-g", "sample_type", "-a", "qc", "-b", "experimental",
         "--organism", "mmusculus")]
+    [InlineData("--detection needs --report", "-g", "sample_type", "-a", "qc", "-b", "experimental",
+        "--detection")]
+    [InlineData("--enrichment-orthologs needs --report", "-g", "sample_type", "-a", "qc", "-b", "experimental",
+        "--enrichment-orthologs", "hsapiens")]
+    // A detection test on a design with no two groups to compare would read as if the report held one.
+    [InlineData("--detection compares two groups", "--design", "trend", "--trend-over", "batch",
+        "--report", "--detection")]
+    [InlineData("--detection compares two groups", "--design", "interaction", "-g", "sample_type",
+        "-a", "qc", "-b", "experimental", "--trend-over", "batch", "--report", "--detection")]
     // Bad values are refused before differential.csv is written, not when the report is.
     [InlineData("--enrichment-direction must be separate or pooled", "-g", "sample_type", "-a", "qc",
         "-b", "experimental", "--report", "--enrichment-direction", "up")]
@@ -491,6 +500,10 @@ public class CliIntegrationTests
     // A bare --organism reaches the parser as "true", which would pass the shape check.
     [InlineData("--organism needs a g:Profiler organism id", "-g", "sample_type", "-a", "qc",
         "-b", "experimental", "--report", "--organism")]
+    [InlineData("--enrichment-orthologs wants a g:Profiler organism id", "-g", "sample_type", "-a", "qc",
+        "-b", "experimental", "--report", "--enrichment-orthologs", "Homo sapiens")]
+    [InlineData("--enrichment-orthologs needs a g:Profiler organism id, such as hsapiens", "-g", "sample_type",
+        "-a", "qc", "-b", "experimental", "--report", "--enrichment-orthologs")]
     // A mistyped panel is refused before anything is written, not after differential.csv exists.
     [InlineData("No marker panel 'nosuchpanel'", "-g", "sample_type", "-a", "qc", "-b", "experimental",
         "--report", "--markers", "nosuchpanel")]
@@ -499,6 +512,17 @@ public class CliIntegrationTests
     // A trend has no contrast column for the panels to fall back to.
     [InlineData("needs --markers-group-by", "--design", "trend", "--trend-over", "batch",
         "--report", "--markers", "EV markers (core)")]
+    // An interaction needs its axis, fits the moderated t only, and tests both its group and its axis.
+    [InlineData("An interaction design needs --trend-over", "--design", "interaction", "-g", "sample_type",
+        "-a", "qc", "-b", "experimental")]
+    [InlineData("does not apply to --design interaction", "--design", "interaction", "-g", "sample_type",
+        "-a", "qc", "-b", "experimental", "--trend-over", "batch", "--test", "welch")]
+    [InlineData("is the term being tested", "--design", "interaction", "-g", "sample_type",
+        "-a", "qc", "-b", "experimental", "--trend-over", "batch", "--adjust-for", "batch")]
+    [InlineData("is the term being tested", "--design", "interaction", "-g", "sample_type",
+        "-a", "qc", "-b", "experimental", "--trend-over", "batch", "--adjust-for", "sample_type")]
+    [InlineData("--restrict-to needs --design trend", "--design", "interaction", "-g", "sample_type",
+        "-a", "qc", "-b", "experimental", "--trend-over", "batch", "--restrict-to", "batch=1")]
     // A fractional minimum used to be truncated to an integer with nothing said.
     [InlineData("--min-per-group must be a whole number", "-g", "sample_type", "-a", "qc", "-b", "experimental",
         "--min-per-group", "2.7")]
@@ -536,7 +560,7 @@ public class CliIntegrationTests
             var custom = Path.Combine(outDir, "elsewhere", "my_contrast.csv");
 
             var (code, output) = Invoke("differential", "-d", outDir, "-g", "sample_type", "-a", "qc",
-                "-b", "experimental", "-o", custom, "--report", "--no-enrichment",
+                "-b", "experimental", "-o", custom, "--report", "--no-enrichment", "--detection",
                 "--markers", "EV markers (core)");
 
             Assert.Equal(0, code);
@@ -734,6 +758,7 @@ public class CliIntegrationTests
                 BLevels = new[] { "AD" },
                 MarkerPanels = new[] { panel },
                 MarkerGroupBy = "sample_type",
+                RunDetection = true,
             };
             var guiReport = QuantAnalysis.Run(request);
             var guiDir = Path.Combine(outDir, "quant_gui");
@@ -956,10 +981,12 @@ public class CliIntegrationTests
             Accepted(With(Array.Empty<string>(), "--design",
                 DifferentialTokens.Design(DifferentialDesign.LinearTrendWithinSubject),
                 "--trend-over", "Week", "--subject", "Subject"));
+            Accepted(With(twoArm, "--design", DifferentialTokens.Design(DifferentialDesign.Interaction),
+                "--trend-over", "Week"));
 
             // Every enum value was exercised above.
             Assert.Equal(6, Enum.GetValues<DifferentialTest>().Length);
-            Assert.Equal(5, Enum.GetValues<DifferentialDesign>().Length);
+            Assert.Equal(6, Enum.GetValues<DifferentialDesign>().Length);
         }
         finally
         {
@@ -1031,6 +1058,63 @@ public class CliIntegrationTests
                 File.ReadLines(Path.Combine(quant, "differential.csv")).First(), StringComparison.Ordinal);
             Assert.Contains("trend_over: week",
                 File.ReadAllText(Path.Combine(quant, "quant_parameters.yaml")), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Cleanup(outDir);
+        }
+    }
+
+    /// <summary>
+    /// <c>--design interaction</c> end to end: the results header states the span and the sign, the
+    /// report says detection does not apply, and the command the report records - run again through the
+    /// real CLI - writes the same files.
+    /// </summary>
+    [Fact]
+    public void Differential_Interaction_ReportsTheSlopeDifference_AndItsRecordedCommandReproducesIt()
+    {
+        var outDir = TempDir();
+        try
+        {
+            Assert.Equal(0, Run(outDir));
+            var metaPath = Path.Combine(outDir, "sample_metadata.csv");
+            var meta = File.ReadAllLines(metaPath);
+            File.WriteAllLines(metaPath, meta.Select((line, i) =>
+                i == 0 ? line + ",week,subject" : line.Length == 0 ? line : $"{line},{(i - 1) % 4},S{(i - 1) / 4}"));
+
+            var (code, output) = Invoke("differential", "-d", outDir, "--design", "interaction",
+                "-g", "sample_type", "-a", "qc", "-b", "experimental", "--trend-over", "week",
+                "--subject", "subject", "--prior", "global", "--report", "--no-enrichment");
+
+            Assert.True(code == 0, output);
+            Assert.Contains("group by trend interaction over week, blocked by subject", output, StringComparison.Ordinal);
+            Assert.Contains("positive = experimental rises faster than qc along week", output, StringComparison.Ordinal);
+            Assert.Contains("Detection skipped: it does not apply to the interaction design", output, StringComparison.Ordinal);
+            Assert.StartsWith("# interaction: sample_type = experimental vs qc along week from 0 to 3 (span 3)",
+                File.ReadLines(Path.Combine(outDir, "differential.csv")).First(), StringComparison.Ordinal);
+
+            var quant = Path.Combine(outDir, "quant");
+            var recorded = File.ReadAllText(Path.Combine(quant, "quant_parameters.yaml")).Replace("\r\n", "\n")
+                .Split('\n').SkipWhile(l => l != "command: |-").Skip(1).First().Trim();
+            Assert.Contains("--design interaction --trend-over week --group-by sample_type -a qc -b experimental "
+                + "--subject subject", recorded, StringComparison.Ordinal);
+            var first = Path.Combine(outDir, "quant_first");
+            Directory.Move(quant, first);
+
+            // The recorded line, split the way a shell splits it: on spaces outside double quotes.
+            var replay = Regex.Matches(recorded, @"""([^""]*)""|(\S+)")
+                .Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Skip(1).ToArray();
+            (code, output) = Invoke(replay);
+            Assert.True(code == 0, output);
+            foreach (var file in Directory.GetFiles(first).Select(Path.GetFileName))
+            {
+                var a = File.ReadAllText(Path.Combine(first, file!));
+                var b = File.ReadAllText(Path.Combine(quant, file!));
+                if (file!.EndsWith(".html", StringComparison.Ordinal))
+                    (a, b) = (Regex.Replace(a, @"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", "<time>"),
+                        Regex.Replace(b, @"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", "<time>"));
+                Assert.True(a == b, $"{file} differs between the run and its recorded command's");
+            }
         }
         finally
         {

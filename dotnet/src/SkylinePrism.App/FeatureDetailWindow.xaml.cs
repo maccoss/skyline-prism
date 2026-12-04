@@ -212,6 +212,69 @@ public partial class FeatureDetailWindow : Window
         DetailPlot.Refresh();
     }
 
+    /// <summary>One arm of an interaction: its name, its samples' axis values and abundances, and its modeled change across the span.</summary>
+    public sealed record InteractionArm(string Name, IReadOnlyList<double> X, IReadOnlyList<double> Values,
+        IReadOnlyList<string> Replicates, double ModeledChange);
+
+    /// <summary>
+    /// Draw one feature under the interaction design: both arms against the axis, each in its own
+    /// color with the line of its own modeled change, so the two slopes whose difference was tested
+    /// are what the reader sees.
+    /// </summary>
+    /// <remarks>
+    /// Each line is drawn from the arm's reported change (<see cref="InteractionArm.ModeledChange"/>,
+    /// the CSV's mean_a / mean_b) across <paramref name="range"/>, through the arm's own mean at its
+    /// mean axis value - not refitted here, for the reason <see cref="ShowTrendFeature"/> gives.
+    /// </remarks>
+    public void ShowInteractionFeature(string label, string featureId, double logFc, double q,
+        string axis, (double Min, double Max)? range, InteractionArm a, InteractionArm b)
+    {
+        _points.Clear();
+        var inv = CultureInfo.InvariantCulture;
+        var fc = double.IsFinite(logFc) ? logFc.ToString("0.###", inv) : "n/a";
+        var qs = double.IsFinite(q) ? q.ToString("0.##e0", inv) : "n/a";
+        HeaderText.Text = label == featureId ? label : $"{label} ({featureId})";
+        SubText.Text = $"difference in log2 change across {axis} ({b.Name} - {a.Name}) = {fc}   adj.P = {qs}"
+            + $"   -   n={a.Values.Count} vs {b.Values.Count} (non-missing values)";
+
+        var plt = DetailPlot.Plot;
+        plt.Clear();
+        var span = range is { } r ? r.Max - r.Min : double.NaN;
+        foreach (var (arm, color) in new[] { (a, AColor), (b, BColor) })
+        {
+            var n = Math.Min(arm.X.Count, arm.Values.Count);
+            if (n == 0)
+                continue;
+            var xs = arm.X.Take(n).ToArray();
+            var ys = arm.Values.Take(n).ToArray();
+            var markers = plt.Add.Markers(xs, ys);
+            markers.Color = ScottPlot.Color.FromHex(color);
+            markers.MarkerSize = 8;
+            markers.LegendText = arm.Name;
+            for (var i = 0; i < n; i++)
+                _points.Add((new Coordinates(xs[i], ys[i]),
+                    $"{(i < arm.Replicates.Count ? arm.Replicates[i] : string.Empty)}  -  {arm.Name}  -  "
+                    + $"{axis} = {xs[i].ToString("0.###", inv)}"));
+
+            if (span > 0 && double.IsFinite(arm.ModeledChange) && range is { } rr)
+            {
+                var slope = arm.ModeledChange / span;
+                var xMean = xs.Average();
+                var yMean = ys.Average();
+                var line = plt.Add.Line(rr.Min, yMean + slope * (rr.Min - xMean), rr.Max, yMean + slope * (rr.Max - xMean));
+                line.Color = ScottPlot.Color.FromHex(color);
+                line.LineWidth = 2;
+            }
+        }
+
+        AddHoverOverlay(plt);
+        plt.ShowLegend();
+        plt.XLabel(axis);
+        plt.YLabel("log2 abundance");
+        PlotRenderer.StyleQcPlot(plt);
+        DetailPlot.Refresh();
+    }
+
     /// <summary>The hover readout for one trend point: which replicate, which subject, which x.</summary>
     private static string Describe(int i, IReadOnlyList<string> replicates,
         IReadOnlyList<string>? subjects, string trendColumn, IReadOnlyList<double> x)

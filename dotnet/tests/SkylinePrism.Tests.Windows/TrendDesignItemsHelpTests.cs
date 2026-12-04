@@ -14,6 +14,7 @@ public class TrendDesignItemsHelpTests
     [Theory]
     [InlineData("DiffDesignTrendItem")]
     [InlineData("DiffDesignTrendSubjectItem")]
+    [InlineData("DiffDesignInteractionItem")]
     public void ATrendEntry_ShowsItsTooltipWhileDisabled_AndWritesItWhenItOpens(string name)
     {
         var element = XamlMarkup.Element(name);

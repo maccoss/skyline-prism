@@ -35,7 +35,7 @@ public static class QuantCommand
         var ds = request.Dataset;
         var o = options;
         var rule = request.Rule;
-        var isTrend = o.Design is DifferentialDesign.LinearTrend or DifferentialDesign.LinearTrendWithinSubject;
+        var isTrend = o.Design.IsTrend();
         var inv = CultureInfo.InvariantCulture;
         var problems = new List<string>();
 
@@ -90,9 +90,10 @@ public static class QuantCommand
         args.AddRange(new[] { "--level", DifferentialTokens.Level(ds.Level) });
         args.AddRange(new[] { "--design", DifferentialTokens.Design(o.Design) });
 
+        if (o.Design.UsesAxis())
+            Single(args, "--trend-over", o.TrendColumn ?? string.Empty, "the trend column");
         if (isTrend)
         {
-            Single(args, "--trend-over", o.TrendColumn ?? string.Empty, "the trend column");
             // Recorded, or the command reproduces the analysis over a DIFFERENT set of samples -
             // every sample with a value on the axis rather than the subset that was fitted - and
             // nothing in its output would say so.
@@ -118,7 +119,7 @@ public static class QuantCommand
             Listed(args, "-b", request.BLevels, "an arm B level");
         }
 
-        if (o.Design.UsesSubjects() && request.SubjectColumn is not null)
+        if (QuantAnalysis.SubjectRecorded(o) && request.SubjectColumn is not null)
             Single(args, "--subject", request.SubjectColumn, "the subject column");
 
         args.AddRange(new[] { "--test", DifferentialTokens.Test(o.Test) });
@@ -151,6 +152,9 @@ public static class QuantCommand
             args.AddRange(new[] { "--min-per-group", o.MinPerGroup.ToString(inv) });
 
         args.Add("--report");
+        // Only where it ran: a design it does not apply to refuses the flag.
+        if (request.RunDetection && !o.Design.UsesAxis())
+            args.Add("--detection");
         // Only when the panels could be grouped - which is when the report has a marker section at all.
         // A trend with no marker column wrote none, and --markers on a trend without one is refused.
         var markerColumn = request.MarkerGroupBy ?? (isTrend ? null : request.GroupBy);
@@ -170,10 +174,12 @@ public static class QuantCommand
             // default direction are each one release away from meaning something else, and the
             // recorded command has to keep querying what this report queried.
             args.AddRange(new[] { "--enrichment-direction", Enrichment.Enrichment.DirectionToken(request.EnrichmentPooled) });
-            args.AddRange(new[]
-            {
-                "--organism", Enrichment.Enrichment.ResolveOrganism(request.Organism, ds.FeatureProteinNames, out _),
-            });
+            // An organism nothing names is left out rather than made up: the re-run then skips
+            // enrichment for the same reason this one did.
+            if (Enrichment.Enrichment.ResolveOrganism(request.Organism, ds.FeatureProteinNames, ds.FastaPath, out _) is { } organism)
+                args.AddRange(new[] { "--organism", organism });
+            if (!string.IsNullOrEmpty(request.EnrichmentOrthologs))
+                args.AddRange(new[] { "--enrichment-orthologs", request.EnrichmentOrthologs });
         }
 
         arguments = args;

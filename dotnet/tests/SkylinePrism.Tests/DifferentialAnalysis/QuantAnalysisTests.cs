@@ -35,7 +35,8 @@ public class QuantAnalysisTests
     }
 
     private static QuantRequest TwoArm(string dir, DifferentialOptions options, IJsonPoster? poster = null,
-        IReadOnlyList<ProteinList>? panels = null, string? markerGroupBy = null, bool cache = true)
+        IReadOnlyList<ProteinList>? panels = null, string? markerGroupBy = null, bool cache = true,
+        bool detection = true)
     {
         var (ds, det, a, b) = DetectionAnalysisTests.Setup();
         return new QuantRequest
@@ -50,6 +51,7 @@ public class QuantAnalysisTests
             ALevels = new[] { "even" },
             BLevels = new[] { "odd" },
             CachedDetection = cache ? det : null,
+            RunDetection = detection,
             EnrichmentPoster = poster,
             MarkerPanels = panels ?? Array.Empty<ProteinList>(),
             MarkerGroupBy = markerGroupBy,
@@ -232,6 +234,114 @@ public class QuantAnalysisTests
         }
     }
 
+    /// <summary>
+    /// An interaction records its arms AND its axis (and the optional subject) everywhere a contrast is
+    /// recorded, exports the samples it fitted, and says in the report that detection does not apply.
+    /// </summary>
+    [Fact]
+    public void Interaction_RecordsArmsAxisAndSubject_AndSaysDetectionDoesNotApply()
+    {
+        var dir = TempDir();
+        var clinical = Path.Combine(dir, "clinical.csv");
+        try
+        {
+            var (ds, det, a, b) = DetectionAnalysisTests.Setup();
+            var names = ds.MetadataValues("sample");
+            using (var w = new StreamWriter(clinical))
+            {
+                w.WriteLine("PatientName,week,subj");
+                for (var i = 0; i < names.Length; i++)
+                    // Sample a[0] has no week, so it is not fitted and not exported.
+                    w.WriteLine($"{names[i]},{(i == a[0] ? "" : (i % 5).ToString())},S{i / 3}");
+            }
+
+            ds.AttachClinical(clinical);
+            var r = QuantAnalysis.Run(new QuantRequest
+            {
+                OutputDir = dir,
+                Dataset = ds,
+                Options = new DifferentialOptions
+                {
+                    Design = DifferentialDesign.Interaction,
+                    TrendColumn = "week",
+                    Prior = VariancePrior.Global,
+                    SubjectLabels = ds.MetadataValues("subj"),
+                },
+                Rule = SignificanceRule.Default,
+                GroupBy = "sample_type",
+                GroupA = a,
+                GroupB = b,
+                ALevels = new[] { "even" },
+                BLevels = new[] { "odd" },
+                SubjectColumn = "subj",
+                CachedDetection = det,
+            });
+
+            Assert.True(r.Differential.IsInteraction);
+            Assert.Null(r.Detection);
+            Assert.Contains(r.Notes, n => n.StartsWith("Detection skipped: it does not apply to the interaction design",
+                StringComparison.Ordinal));
+            var quant = Path.Combine(dir, "quant");
+            Assert.StartsWith("# interaction: sample_type = odd vs even along week from 0 to 4 (span 4)",
+                File.ReadLines(Path.Combine(quant, "differential.csv")).First());
+            var exported = File.ReadLines(Path.Combine(quant, "differential_values.csv")).First().Split(',');
+            Assert.DoesNotContain(ds.SampleIds[a[0]], exported);
+            Assert.Contains(ds.SampleIds[a[1]], exported);
+
+            var yaml = File.ReadAllText(Path.Combine(quant, "quant_parameters.yaml")).Replace("\r\n", "\n");
+            Assert.Contains("  group_by: sample_type\n  group_a: [even]\n  group_b: [odd]\n  trend_over: week\n", yaml);
+            Assert.Contains("design: interaction\nsubject: subj\nblock_correlation: ", yaml);
+
+            var args = r.CommandArguments!.ToList();
+            Assert.Equal("interaction", args[args.IndexOf("--design") + 1]);
+            Assert.Equal("week", args[args.IndexOf("--trend-over") + 1]);
+            Assert.Equal("sample_type", args[args.IndexOf("--group-by") + 1]);
+            Assert.Equal("subj", args[args.IndexOf("--subject") + 1]);
+
+            var html = File.ReadAllText(r.HtmlPath);
+            Assert.Contains("positive = odd rises faster than even along week", html);
+            Assert.Contains("<p class=\"note\">Detection skipped: it does not apply to the interaction design", html);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Detection is opt-in: not asked for, it does not run, and the console, the report and
+    /// quant_parameters all say so - and the recorded command does not ask for it either.
+    /// </summary>
+    [Fact]
+    public void Detection_IsOffUnlessAskedFor_AndEveryRecordSaysItWasNotRun()
+    {
+        var dir = TempDir();
+        try
+        {
+            var r = QuantAnalysis.Run(TwoArm(dir, new DifferentialOptions { Prior = VariancePrior.Global },
+                detection: false));
+
+            Assert.Null(r.Detection);
+            Assert.False(File.Exists(Path.Combine(dir, "quant", "detection.csv")));
+            Assert.Contains(QuantAnalysis.DetectionNotRequested, r.Notes);
+            Assert.Contains(QuantAnalysis.DetectionNotRequested, File.ReadAllText(r.HtmlPath));
+            var yaml = File.ReadAllText(Path.Combine(dir, "quant", "quant_parameters.yaml")).Replace("\r\n", "\n");
+            Assert.Contains("detection:\n  enabled: false\n  not_run: ", yaml);
+            Assert.Contains("\"detection_not_run\": \"Detection not run: it is off unless asked for",
+                File.ReadAllText(Path.Combine(dir, "quant", "quant_parameters.json")));
+            Assert.DoesNotContain("--detection", r.CommandArguments!);
+
+            var asked = QuantAnalysis.Run(TwoArm(dir, new DifferentialOptions { Prior = VariancePrior.Global }));
+            Assert.NotNull(asked.Detection);
+            Assert.Contains("--detection", asked.CommandArguments!);
+            Assert.DoesNotContain("Detection not run", File.ReadAllText(Path.Combine(dir, "quant", "quant_parameters.yaml")));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Fact]
     public void Offline_And_NoMergedData_BecomeNotes_NotFailures()
     {
@@ -246,7 +356,7 @@ public class QuantAnalysisTests
                 OutputDir = request.OutputDir, Dataset = request.Dataset, Options = request.Options,
                 GroupBy = request.GroupBy, GroupA = request.GroupA, GroupB = request.GroupB,
                 ALevels = request.ALevels, BLevels = request.BLevels, EnrichmentPoster = request.EnrichmentPoster,
-                Rule = new SignificanceRule { PThreshold = 1.1, Log2FcThreshold = 0 },
+                Rule = new SignificanceRule { PThreshold = 1.1, Log2FcThreshold = 0 }, RunDetection = true,
             });
 
             Assert.True(File.Exists(r.HtmlPath));
