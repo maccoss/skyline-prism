@@ -151,6 +151,10 @@ public partial class MainWindow
             EnrichmentPoster = DiffPoster,
             // The Enrichment view's own choice, so the report enriches the way the pane just did.
             EnrichmentPooled = DiffEnrichPooled(),
+            // The Organism box: its choice, or null while it holds the guess, which the report then
+            // infers again and says where from. Orthologs only as ticked, and never for human.
+            Organism = DiffOrganismRequested(),
+            EnrichmentOrthologs = DiffOrthologs(),
             // Opt-in, as --detection is, and only where the design has two groups to compare.
             RunDetection = QuantDetectionCheck.IsChecked == true && !options.Design.UsesAxis(),
             CachedDetection = _detectionData is not null && _detectionDir == dir ? _detectionData : null,

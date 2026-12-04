@@ -49,6 +49,32 @@ public class DifferentialReportWiringTests
     }
 
     /// <summary>
+    /// The Organism box and the Human orthologs box reach the report, and so its recorded
+    /// <c>--organism</c> / <c>--enrichment-orthologs</c>, the same way they reach the Enrichment view:
+    /// the box's choice (null while it holds the guess) and orthologs only as ticked.
+    /// </summary>
+    [Fact]
+    public void TheOrganismAndOrthologChoices_ReachTheReportAndTheEnrichmentView()
+    {
+        var request = Between(Source("MainWindow.QuantReport.cs"), "request = new QuantRequest", "};");
+        Assert.Contains("Organism = DiffOrganismRequested(),", request, StringComparison.Ordinal);
+        Assert.Contains("EnrichmentOrthologs = DiffOrthologs(),", request, StringComparison.Ordinal);
+
+        var view = Between(Source("MainWindow.Differential.cs"), "private async Task RunEnrichmentAsync(", "\n    }\n");
+        // The choice, else the guess the load made off the UI thread (which read the FASTA headers).
+        Assert.Contains("var requested = DiffOrganismRequested();", view, StringComparison.Ordinal);
+        Assert.Contains("requested ?? _diffOrganismInferred", view, StringComparison.Ordinal);
+        var load = Between(Source("MainWindow.Differential.cs"), "private async Task LoadDifferentialAsync(", "\n    }\n");
+        Assert.Contains("loaded.FastaPath", load, StringComparison.Ordinal);
+        Assert.Contains("DiffPoster, orthologs)", view, StringComparison.Ordinal);
+
+        var xaml = File.ReadAllText(Path.Combine(AppDir, "MainWindow.xaml"));
+        Assert.Contains("x:Name=\"DiffOrganismCombo\" IsEditable=\"True\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"DiffOrthologsCheck\" Content=\"Human orthologs (g:Orth)\" IsChecked=\"False\"",
+            xaml, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Show Command Line carries the Differential pane's <c>prism differential</c> line, built by
     /// QuantCommand from the SAME request the Quant report button runs - one builder, so the line and
     /// the report cannot describe different analyses.

@@ -277,6 +277,9 @@ public partial class MainWindow
         _diffPriorSourceDefaulted = false;
         _detectionData = null;
         _detectionDir = null;
+        // Blank the Organism box until a run loads; null-checked, as this can run before the XAML has.
+        if (DiffOrganismCombo is not null)
+            ShowDiffOrganism();
     }
 
     private FeatureLevel DiffSelectedLevel() =>
@@ -1178,6 +1181,7 @@ public partial class MainWindow
                 DiffCorrectionCombo.SelectedIndex = 0; // Benjamini-Hochberg
             if (DiffEnrichDirectionCombo.SelectedItem is null)
                 DiffEnrichDirectionCombo.SelectedIndex = 0; // up and down separately
+            InitDiffOrganismItems();
         }
 
         var level = DiffSelectedLevel();
@@ -1189,11 +1193,21 @@ public partial class MainWindow
         var request = ++_diffRequest;
 
         DifferentialDataset ds;
+        string? inferredOrganism;
+        string organismSource;
         _diffLoading = true;
         try
         {
+            // The organism is guessed here, off the UI thread, because the fallback reads the run's
+            // FASTA headers - a large database takes a moment, and the result is cached for later.
             using (BeginDiffBusy())
-                ds = await Task.Run(() => DifferentialDataset.Load(dir, level));
+                (ds, inferredOrganism, organismSource) = await Task.Run(() =>
+                {
+                    var loaded = DifferentialDataset.Load(dir, level);
+                    var guess = Enrichment.ResolveOrganism(null, loaded.FeatureProteinNames, loaded.FastaPath,
+                        out var source);
+                    return (loaded, guess, source);
+                });
         }
         catch (Exception ex)
         {
@@ -1228,6 +1242,7 @@ public partial class MainWindow
         for (var i = 0; i < ds.FeatureIds.Length; i++)
             _diffLabelById[ds.FeatureIds[i]] = ds.FeatureLabels[i]; // never empty: Load falls back to the id
         _diffEnrichIds = EnrichmentIdentifiers.Of(ds);
+        SetDiffOrganismGuess(dir, inferredOrganism, organismSource);
 
         // Re-apply a previously attached clinical CSV to the freshly loaded dataset (best-effort).
         if (_clinicalCsvPath is not null && File.Exists(_clinicalCsvPath))
@@ -2282,14 +2297,19 @@ public partial class MainWindow
 
         // An unknown species is not queried as human; said before the contrast runs, since nothing
         // would be sent anyway.
-        var organism = Enrichment.ResolveOrganism(null, dataset.FeatureProteinNames, out var organismSource);
+        // The Organism box's choice, else the guess made when the run loaded - taken from the fields
+        // rather than resolved again, which could read the whole FASTA here on the UI thread.
+        var requested = DiffOrganismRequested();
+        var organism = requested ?? _diffOrganismInferred;
+        var organismSource = requested is not null ? "as requested" : _diffOrganismInferredSource;
         if (organism is null)
         {
             ClearDiffOutput();
-            DiffStatusText.Text = "Enrichment not run: " + organismSource
-                + " (prism differential --report).";
+            DiffStatusText.Text = "Enrichment not run: " + organismSource + ".";
             return;
         }
+        // Read here, on the UI thread, like the organism.
+        var orthologs = DiffOrthologs();
 
         var covariates = WithoutTestedTerm(SelectedCovariatesFor(dataset.SampleIds));
         var options = DiffOptions(covariates);
@@ -2342,13 +2362,14 @@ public partial class MainWindow
         }
 
         var pooled = DiffEnrichPooled();
-        DiffStatusText.Text = $"Querying g:Profiler ({organism}) for {anySig.Count} genes"
+        DiffStatusText.Text = $"Querying g:Profiler ({organism}"
+            + (orthologs is null ? "" : $", via {orthologs} orthologs") + $") for {anySig.Count} genes"
             + (pooled ? "..." : ", higher and lower separately...");
         EnrichmentRun run;
         try
         {
             run = await Task.Run(() => Enrichment.RunByDirection(res, ids,
-                rule, pooled, organism, organismSource, DiffPoster));
+                rule, pooled, organism, organismSource, DiffPoster, orthologs));
             if (!StillCurrent(request))
                 return;
         }

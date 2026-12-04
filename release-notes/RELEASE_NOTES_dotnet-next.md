@@ -31,6 +31,13 @@ as the GitHub Release description and fails if it is missing.
   human orthologs with g:Orth and enriches there, for a species whose own annotation is thin; the
   report says how many proteins mapped. The report, console and `quant_parameters` name the organism
   and the mode. See "Enrichment for non-model species" in `docs/differential-analysis.md`.
+- **The Differential pane chooses the enrichment organism.** A new **Enrichment** section in its
+  settings column holds an **Organism** box, filled with PRISM's guess and where it came from
+  ("Inferred from the UniProt entry names (_NEOVI)"), which takes another organism from the list or
+  any g:Profiler id, and a **Human orthologs (g:Orth)** box. Both reach the Quant report and Show
+  Command Line. When the protein names carry no UniProt species code, the guess now comes from the
+  species the run's FASTA headers name (`OS=` / `OX=`, or NCBI's `[Genus species]`), in the pane,
+  the report and `prism differential` alike.
 
 ## Bug Fixes
 

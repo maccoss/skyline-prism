@@ -488,7 +488,7 @@ public static class QuantAnalysis
         // Resolved whether or not enrichment runs, so the recorded parameters and command name the
         // organism a re-run would query.
         var organism = Enrichment.Enrichment.ResolveOrganism(
-            request.Organism, ds.FeatureProteinNames, out var organismSource);
+            request.Organism, ds.FeatureProteinNames, ds.FastaPath, out var organismSource);
         if (request.EnrichmentPoster is null)
         {
             enrichmentNotRun = "Enrichment skipped: not requested.";

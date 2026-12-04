@@ -705,12 +705,25 @@ contrast:
   and a pathway that went up is not diluted by an unrelated one that went down. **Pooled** sends every
   hit as one list, as earlier versions did. The bars are red for higher in B and blue for lower; the
   table's direction column says the same, and clicking a term lists only the proteins that moved its
-  way. The organism is read from the run's UniProt entry names (`ICAM1_MOUSE` → `mmusculus`,
-  `A0A8C7ATY9_NEOVI` → `nvison`), and the status line names it and how the proteins were named — by
-  gene symbol, or by UniProt accession where a protein has none. A run whose species is unknown or not
-  in g:Profiler is not queried as human: the status line says enrichment was not run, and why (the
-  command line's `--organism` names any g:Profiler organism, and `--enrichment-orthologs hsapiens`
-  added to it enriches through human orthologs).
+  way. The status line names the organism and how the proteins were named — by gene symbol, or by
+  UniProt accession where a protein has none.
+
+  The **Enrichment** section of the settings column chooses the organism:
+
+  - **Organism** is filled in when a run loads, with where the guess came from on the line beneath
+    it. The guess is the UniProt species code most protein names carry (`ICAM1_MOUSE` →
+    `mmusculus`, `A0A8C7ATY9_NEOVI` → `nvison`), else the species most of the run's FASTA headers
+    name (UniProt `OS=` / `OX=`, or NCBI's trailing `[Genus species]`), for a database whose names
+    carry no species code. Pick another organism from the list (by common name), or type any
+    g:Profiler organism id; clear the box to go back to the guess. When nothing says which species
+    the run is, the box is empty, the line says to choose one, and enrichment is not run rather than
+    query human annotations.
+  - **Human orthologs (g:Orth)** maps every tested protein to its human orthologs and enriches
+    against human annotations, for a species whose own annotations are thin. Off by default, and
+    grayed when the organism is human.
+
+  Both go into the Quant report and into Show Command Line's `prism differential` line, as
+  `--organism` (when chosen here) and `--enrichment-orthologs hsapiens`.
 
   > [!IMPORTANT]
   > **This sends data off the machine, to a third party.** Running it POSTs gene symbols (and UniProt

@@ -176,7 +176,7 @@ public static class QuantCommand
             args.AddRange(new[] { "--enrichment-direction", Enrichment.Enrichment.DirectionToken(request.EnrichmentPooled) });
             // An organism nothing names is left out rather than made up: the re-run then skips
             // enrichment for the same reason this one did.
-            if (Enrichment.Enrichment.ResolveOrganism(request.Organism, ds.FeatureProteinNames, out _) is { } organism)
+            if (Enrichment.Enrichment.ResolveOrganism(request.Organism, ds.FeatureProteinNames, ds.FastaPath, out _) is { } organism)
                 args.AddRange(new[] { "--organism", organism });
             if (!string.IsNullOrEmpty(request.EnrichmentOrthologs))
                 args.AddRange(new[] { "--enrichment-orthologs", request.EnrichmentOrthologs });

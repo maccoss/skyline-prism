@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using SkylinePrism.Core.IO;
+using SkylinePrism.Core.Pipeline;
 
 namespace SkylinePrism.Core.DifferentialAnalysis;
 
@@ -124,6 +125,14 @@ public sealed class DifferentialDataset
     /// <see cref="FeatureIds"/>. The species code in them is what enrichment infers its organism from.
     /// </summary>
     public IReadOnlyList<string> FeatureProteinNames => _featureProteinNames;
+
+    /// <summary>
+    /// The protein FASTA the run used, as its <c>parameters.json</c> records it (the run's archived
+    /// copy when the original has gone), or null when it recorded none or the file is not there.
+    /// Enrichment falls back to the species its headers name when the entry names carry no species
+    /// code (<see cref="Enrichment.Enrichment.ResolveOrganism(string?, IEnumerable{string?}, string?, out string)"/>).
+    /// </summary>
+    public string? FastaPath { get; init; }
 
     /// <summary>
     /// Each feature's leading UniProt accession(s) (<c>A0A8C7ATY9</c>), parallel to
@@ -545,7 +554,35 @@ public sealed class DifferentialDataset
             .Select((u, i) => UniProtAccessions(u, featureAccessions[i])).ToArray();
         return new DifferentialDataset(level, exprLog2, featureIds, featureLabels, featureGenes,
             featureGroups, featureAccessions, featureProteinNames, featureUniProtAccessions, peptideCounts,
-            sampleCols, idColumn, labelColumn, metaColumns, metaByColumn);
+            sampleCols, idColumn, labelColumn, metaColumns, metaByColumn)
+        {
+            FastaPath = RunFasta(outputDir),
+        };
+    }
+
+    /// <summary>
+    /// The FASTA <paramref name="outputDir"/>'s <c>parameters.json</c> names - the search database
+    /// (<c>parsimony.fasta_path</c>), else iBAQ's - or null. Never throws: a directory with no
+    /// parameters.json, or one that cannot be read, still loads; enrichment then has only the entry
+    /// names to go on.
+    /// </summary>
+    private static string? RunFasta(string outputDir)
+    {
+        try
+        {
+            var path = Path.Combine(outputDir, "parameters.json");
+            if (!File.Exists(path))
+                return null;
+            var config = Provenance.LoadConfig(path);
+            var fasta = config.Parsimony.FastaPath ?? config.ProteinRollup.Ibaq.FastaPath;
+            return !string.IsNullOrWhiteSpace(fasta) && File.Exists(fasta) ? fasta : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException or InvalidOperationException
+                                       or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

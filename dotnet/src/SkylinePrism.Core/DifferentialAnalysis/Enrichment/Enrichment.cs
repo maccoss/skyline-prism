@@ -435,7 +435,23 @@ public static class Enrichment
     /// deliberately, add <c>--enrichment-orthologs hsapiens</c> to that - g:Orth needs the source
     /// organism too, so orthologs alone do not stand in for it.</para>
     /// </remarks>
-    public static string? ResolveOrganism(string? requested, IEnumerable<string?> entryNames, out string source)
+    public static string? ResolveOrganism(string? requested, IEnumerable<string?> entryNames, out string source) =>
+        ResolveOrganism(requested, entryNames, fastaPath: null, out source);
+
+    /// <summary>
+    /// As <see cref="ResolveOrganism(string?, IEnumerable{string?}, out string)"/>, then, when no entry
+    /// name carries a species code, the species the run's FASTA headers name (<see cref="FastaSpecies"/>):
+    /// UniProt's <c>OX=</c> taxonomy id or <c>OS=</c>, or NCBI's trailing <c>[Genus species]</c>.
+    /// </summary>
+    /// <remarks>
+    /// The entry names come first because they are what was measured: the FASTA is the whole search
+    /// database, and its majority species is the run's only when the run was searched against one
+    /// species. The headers are the fallback for a database whose names carry no UniProt species
+    /// code - NCBI RefSeq, Ensembl, or a lab's own - and whose proteins otherwise say nothing about
+    /// species.
+    /// </remarks>
+    public static string? ResolveOrganism(string? requested, IEnumerable<string?> entryNames, string? fastaPath,
+        out string source)
     {
         if (!string.IsNullOrWhiteSpace(requested))
         {
@@ -450,14 +466,37 @@ public static class Enrichment
             return inferred;
         }
 
-        // Read on the pane's status line as well as in a report and on the console, so it names the
-        // command-line flag as one way out rather than as the only one.
-        source = code is null
-            ? "the organism is unknown - no protein name carries a UniProt species code (such as _MOUSE) - "
-              + "so enrichment was not run rather than assume human; name the g:Profiler organism with --organism"
-            : $"most protein names are _{code}, a species with no g:Profiler organism mapped here, so "
-              + "enrichment was not run rather than query another species' annotations; if g:Profiler "
-              + "carries it, name it with --organism";
+        // Only when the names carry no species code at all. A code with no organism mapped still says
+        // which species was measured, and the FASTA's majority can be another one - a combined
+        // database's larger half, or its contaminants - which this must not substitute for it.
+        var fasta = code is null ? FastaSpecies.Read(fastaPath) : null;
+        if (fasta?.Organism is { } fromFasta)
+        {
+            source = $"inferred from the FASTA headers ({fasta.Describe()})";
+            return fromFasta.Id;
+        }
+
+        // Read on the pane's status line as well as in a report and on the console, so it names
+        // both ways out: the pane's Organism box and the command-line flag.
+        const string nameIt = "choose it in the Differential pane's Organism box or name it with --organism";
+        if (code is not null)
+        {
+            source = $"most protein names are _{code}, a species with no g:Profiler organism mapped here, so "
+                     + "enrichment was not run rather than query another species' annotations; if g:Profiler "
+                     + "carries it, " + nameIt;
+        }
+        else if (fasta is not null)
+        {
+            source = $"the FASTA headers name {fasta.Describe()}, which has no g:Profiler organism mapped "
+                     + "here, so enrichment was not run rather than query another species' annotations; if "
+                     + "g:Profiler carries it, " + nameIt;
+        }
+        else
+        {
+            source = "the organism is unknown - no protein name carries a UniProt species code (such as _MOUSE)"
+                     + (string.IsNullOrWhiteSpace(fastaPath) ? "" : " and the FASTA headers name no one species")
+                     + " - so enrichment was not run rather than assume human; " + nameIt;
+        }
         return null;
     }
 

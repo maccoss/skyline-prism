@@ -923,6 +923,25 @@
                                 </Expander>
                                 <TextBlock x:Name="DiffMethodSummary" Margin="2,2,0,0" FontSize="11" Foreground="#777"
                                            TextWrapping="Wrap" />
+                                <!-- Enrichment's organism: filled with the guess from the protein names (or, failing
+                                     that, the FASTA headers) when a run loads, and editable, so a wrong or
+                                     missing guess can be put right here rather than only on the command line.
+                                     Items are set from GProfilerOrganisms in code. -->
+                                <Border BorderBrush="#DDDDDD" BorderThickness="0,1,0,0" Margin="0,14,0,0">
+                                    <TextBlock Text="Enrichment" FontWeight="SemiBold" Margin="0,8,0,0" />
+                                </Border>
+                                <TextBlock Text="Organism:" Margin="0,8,0,3" Foreground="#555" />
+                                <ComboBox x:Name="DiffOrganismCombo" IsEditable="True" IsTextSearchEnabled="True"
+                                          AutomationProperties.Name="Enrichment organism"
+                                          DropDownClosed="OnDiffOrganismCommitted" LostKeyboardFocus="OnDiffOrganismCommitted"
+                                          KeyDown="OnDiffOrganismKeyDown"
+                                          ToolTip="The g:Profiler organism whose annotations enrichment uses. Filled in when a run loads: from the UniProt species code most protein names carry (A0A8C7AZH5_NEOVI is American mink), else from the species the run's FASTA headers name (OS= / OX=, or NCBI's [Genus species]). Pick another from the list, or type any g:Profiler organism id (g:Profiler's organism list names them). Clear the box to go back to the guess. With no organism, enrichment is not run rather than assume human." />
+                                <TextBlock x:Name="DiffOrganismSource" Margin="2,2,0,0" FontSize="11" Foreground="#777"
+                                           TextWrapping="Wrap" />
+                                <CheckBox x:Name="DiffOrthologsCheck" Content="Human orthologs (g:Orth)" IsChecked="False"
+                                          Margin="0,6,0,0" ToolTipService.ShowOnDisabled="True"
+                                          Checked="OnDiffOrthologsChanged" Unchecked="OnDiffOrthologsChanged"
+                                          ToolTip="Map every tested protein to its human orthologs with g:Orth and enrich against human annotations: the hits and the background both become those orthologs. For a species whose own annotations are thin, such as most non-model mammals. Proteins with no human ortholog drop out, and the report says how many mapped. Grayed when the organism is already human." />
                                         </StackPanel>
                                     </ScrollViewer>
                                 </DockPanel>

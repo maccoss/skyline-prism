@@ -723,9 +723,11 @@ members all fall, each diluting the other's over-representation, and the term ca
 it went. `--organism` names the g:Profiler organism (`hsapiens`, `mmusculus`, `nvison`, ...).
 Without it, the organism is inferred from the species code most of the run's UniProt entry names
 carry (`ICAM1_MOUSE`), taken as a majority so contaminants (human keratins, a yeast spike-in) do not
-decide it. A run whose species is unknown - no species code in the names, or a code with no
-g:Profiler organism mapped - is **not** queried as human: enrichment is skipped and the report says
-why (see "Enrichment for non-model species" below). Name it with `--organism`; adding
+decide it. When no name carries a species code, the species most headers of the run's FASTA name is
+used instead (UniProt `OX=` taxonomy id or `OS=`, or NCBI's trailing `[Genus species]`; the FASTA
+is the one `parameters.json` records, or the run's archived copy). A run whose species is still
+unknown, or has no g:Profiler organism mapped, is **not** queried as human: enrichment is skipped and
+the report says why (see "Enrichment for non-model species" below). Name it with `--organism`; adding
 `--enrichment-orthologs hsapiens` then reaches human annotations deliberately, through orthologs. The recorded command names the direction, the organism
 when one was resolved, and the ortholog target, so a re-run queries what the report did.
 
@@ -819,7 +821,8 @@ status line and `quant_parameters.yaml` say why. Querying it as human is what ma
 plausible before organism inference, and for a non-model species it is worse: the symbols that happen
 to match a human gene are enriched against human annotations, the rest vanish from query and
 background, and the result reads as the species' own. A species g:Profiler carries but this table
-does not can be named with `--organism`.
+does not can be named with `--organism`, or in the Differential pane's **Organism** box, which
+also lists every organism PRISM knows by common name.
 
 **Orthologs, on request.** `--enrichment-orthologs hsapiens` maps every tested protein to its human
 orthologs with g:Profiler's g:Orth (one request for the whole background), replaces the hits and the
