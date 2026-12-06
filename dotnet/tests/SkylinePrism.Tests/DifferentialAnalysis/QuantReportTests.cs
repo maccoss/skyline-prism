@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using SkylinePrism.Core.Config;
 using SkylinePrism.Core.DifferentialAnalysis;
 using SkylinePrism.Core.DifferentialAnalysis.Detection;
 using SkylinePrism.Core.DifferentialAnalysis.Enrichment;
+using SkylinePrism.Core.Pipeline;
 using SkylinePrism.Core.Qc;
 using SkylinePrism.Tests.TestSupport;
 using Xunit;
@@ -106,6 +108,49 @@ public class QuantReportTests
             Assert.Contains("Quantification Parameters", html);
             Assert.Contains("experimental split A vs B", html);
             Assert.Contains("data:image/png;base64,", html);
+
+            // The PRISM that ran the analysis is named; with no recorded run there is nothing to contrast it with.
+            Assert.Contains($"PRISM v{PrismVersion.Current} (C#), ", html);
+            Assert.DoesNotContain("produced by PRISM v", html);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// An output directory is often analyzed again by a later PRISM than the one that produced it. The
+    /// report's Analysis Information names the run's version (parameters.json), so the analysis's own
+    /// version must be recorded beside it - in the report and in quant_parameters - or a report rerun
+    /// with a new release reads as if the old one had run it.
+    /// </summary>
+    [Fact]
+    public void Write_NamesThePrismThatRanTheAnalysis_BesideTheRunsOwnVersion()
+    {
+        var (ds, res, cols) = RunContrast();
+        var dir = Path.Combine(Path.GetTempPath(), $"prism-quant-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var parameters = Path.Combine(dir, "parameters.json");
+            Provenance.Write(parameters, new PrismConfig(), Array.Empty<string>(),
+                new Provenance.Stats(0, 0, 0, 0), "2026-12-03T00:00:00Z");
+            File.WriteAllText(parameters,
+                File.ReadAllText(parameters).Replace($"\"{PrismVersion.Current}\"", "\"26.1.0\""));
+
+            var htmlPath = QuantReport.Write(dir, ConfigFor(res), InputsFor(ds, res, cols, SignificanceRule.Default));
+
+            var html = File.ReadAllText(htmlPath);
+            Assert.Contains("PRISM v26.1.0 (C#)", html);
+            Assert.Contains($"PRISM v{PrismVersion.Current} (C#), ", html);
+            Assert.Contains("the outputs it analyzed were produced by PRISM v26.1.0", html);
+
+            var quant = Path.Combine(dir, "quant");
+            Assert.Contains($"\"prism_version\": \"{PrismVersion.Current}\"",
+                File.ReadAllText(Path.Combine(quant, "quant_parameters.json")));
+            Assert.Contains("\"analyzed_at\":", File.ReadAllText(Path.Combine(quant, "quant_parameters.json")));
+            Assert.StartsWith("prism_version: ", File.ReadAllText(Path.Combine(quant, "quant_parameters.yaml")));
         }
         finally
         {
