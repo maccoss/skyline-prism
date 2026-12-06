@@ -64,6 +64,11 @@ public sealed record QuantContrast(
 /// hits, the network - when it did not.</param>
 /// <param name="DetectionNotRun">Why the detection test did not run - not asked for, not applicable to
 /// the design, or no merged_data - when it did not.</param>
+/// <param name="PrismVersion">The PRISM that ran this analysis, stamped by <see cref="QuantReport.Write"/>.
+/// It can differ from the version in the run's <c>parameters.json</c>: an output directory is often
+/// analyzed again by a later PRISM than the one that produced it.</param>
+/// <param name="AnalyzedAt">When this analysis ran (local time, <c>yyyy-MM-dd HH:mm</c>), stamped with
+/// <paramref name="PrismVersion"/>.</param>
 public sealed record QuantConfig(
     string Level,
     QuantContrast Contrast,
@@ -91,7 +96,9 @@ public sealed record QuantConfig(
     string? DetectionNotRun = null,
     string? EnrichmentOrthologs = null,
     string? EnrichmentMode = null,
-    string? EnrichmentNotRun = null)
+    string? EnrichmentNotRun = null,
+    string? PrismVersion = null,
+    string? AnalyzedAt = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -108,6 +115,12 @@ public sealed record QuantConfig(
     {
         var inv = CultureInfo.InvariantCulture;
         var sb = new StringBuilder();
+        // Which PRISM ran the analysis, first: the run's own version is in parameters.json, and the
+        // two differ whenever an older output directory is analyzed again.
+        if (!string.IsNullOrEmpty(PrismVersion))
+            sb.Append("prism_version: ").Append(Yaml(PrismVersion)).Append('\n');
+        if (!string.IsNullOrEmpty(AnalyzedAt))
+            sb.Append("analyzed_at: ").Append(Yaml(AnalyzedAt)).Append('\n');
         sb.Append("level: ").Append(Level).Append('\n');
         // Only when one was joined: a contrast on a joined column is not reproducible from the output
         // directory alone, and this is the file `--additional-metadata` needs.

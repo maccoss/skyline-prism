@@ -699,7 +699,10 @@ A self-contained `quant_report.html`, written to a `quant/` folder in the output
 quantification counterpart to `qc_report.html`. It runs one contrast across every view and bundles
 them into one page that shares the QC report's Analysis Information header (read from the run's
 `parameters.json`), so the report always names the version, date, host and inputs of the run that
-produced the numbers.
+produced the numbers. The Quantification Parameters table then names the PRISM that ran the
+analysis itself, with the date (`Analysis: PRISM v26.35.0 (C#), 2026-12-06 10:15`), and says when the
+outputs were produced by another version: an output directory is often analyzed again by a later
+release. `quant_parameters` records the same as `prism_version` and `analyzed_at`.
 
 Two front ends, one implementation (`QuantAnalysis` in Core): the Differential pane's **Quant
 report...** button, which uses the pane's current contrast and the panels ticked in the Markers pane,

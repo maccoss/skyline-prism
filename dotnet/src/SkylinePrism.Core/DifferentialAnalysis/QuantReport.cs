@@ -101,13 +101,19 @@ public static class QuantReport
         var quantDir = Path.Combine(outputDir, "quant");
         Directory.CreateDirectory(quantDir);
 
+        // The PRISM rendering this report is the one that ran the analysis (the pane, the CLI and the
+        // report all call this right after running it). The run's parameters.json names the PRISM that
+        // produced the output directory, which is often an earlier one.
+        var generatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm", Inv);
+        quant = quant with { PrismVersion = PrismVersion.Current, AnalyzedAt = generatedAt };
+
         File.WriteAllText(Path.Combine(quantDir, "quant_parameters.yaml"), quant.ToYaml());
         File.WriteAllText(Path.Combine(quantDir, "quant_parameters.json"), quant.ToJson());
         WriteCompanionCsvs(quantDir, inputs);
 
         var runInfo = ReadRunInfoSafe(outputDir);
         var pipelineConfig = ReadPipelineConfigSafe(outputDir);
-        var html = BuildHtml(quant, inputs, runInfo, pipelineConfig, maxHitRows);
+        var html = BuildHtml(quant, inputs, runInfo, pipelineConfig, maxHitRows, generatedAt);
 
         var htmlPath = Path.Combine(quantDir, "quant_report.html");
         File.WriteAllText(htmlPath, html);
@@ -115,9 +121,8 @@ public static class QuantReport
     }
 
     private static string BuildHtml(QuantConfig quant, QuantReportInputs inputs,
-        Provenance.RunInfo? runInfo, PrismConfig pipelineConfig, int maxHitRows)
+        Provenance.RunInfo? runInfo, PrismConfig pipelineConfig, int maxHitRows, string generatedAt)
     {
-        var generatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm", Inv);
         var rule = inputs.Rule;
         var res = inputs.Differential;
 
@@ -131,7 +136,7 @@ public static class QuantReport
         // The SAME Analysis Information block the QC report shows: how the data was produced.
         QcReport.AppendRunInfo(sb, runInfo, pipelineConfig, generatedAt);
 
-        AppendQuantParameters(sb, quant, res, rule, inputs.Options, inputs.EffectName);
+        AppendQuantParameters(sb, quant, res, rule, inputs.Options, inputs.EffectName, runInfo?.PipelineVersion);
 
         // --- Differential ---
         sb.Append("<div class=\"section-header\">Differential abundance</div>");
@@ -301,9 +306,17 @@ public static class QuantReport
     }
 
     private static void AppendQuantParameters(StringBuilder sb, QuantConfig quant, DifferentialResult res,
-        SignificanceRule rule, DifferentialOptions options, string effectName)
+        SignificanceRule rule, DifferentialOptions options, string effectName, string? runVersion)
     {
         sb.Append("<div class=\"box\"><h2>Quantification Parameters</h2><table class=\"kv\">");
+        // The Analysis Information block above names the PRISM that produced the output directory; this
+        // names the one that ran the differential, and says so when they differ.
+        if (!string.IsNullOrEmpty(quant.PrismVersion))
+            Kv(sb, "Analysis", $"PRISM v{quant.PrismVersion} (C#)"
+                + (string.IsNullOrEmpty(quant.AnalyzedAt) ? "" : $", {quant.AnalyzedAt}")
+                + (!string.IsNullOrEmpty(runVersion) && !string.Equals(runVersion, quant.PrismVersion, StringComparison.Ordinal)
+                    ? $" (the outputs it analyzed were produced by PRISM v{runVersion}; see Analysis Information)"
+                    : ""));
         Kv(sb, "Contrast", quant.Contrast.Describe());
         Kv(sb, "Level", quant.Level);
         if (quant.AdditionalMetadataCsvs is { Count: > 0 })
