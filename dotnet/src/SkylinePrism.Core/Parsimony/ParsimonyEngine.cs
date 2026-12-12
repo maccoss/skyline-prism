@@ -362,10 +362,17 @@ public static class ParsimonyEngine
                 LeadingDescription = description,
                 MemberProteins = members,
                 SubsumedProteins = subsumedList,
-                Peptides = allPeps.ToList(),
-                UniquePeptides = uniquePeps.ToList(),
-                RazorPeptides = razorPeps.ToList(),
-                AllMappedPeptides = allMapped.ToList(),
+                // Sorted, not in set order. These sets are filled from the peptide-protein map, whose
+                // own insertion order follows whatever order DuckDB returned the rows in - which is
+                // not the same from run to run on a real-sized cohort. The list order IS the row
+                // order of the protein rollup's peptide matrix and of the protein residual files,
+                // so leaving it to the set made the residual files differ byte-wise between
+                // identical runs, and exposed every order-sensitive protein rollup (sum, top-N ties)
+                // to the same last-bit drift the transition rollup had.
+                Peptides = allPeps.OrderBy(x => x, StringComparer.Ordinal).ToList(),
+                UniquePeptides = uniquePeps.OrderBy(x => x, StringComparer.Ordinal).ToList(),
+                RazorPeptides = razorPeps.OrderBy(x => x, StringComparer.Ordinal).ToList(),
+                AllMappedPeptides = allMapped.OrderBy(x => x, StringComparer.Ordinal).ToList(),
             });
         }
         return groups;

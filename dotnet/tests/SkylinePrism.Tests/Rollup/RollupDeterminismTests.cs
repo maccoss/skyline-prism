@@ -62,12 +62,32 @@ public class RollupDeterminismTests : IDisposable
         return outPath;
     }
 
-    private static string RunRollup(string merged, string outDir, int workers)
+    /// <summary>
+    /// The same rows as <paramref name="merged"/>, written in a different (seeded) order. Same
+    /// multiset of rows, so any quantity computed from it must come out the same.
+    /// </summary>
+    private string ShuffledCopy(string merged, string name, string seed)
+    {
+        var outPath = Path.Combine(_dir, name + ".parquet").Replace('\\', '/');
+        using var conn = new DuckDBConnection("Data Source=:memory:");
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            $"COPY (SELECT * EXCLUDE (k) FROM (SELECT *, md5(CAST(row_number() OVER () AS VARCHAR) "
+            + $"|| '{seed}') AS k FROM read_parquet('{merged}')) ORDER BY k) "
+            + $"TO '{outPath}' (FORMAT PARQUET)";
+        cmd.ExecuteNonQuery();
+        return outPath;
+    }
+
+    private static string RunRollup(
+        string merged, string outDir, int workers,
+        TransitionRollupMethod method = TransitionRollupMethod.MedianPolish)
     {
         var cols = SkylineColumns.Detect(MergedColumns(merged).ToHashSet());
         var cfg = new TransitionRollupConfig
         {
-            Method = TransitionRollupMethod.MedianPolish,
+            Method = method,
             MinTransitions = 1,
             UseMs1 = false,
             MaxDegreeOfParallelism = workers,
@@ -129,6 +149,37 @@ public class RollupDeterminismTests : IDisposable
         var b = RunRollup(merged, Path.Combine(_dir, "b"), workers: 8);
         AssertSameTable(a, b);
         Assert.Equal(File.ReadAllBytes(a), File.ReadAllBytes(b));
+    }
+
+    /// <summary>
+    /// The order a peptide's transition rows ARRIVE in must not reach the output.
+    /// <para>
+    /// The reader sorts by peptide only, so within a peptide the rows come back however DuckDB's sort
+    /// left them, and on a real-sized cohort that differs between two runs of the same binary on the
+    /// same input. Transition indexes were assigned first-seen, so arrival order became the row order
+    /// of the transition matrix - and the sum rollup adds down the rows. Floating-point addition is
+    /// not associative: on a 4-batch, 72-sample, 23.7M-row cohort 1.6% of <c>peptides_rollup</c> cells
+    /// differed in the last bit between identical runs, and every downstream table inherited it.
+    /// </para>
+    /// <para>
+    /// The fixtures are too small for DuckDB to reorder on its own (which is why the committed-digest
+    /// tests never saw this), so the two arrival orders are constructed: the same rows, written in two
+    /// different orders. The serial path is used so nothing but arrival order differs.
+    /// </para>
+    /// </summary>
+    [Theory]
+    [InlineData(TransitionRollupMethod.Sum)]
+    [InlineData(TransitionRollupMethod.MedianPolish)]
+    [InlineData(TransitionRollupMethod.TopN)]
+    [InlineData(TransitionRollupMethod.Consensus)]
+    public void RowArrivalOrder_DoesNotChangeOutput(TransitionRollupMethod method)
+    {
+        var merged = WideMergedDataset(copies: 20);
+        var first = ShuffledCopy(merged, "order1", "a");
+        var second = ShuffledCopy(merged, "order2", "b");
+        var a = RunRollup(first, Path.Combine(_dir, "o1" + method), workers: 1, method);
+        var b = RunRollup(second, Path.Combine(_dir, "o2" + method), workers: 1, method);
+        AssertSameTable(a, b);
     }
 
     /// <summary>

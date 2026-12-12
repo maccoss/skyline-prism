@@ -290,6 +290,32 @@ public sealed class TransitionRollup
         return Math.Max(1, Math.Min(requested, maxCellsPerFlush / sampleCount));
     }
 
+    /// <summary>
+    /// Put one peptide's rows in an order that depends only on their CONTENT.
+    /// <para>
+    /// The reader orders by peptide alone, so the rows of a peptide arrive in whatever order DuckDB's
+    /// sort happened to leave them - which differs from run to run. Transition indexes are assigned
+    /// first-seen, so that arrival order became the row order of the transition matrix, and every
+    /// order-sensitive step downstream inherited it: the sum rollup adds in row order (floating-point
+    /// addition is not associative, so the last bit of ~1.6% of peptide x sample cells flipped between
+    /// identical runs), duplicate cells resolve first-wins, and the residual files list transitions in
+    /// that order. Sorting here makes all of them a function of the data.
+    /// </para>
+    /// </summary>
+    private static void SortRowsCanonically(PeptideBlock block, List<int> rowIdxs)
+    {
+        rowIdxs.Sort((a, b) =>
+        {
+            var c = string.CompareOrdinal(block.TransitionId[a], block.TransitionId[b]);
+            if (c != 0) return c;
+            c = block.SampleIndex[a].CompareTo(block.SampleIndex[b]);
+            if (c != 0) return c;
+            c = block.Area[a].CompareTo(block.Area[b]);
+            if (c != 0) return c;
+            return block.RetentionTime[a].CompareTo(block.RetentionTime[b]);
+        });
+    }
+
     private static PeptideResult? ProcessPeptide(
         PeptideBlock block,
         TransitionRollupConfig cfg,
@@ -305,6 +331,11 @@ public sealed class TransitionRollup
             if (cfg.ExcludePrecursor && block.IsPrecursor[i])
                 continue;
             rowIdxs.Add(i);
+        }
+
+        SortRowsCanonically(block, rowIdxs);
+        foreach (var i in rowIdxs)
+        {
             var tid = block.TransitionId[i];
             if (!tidIndex.ContainsKey(tid))
             {
@@ -380,6 +411,11 @@ public sealed class TransitionRollup
             if (cfg.ExcludePrecursor && block.IsPrecursor[i])
                 continue;
             rowIdxs.Add(i);
+        }
+
+        SortRowsCanonically(block, rowIdxs);
+        foreach (var i in rowIdxs)
+        {
             var tid = block.TransitionId[i];
             if (!tidIndex.ContainsKey(tid))
                 tidIndex[tid] = tidIndex.Count;
@@ -448,6 +484,11 @@ public sealed class TransitionRollup
             if (cfg.ExcludePrecursor && block.IsPrecursor[i])
                 continue;
             rowIdxs.Add(i);
+        }
+
+        SortRowsCanonically(block, rowIdxs);
+        foreach (var i in rowIdxs)
+        {
             var tid = block.TransitionId[i];
             if (!tidIndex.ContainsKey(tid))
             {
