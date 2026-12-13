@@ -272,7 +272,7 @@ dotnet msbuild dotnet/build/package.proj /p:Configuration=Release
 
 - **[dotnet/README.md](dotnet/README.md)** — building, testing, project layout, and CI for the C# code.
 - **[SPECIFICATION.md](SPECIFICATION.md)** — the authoritative algorithm/format specification.
-- **[docs/](docs/)** — [the Skyline tool](docs/skyline-tool.md), [parameters](docs/parameters.md), [methods](docs/methods.md), [output files](docs/output_files.md), [protein parsimony](docs/parsimony.md), [publishing to Panorama](docs/panorama-publishing.md), and [building a Skyline external tool](https://github.com/uw-maccosslab/skyline-external-tools-ai) (its own repo now).
+- **[docs/](docs/)** — [the Skyline tool](docs/skyline-tool.md), [parameters](docs/parameters.md), [methods](docs/methods.md), [output files](docs/output_files.md), [protein parsimony](docs/parsimony.md), [publishing to Panorama](docs/panorama-publishing.md), and [building a Skyline external tool](https://github.com/uw-maccosslab/claude-plugin-skyline-external-tool) (its own repo now, a Claude plugin).
 
 ## License
 

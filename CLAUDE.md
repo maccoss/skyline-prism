@@ -4,16 +4,18 @@ This document provides context and guidelines for AI agents working on the Skyli
 It is the single source of truth for agent guidance (it supersedes the former `AGENTS.md`).
 
 > **Building or extending the Skyline external tool?** The canonical field guide (RPC, reports, `.blib`,
-> chromatograms, packaging), a scaffolding skill, and a `dotnet new` template now live in
-> **[uw-maccosslab/skyline-external-tools-ai](https://github.com/uw-maccosslab/skyline-external-tools-ai)**
-> (`docs/skyline-external-tools.md`). PRISM is one of the example tools it draws from.
+> chromatograms, packaging), a scaffolding skill, and a `dotnet new` template now live in the
+> **[uw-maccosslab/claude-plugin-skyline-external-tool](https://github.com/uw-maccosslab/claude-plugin-skyline-external-tool)**
+> Claude plugin (formerly `skyline-external-tools-ai`; the old address redirects). PRISM is one of the
+> example tools it draws from.
 >
-> **Read it from the local clone before touching anything under `dotnet/src/SkylinePrism.{Skyline,App}/`:**
-> `D:\GitHub-Repo\uw-maccosslab\skyline-external-tools-ai`
-> (on Linux/macOS, a sibling clone of the same repo). Start with `CRITICAL-RULES.md` (the hard-won
-> gotchas: transform `args[0]`, connect-per-call, `PipeTransmissionMode.Message`, invariant culture,
-> `.blib` `Pooling=False`, the launch-verify ship gate), then `TOC.md` -> `docs/skyline-external-tools.md`
-> for the section you need. `git pull` it if it looks stale; **update the guide there, not here** -
+> **Read it before touching anything under `dotnet/src/SkylinePrism.{Skyline,App}/`.** Load the
+> `skyline-external-tool` skill if the plugin is installed (it carries the references), or read a clone
+> of the repo. Everything is under `plugin/skills/skyline-external-tool/references/`: start with
+> `CRITICAL-RULES.md` (the hard-won gotchas: transform `args[0]`, connect-per-call,
+> `PipeTransmissionMode.Message`, invariant culture, `.blib` `Pooling=False`, the launch-verify ship
+> gate), then the section you need of `skyline-external-tools.md` (the field guide; `TOC.md` at the repo
+> root indexes it). `git pull` a clone if it looks stale; **update the guide there, not here** -
 > `docs/skyline-external-tools.md` in this repo is only a pointer stub.
 
 ## Project Overview
@@ -1055,10 +1057,9 @@ protein_rollup:
 The C# Skyline external tool (`dotnet/src/SkylinePrism.App`) exports the reports the pipeline consumes
 and reads document settings — from a **running** Skyline over JSON-RPC, or from a **closed** `.sky` via
 `SkylineCmd`. The authoritative how-to is the
-field guide in **[uw-maccosslab/skyline-external-tools-ai](https://github.com/uw-maccosslab/skyline-external-tools-ai)**
-(`docs/skyline-external-tools.md`), cloned locally at
-`D:\GitHub-Repo\uw-maccosslab\skyline-external-tools-ai` — read it before extending the
-tool's Skyline integration. Key points (mirrored in the code under `dotnet/src/SkylinePrism.Skyline/`):
+field guide in **[uw-maccosslab/claude-plugin-skyline-external-tool](https://github.com/uw-maccosslab/claude-plugin-skyline-external-tool)**
+(`plugin/skills/skyline-external-tool/references/skyline-external-tools.md`, also loaded by the
+`skyline-external-tool` skill) — read it before extending the tool's Skyline integration. Key points (mirrored in the code under `dotnet/src/SkylinePrism.Skyline/`):
 
 - **Transport:** JSON-RPC 2.0 over a **named pipe**. Skyline passes the pipe name as `args[0]`
   (`$(SkylineConnection)`); transform it with `JsonToolConstants.GetJsonPipeName`. **Connect per call**
