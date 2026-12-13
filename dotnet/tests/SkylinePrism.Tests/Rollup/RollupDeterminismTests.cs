@@ -83,6 +83,11 @@ public class RollupDeterminismTests : IDisposable
     private static string RunRollup(
         string merged, string outDir, int workers,
         TransitionRollupMethod method = TransitionRollupMethod.MedianPolish)
+        => RunRollup(merged, outDir, workers, method, out _);
+
+    private static string RunRollup(
+        string merged, string outDir, int workers, TransitionRollupMethod method,
+        out TransitionRollup.Result result, string topNSelection = "correlation")
     {
         var cols = SkylineColumns.Detect(MergedColumns(merged).ToHashSet());
         var cfg = new TransitionRollupConfig
@@ -91,10 +96,37 @@ public class RollupDeterminismTests : IDisposable
             MinTransitions = 1,
             UseMs1 = false,
             MaxDegreeOfParallelism = workers,
+            TopNSelection = topNSelection,
         };
         Directory.CreateDirectory(outDir);
         var outPath = Path.Combine(outDir, "p.parquet");
-        TransitionRollup.Run(MergedDataset.Open(merged), cols, cfg, outPath);
+        result = TransitionRollup.Run(MergedDataset.Open(merged), cols, cfg, outPath);
+        return outPath;
+    }
+
+    /// <summary>Run one DuckDB statement and return the first column of the first row.</summary>
+    private static object? Scalar(string sql)
+    {
+        using var conn = new DuckDBConnection("Data Source=:memory:");
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        return cmd.ExecuteScalar();
+    }
+
+    /// <summary>
+    /// <paramref name="merged"/> with every row repeated once, the copy's area set by
+    /// <paramref name="copyArea"/> (a SQL expression over <c>"Area"</c>). <paramref name="copyFirst"/>
+    /// writes the copies before the originals, so the two arrival orders can be compared.
+    /// </summary>
+    private string WithDuplicates(string merged, string name, string copyArea, bool copyFirst)
+    {
+        var outPath = Path.Combine(_dir, name + ".parquet").Replace('\\', '/');
+        Scalar(
+            $"COPY (SELECT * EXCLUDE (o) FROM ("
+            + $"SELECT *, 1 AS o FROM read_parquet('{merged}') UNION ALL "
+            + $"SELECT * REPLACE ({copyArea} AS \"Area\"), 0 AS o FROM read_parquet('{merged}')) "
+            + $"ORDER BY o {(copyFirst ? "ASC" : "DESC")}) TO '{outPath}' (FORMAT PARQUET)");
         return outPath;
     }
 
@@ -113,14 +145,14 @@ public class RollupDeterminismTests : IDisposable
     }
 
     /// <summary>Compare two outputs as data: same column order, same row order, same exact bits.</summary>
-    private static void AssertSameTable(string pathA, string pathB)
+    private static void AssertSameTable(string pathA, string pathB, string? ignoreColumn = null)
     {
         var a = ParquetTable.Load(pathA);
         var b = ParquetTable.Load(pathB);
         Assert.Equal(a.ColumnNames, b.ColumnNames);
         Assert.Equal(a.RowCount, b.RowCount);
         var diffs = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var col in a.ColumnNames)
+        foreach (var col in a.ColumnNames.Where(c => c != ignoreColumn))
         {
             var ca = a.Column(col);
             var cb = b.Column(col);
@@ -179,6 +211,81 @@ public class RollupDeterminismTests : IDisposable
         var second = ShuffledCopy(merged, "order2", "b");
         var a = RunRollup(first, Path.Combine(_dir, "o1" + method), workers: 1, method);
         var b = RunRollup(second, Path.Combine(_dir, "o2" + method), workers: 1, method);
+        AssertSameTable(a, b);
+    }
+
+    /// <summary>
+    /// When two rows fill the same transition x sample cell, the LARGEST area is kept - whichever
+    /// arrives first - and every cell where the rows disagree is counted, so the pipeline can warn.
+    /// <para>
+    /// Before the canonical row order, the first row to ARRIVE was kept, which was arbitrary; the first
+    /// version of the canonical order sorted by area ascending and so kept the SMALLEST, silently. Real
+    /// exports repeat a peptide once per protein it is listed under, with identical rows, which is why
+    /// none of this shows on an ordinary cohort. Rows disagree when a document holds the heavy form of
+    /// a peptide: light and heavy transitions share a fragment ion and both charges, so they share a
+    /// transition id, and the report carries no isotope label to separate them.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void DisagreeingDuplicateCells_KeepTheLargestArea_AndAreCounted()
+    {
+        var merged = WideMergedDataset(copies: 5);
+        var original = RunRollup(merged, Path.Combine(_dir, "orig"), 1, TransitionRollupMethod.Sum, out var r0);
+        Assert.Equal(0, r0.ConflictingCells);
+
+        // Halved copies: smaller than every non-zero original, so the originals must be the ones kept.
+        // Each non-zero, non-precursor cell then has one disagreeing copy (precursor rows are dropped
+        // when use_ms1 is off, which RunRollup sets).
+        var expected = Convert.ToInt64(Scalar(
+            $"SELECT count(*) FROM read_parquet('{merged}') WHERE \"Area\" IS NOT NULL "
+            + "AND \"Area\" <> \"Area\" // 2 AND NOT starts_with(\"Fragment Ion\", 'precursor')"));
+        Assert.True(expected > 0);
+        foreach (var copyFirst in new[] { true, false })
+        {
+            var dup = WithDuplicates(merged, "half" + copyFirst, "\"Area\" // 2", copyFirst);
+            var outPath = RunRollup(dup, Path.Combine(_dir, "half" + copyFirst), 1, TransitionRollupMethod.Sum, out var r);
+            // mean_rt averages EVERY row, copies included, so doubling the rows moves it in the last
+            // bit. That is unrelated to which area is kept, so only the abundances are compared here.
+            AssertSameTable(original, outPath, ignoreColumn: "mean_rt");
+            Assert.Equal(expected, r.ConflictingCells);
+            Assert.NotNull(r.ConflictExamples);
+            Assert.InRange(r.ConflictExamples!.Count, 1, 5);
+        }
+    }
+
+    /// <summary>
+    /// Identical duplicate rows - a peptide listed under two proteins - are the ordinary case: they
+    /// collapse to one value and are NOT reported as a conflict.
+    /// </summary>
+    [Fact]
+    public void IdenticalDuplicateCells_CollapseWithoutAConflict()
+    {
+        var merged = WideMergedDataset(copies: 5);
+        var original = RunRollup(merged, Path.Combine(_dir, "orig"), 1, TransitionRollupMethod.Sum, out _);
+        var dup = WithDuplicates(merged, "same", "\"Area\"", copyFirst: true);
+        var outPath = RunRollup(dup, Path.Combine(_dir, "same"), 1, TransitionRollupMethod.Sum, out var r);
+        AssertSameTable(original, outPath, ignoreColumn: "mean_rt"); // see the test above
+        Assert.Equal(0, r.ConflictingCells);
+    }
+
+    /// <summary>
+    /// Top-N by correlation, end to end, where every transition ties: with no shape correlation the
+    /// value is filled with 0, so the selection rests entirely on the tie-break. Two arrival orders of
+    /// the same rows must select the same transitions. (The <c>TopN</c> arm of
+    /// <see cref="RowArrivalOrder_DoesNotChangeOutput"/> does not reach this: on the fixture's real
+    /// shape correlations the ranking has no ties for arrival order to decide.)
+    /// </summary>
+    [Fact]
+    public void TopNCorrelation_AllTied_DoesNotDependOnArrivalOrder()
+    {
+        var wide = WideMergedDataset(copies: 20);
+        var noShape = Path.Combine(_dir, "noshape.parquet").Replace('\\', '/');
+        Scalar($"COPY (SELECT * REPLACE (CAST(NULL AS DOUBLE) AS \"Shape Correlation\") "
+            + $"FROM read_parquet('{wide}')) TO '{noShape}' (FORMAT PARQUET)");
+        var first = ShuffledCopy(noShape, "tie1", "a");
+        var second = ShuffledCopy(noShape, "tie2", "b");
+        var a = RunRollup(first, Path.Combine(_dir, "t1"), 1, TransitionRollupMethod.TopN, out _);
+        var b = RunRollup(second, Path.Combine(_dir, "t2"), 1, TransitionRollupMethod.TopN, out _);
         AssertSameTable(a, b);
     }
 

@@ -35,11 +35,19 @@ namespace SkylinePrism.Core.Rollup;
 /// </summary>
 public sealed class TransitionRollup
 {
-    public sealed record Result(int NPeptides, int NFiltered, IReadOnlyList<string> Samples);
+    /// <param name="ConflictingCells">
+    /// Transition x sample cells that more than one row filled with DIFFERENT areas; the largest was
+    /// kept (see <see cref="SortRowsCanonically"/>). Zero on an ordinary export - see
+    /// <see cref="CountConflict"/> for what makes it nonzero.
+    /// </param>
+    /// <param name="ConflictExamples">Up to five peptides with a conflicting cell, in output order.</param>
+    public sealed record Result(
+        int NPeptides, int NFiltered, IReadOnlyList<string> Samples,
+        long ConflictingCells = 0, IReadOnlyList<string>? ConflictExamples = null);
 
     private sealed record PeptideResult(
         string Pep, long Nt, double Rt, double[] Vals, List<(string Tid, double[] Res)>? Residuals,
-        List<PrecisionRow>? Precision = null, int Matched = 0);
+        List<PrecisionRow>? Precision = null, int Matched = 0, int Conflicts = 0);
 
     public static Result Run(
         MergedDataset dataset,
@@ -123,7 +131,8 @@ public sealed class TransitionRollup
             sink.FlushAll();
             if (isLibrary && cfg.PrecisionPath is not null)
                 LibraryAssistPrecision.Write(cfg.PrecisionPath, sink.Precision);
-            return new Result((int)sink.NPeptides, nFiltered, samples);
+            return new Result(
+                (int)sink.NPeptides, nFiltered, samples, sink.ConflictingCells, sink.ConflictExamples);
         }
         finally
         {
@@ -298,23 +307,72 @@ public sealed class TransitionRollup
     /// first-seen, so that arrival order became the row order of the transition matrix, and every
     /// order-sensitive step downstream inherited it: the sum rollup adds in row order (floating-point
     /// addition is not associative, so the last bit of ~1.6% of peptide x sample cells flipped between
-    /// identical runs), duplicate cells resolve first-wins, and the residual files list transitions in
-    /// that order. Sorting here makes all of them a function of the data.
+    /// identical runs), and the residual files list transitions in that order. Sorting here makes all
+    /// of them a function of the data.
+    /// </para>
+    /// <para>
+    /// The order also decides DUPLICATE cells, because the matrix keeps the first row with an area for
+    /// each transition x sample. Within a cell, rows are ordered by area DESCENDING, so the largest area
+    /// is the one kept. That is a deliberate rule, not a side effect: a peptide listed under several
+    /// proteins arrives once per protein, and those copies are normally identical (on a 23.7M-row,
+    /// 4-batch cohort 4.4M rows were such copies and not one disagreed), so the rule only matters when
+    /// copies differ - a copy integrated with different peak boundaries, or the light and heavy forms of
+    /// a transition, which share a transition id because the export carries no isotope label. A copy
+    /// that differs has more often lost signal (a truncated or mis-picked peak) than gained it, and any
+    /// difference is counted and reported (<see cref="CountConflict"/>) rather than resolved silently.
+    /// The remaining keys only make the order total, so the shape correlation and product m/z that the
+    /// top-N and library paths also take first-wins are a function of the data too.
     /// </para>
     /// </summary>
     private static void SortRowsCanonically(PeptideBlock block, List<int> rowIdxs)
     {
+        var hasShape = block.ShapeCorrelation.Count == block.RowCount;
+        var hasMz = block.ProductMz.Count == block.RowCount;
         rowIdxs.Sort((a, b) =>
         {
             var c = string.CompareOrdinal(block.TransitionId[a], block.TransitionId[b]);
             if (c != 0) return c;
             c = block.SampleIndex[a].CompareTo(block.SampleIndex[b]);
             if (c != 0) return c;
-            c = block.Area[a].CompareTo(block.Area[b]);
+            c = CompareDescendingNaNLast(block.Area[a], block.Area[b]);
             if (c != 0) return c;
-            return block.RetentionTime[a].CompareTo(block.RetentionTime[b]);
+            c = block.RetentionTime[a].CompareTo(block.RetentionTime[b]);
+            if (c != 0) return c;
+            if (hasShape)
+            {
+                c = CompareDescendingNaNLast(block.ShapeCorrelation[a], block.ShapeCorrelation[b]);
+                if (c != 0) return c;
+            }
+            if (hasMz)
+            {
+                c = block.ProductMz[a].CompareTo(block.ProductMz[b]);
+                if (c != 0) return c;
+            }
+            return block.PrecursorCharge[a].CompareTo(block.PrecursorCharge[b]);
         });
     }
+
+    private static int CompareDescendingNaNLast(double a, double b)
+    {
+        var na = double.IsNaN(a);
+        var nb = double.IsNaN(b);
+        if (na || nb)
+            return na == nb ? 0 : (na ? 1 : -1);
+        return b.CompareTo(a);
+    }
+
+    /// <summary>
+    /// 1 when a row arrives for a cell that already holds a DIFFERENT area, else 0. Called only for a
+    /// row the matrix does not keep. Rows are sorted so the kept area is the largest
+    /// (<see cref="SortRowsCanonically"/>); a later row with a smaller area means two rows claimed to be
+    /// the same transition in the same run and disagreed. On an ordinary export that never happens:
+    /// a peptide under several proteins repeats identical rows. It does when a document holds an
+    /// isotope-labelled (heavy) form of a peptide - the light and heavy transitions share a fragment
+    /// ion and both charges, so they share a transition id - or when two copies of a peptide were
+    /// integrated differently.
+    /// </summary>
+    private static int CountConflict(bool alreadyFilled, double kept, double area)
+        => alreadyFilled && !double.IsNaN(area) && area != kept ? 1 : 0;
 
     private static PeptideResult? ProcessPeptide(
         PeptideBlock block,
@@ -354,6 +412,7 @@ public sealed class TransitionRollup
             for (var b = 0; b < nSamples; b++)
                 matrix[a, b] = double.NaN;
 
+        var conflicts = 0;
         var rtBuf = new List<double>(rowIdxs.Count);
         foreach (var i in rowIdxs)
         {
@@ -364,6 +423,10 @@ public sealed class TransitionRollup
             {
                 matrix[ti, si] = area;
                 filled[ti, si] = true;
+            }
+            else
+            {
+                conflicts += CountConflict(filled[ti, si], matrix[ti, si], area);
             }
             rtBuf.Add(block.RetentionTime[i]);
         }
@@ -389,11 +452,11 @@ public sealed class TransitionRollup
                     row[j] = polish.Residuals[r, j];
                 residuals.Add((tidNames[r], row));
             }
-            return new PeptideResult(block.Peptide, nt, meanRt, vals, residuals);
+            return new PeptideResult(block.Peptide, nt, meanRt, vals, residuals, Conflicts: conflicts);
         }
 
         var v = method.Aggregate(pre.Log2Matrix);
-        return new PeptideResult(block.Peptide, nt, meanRt, v, null);
+        return new PeptideResult(block.Peptide, nt, meanRt, v, null, Conflicts: conflicts);
     }
 
     /// <summary>
@@ -433,6 +496,7 @@ public sealed class TransitionRollup
             for (var b = 0; b < nSamples; b++)
                 matrix[a, b] = double.NaN;
 
+        var conflicts = 0;
         var rtBuf = new List<double>(rowIdxs.Count);
         foreach (var i in rowIdxs)
         {
@@ -443,6 +507,10 @@ public sealed class TransitionRollup
             {
                 matrix[ti, si] = area;
                 filled[ti, si] = true;
+            }
+            else
+            {
+                conflicts += CountConflict(filled[ti, si], matrix[ti, si], area);
             }
             if (i < block.ShapeCorrelation.Count)
             {
@@ -460,7 +528,7 @@ public sealed class TransitionRollup
         var pre = RollupPreprocess.ImputeAndLog2(matrix, cfg.LogTransform);
         var vals = TopNRollup.Compute(
             pre.Log2Matrix, shape, cfg.TopNCount, cfg.MinTransitions, "correlation", cfg.TopNWeighting);
-        return new PeptideResult(block.Peptide, nt, meanRt, vals, null);
+        return new PeptideResult(block.Peptide, nt, meanRt, vals, null, Conflicts: conflicts);
     }
 
     /// <summary>
@@ -508,6 +576,7 @@ public sealed class TransitionRollup
             for (var b = 0; b < nSamples; b++)
                 matrix[a, b] = double.NaN;
 
+        var conflicts = 0;
         var rtBuf = new List<double>(rowIdxs.Count);
         foreach (var i in rowIdxs)
         {
@@ -518,6 +587,10 @@ public sealed class TransitionRollup
             {
                 matrix[ti, si] = area;
                 filled[ti, si] = true;
+            }
+            else
+            {
+                conflicts += CountConflict(filled[ti, si], matrix[ti, si], area);
             }
             rtBuf.Add(block.RetentionTime[i]);
         }
@@ -663,7 +736,7 @@ public sealed class TransitionRollup
                 .Select(g => LibraryAssistPrecision.Row(g.Name, g.SampleIndices, abundance, retained, kept, signal, curve))
                 .ToList();
         }
-        return new PeptideResult(block.Peptide, nt, meanRt, vals, null, precision, matched);
+        return new PeptideResult(block.Peptide, nt, meanRt, vals, null, precision, matched, conflicts);
     }
 
     private static double CleanArea(double v) => double.IsNaN(v) ? 0.0 : Math.Max(v, 0.0);
@@ -695,6 +768,10 @@ public sealed class TransitionRollup
 
         public long NPeptides { get; private set; }
 
+        public long ConflictingCells { get; private set; }
+
+        public List<string> ConflictExamples { get; } = new();
+
         /// <summary>The precision check's rows, in output (peptide) order. Small: peptides x pools.</summary>
         public List<(string Peptide, int Matched, PrecisionRow Row)> Precision { get; } = new();
 
@@ -721,6 +798,12 @@ public sealed class TransitionRollup
             for (var s = 0; s < _nSamples; s++)
                 _bSamp[s].Add(r.Vals[s]);
             NPeptides++;
+            if (r.Conflicts > 0)
+            {
+                ConflictingCells += r.Conflicts;
+                if (ConflictExamples.Count < 5)
+                    ConflictExamples.Add(r.Pep);
+            }
             if (r.Precision is not null)
                 foreach (var row in r.Precision)
                     Precision.Add((r.Pep, r.Matched, row));

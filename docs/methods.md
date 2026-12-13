@@ -63,6 +63,14 @@ The shape of both matrices is the same: a few **metadata** columns, then one **s
 
 Transitions (fragment ion peaks) from the same peptide are aggregated to produce peptide-level quantification. PRISM implements several methods.
 
+Every method starts from the same transition x sample matrix. A transition is identified by its fragment
+ion, precursor charge and product charge. When more than one row fills the same cell - a peptide listed
+under several proteins is exported once per protein - the copies are normally identical and collapse to
+one value. When they disagree, the largest area is kept and Stage 2 logs a `WARNING` with the number of
+such cells. The usual cause is a document that also holds the heavy (isotope-labelled) form of a
+peptide: the PRISM report has no isotope-label column, so light and heavy transitions get the same
+identity. Export a single label type to avoid it.
+
 ### Sum (Default)
 
 The simplest and most widely used approach. For each peptide, the linear-scale intensities of all fragment ions are summed:
@@ -161,7 +169,9 @@ Optimizes transition weights to minimize coefficient of variation (CV) on refere
 Selects the N best transitions for each peptide and uses only those.
 
 **Selection methods:**
-- `correlation`: Highest median shape correlation
+- `correlation` (default): Highest median shape correlation. A missing shape correlation counts as 0, so
+  ties are common; they go to the transition with the higher mean intensity, then to the transition id,
+  so the selection never depends on row order.
 - `intensity`: Highest mean intensity
 
 ### Library-Assisted Rollup
