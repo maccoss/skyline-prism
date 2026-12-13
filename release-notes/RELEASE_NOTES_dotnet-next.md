@@ -8,6 +8,11 @@ as the GitHub Release description and fails if it is missing.
 
 ## Bug Fixes
 
+- **Fixed: the Tool Store's "More Information" link went to skyline.ms instead of PRISM's own page.**
+  The tool manifest gave `https://skyline.ms` as the provider URL, which Skyline shows as that link,
+  both in Skyline's Tool Store and on the skyline.ms tool page. It now goes to
+  https://github.com/maccoss/skyline-prism/, where the documentation is.
+
 ## Performance
 
 ## Breaking Changes
