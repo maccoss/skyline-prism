@@ -332,6 +332,15 @@ public sealed class PrismPipeline
             var t2 = TransitionRollup.Run(
                 dataset, cols, transitionCfg, peptidesRollupPath, samples, cancellationToken);
             report($"  Rolled up to {t2.NPeptides:N0} peptides ({t2.NFiltered:N0} filtered below min_transitions).");
+            if (t2.ConflictingCells > 0)
+                report($"  WARNING: {t2.ConflictingCells:N0} transition x sample cells had more than one row with "
+                    + "DIFFERENT areas; the largest area was kept. Copies of a peptide listed under several "
+                    + "proteins are normally identical, so this usually means the document holds an "
+                    + "isotope-labelled (heavy) form of a peptide - its transitions share a fragment ion and "
+                    + "charges with the light form, and the report carries no isotope label to tell them "
+                    + "apart. Export one label type, or check these peptides: "
+                    + string.Join(", ", t2.ConflictExamples ?? Array.Empty<string>())
+                    + (t2.ConflictExamples is { Count: 5 } ? ", ..." : "") + ".");
             if (transitionCfg.ResidualsPath is not null && transitionCfg.Method == TransitionRollupMethod.MedianPolish)
                 report("  Wrote peptides_rollup_residuals.parquet (per-transition median-polish residuals).");
             if (transitionCfg.PrecisionPath is not null)

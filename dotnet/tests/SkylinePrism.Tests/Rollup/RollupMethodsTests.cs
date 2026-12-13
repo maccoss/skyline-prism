@@ -54,6 +54,21 @@ public class RollupMethodsTests
     }
 
     [Fact]
+    public void TopN_CorrelationTies_GoToTheMoreIntenseTransition()
+    {
+        // t0 has the best shape correlation. t1..t3 tie at 0 (missing correlation is filled
+        // with 0 upstream), so the second slot is decided by the tie-break. The most intense of
+        // them (t3, 2^6) sits LAST, so a row-index tie-break would pick t1 instead.
+        var log2 = new double[,] { { 4, 4 }, { 2, 2 }, { 3, 3 }, { 6, 6 } };
+        var shape = new double[,] { { 0.9, 0.9 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
+
+        // Top-2 -> t0 (16) + t3 (64) = 80.
+        var abund = TopNRollup.Compute(log2, shape, n: 2, minTransitions: 1, selection: "correlation", weighting: "sum");
+        Assert.Equal(Math.Log2(80.0), abund[0], 9);
+        Assert.Equal(Math.Log2(80.0), abund[1], 9);
+    }
+
+    [Fact]
     public void TopN_SqrtWeighting_WeightsBySqrtMeanIntensity()
     {
         // 2 transitions, 1 sample: linear 8 and 32. sqrt weights sqrt(8), sqrt(32) normalized to

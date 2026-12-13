@@ -45,9 +45,25 @@ public sealed class TopNRollup : IRollupMethod
 
         var useCorr = selection == "correlation" && shapeCorr is not null;
         var scores = new double[nT];
+        // Mean LINEAR intensity across samples: the selection score for "intensity", and the
+        // tie-break for "correlation" (see the sort below).
+        var meanIntensity = new double[nT];
         var buf = new double[nCols];
         for (var t = 0; t < nT; t++)
         {
+            double sum = 0;
+            var cnt = 0;
+            for (var j = 0; j < nCols; j++)
+            {
+                var v = log2Matrix[t, j];
+                if (!double.IsNaN(v))
+                {
+                    sum += Math.Pow(2, v);
+                    cnt++;
+                }
+            }
+            meanIntensity[t] = cnt > 0 ? sum / cnt : double.NaN;
+
             if (useCorr)
             {
                 // median shape correlation across samples (missing filled with 0 upstream).
@@ -57,32 +73,24 @@ public sealed class TopNRollup : IRollupMethod
             }
             else
             {
-                // mean LINEAR intensity across samples.
-                double sum = 0;
-                var cnt = 0;
-                for (var j = 0; j < nCols; j++)
-                {
-                    var v = log2Matrix[t, j];
-                    if (!double.IsNaN(v))
-                    {
-                        sum += Math.Pow(2, v);
-                        cnt++;
-                    }
-                }
-                scores[t] = cnt > 0 ? sum / cnt : double.NaN;
+                scores[t] = meanIntensity[t];
             }
         }
 
+        // Rank by score, descending, NaN last. Equal scores are common under "correlation":
+        // a transition with no shape correlation is filled with 0 upstream, so several can tie
+        // at 0. Ties go to the more intense transition - the one a user would keep by hand -
+        // and only then to row index, which TransitionRollup makes canonical (ordinal
+        // transition id), so the selection never depends on the order rows arrived in.
         var order = new int[nT];
         for (var t = 0; t < nT; t++)
             order[t] = t;
         Array.Sort(order, (a, b) =>
         {
-            var na = double.IsNaN(scores[a]);
-            var nb = double.IsNaN(scores[b]);
-            if (na || nb)
-                return na == nb ? a.CompareTo(b) : (na ? 1 : -1);
-            var c = scores[b].CompareTo(scores[a]); // descending
+            var c = CompareDescendingNaNLast(scores[a], scores[b]);
+            if (c != 0)
+                return c;
+            c = CompareDescendingNaNLast(meanIntensity[a], meanIntensity[b]);
             return c != 0 ? c : a.CompareTo(b);
         });
 
@@ -135,5 +143,14 @@ public sealed class TopNRollup : IRollupMethod
             result[j] = valid < minTransitions ? double.NaN : Math.Log2(Math.Max(weightedSum, 1.0));
         }
         return result;
+    }
+
+    private static int CompareDescendingNaNLast(double a, double b)
+    {
+        var na = double.IsNaN(a);
+        var nb = double.IsNaN(b);
+        if (na || nb)
+            return na == nb ? 0 : (na ? 1 : -1);
+        return b.CompareTo(a);
     }
 }
