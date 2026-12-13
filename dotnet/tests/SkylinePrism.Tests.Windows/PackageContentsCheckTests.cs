@@ -112,6 +112,43 @@ public class PackageContentsCheckTests : IDisposable
         Assert.Contains("SkylinePrism.Pwiz.dll", output, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// skyline.ms shows a Documentation button only when the upload has tool-inf/docs/index.html.
+    /// </summary>
+    [Fact]
+    public void AMissingDocsPageFails()
+    {
+        var (code, output) = Check(Zip("no-docs", Png(4096), docs: false));
+        Assert.Equal(1, code);
+        Assert.Contains("missing tool-inf/docs/index.html", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The Store serves tool-inf/docs/ as uploaded, so a screenshot the page names but the zip
+    /// lacks is a broken image on the listing. External links and in-page anchors are not files.
+    /// </summary>
+    [Fact]
+    public void ADocsPageReferringToAMissingFileFails()
+    {
+        var (code, output) = Check(Zip("docs-broken-ref", Png(4096), docsScreenshot: false));
+        Assert.Equal(1, code);
+        Assert.Contains("refers to images/shot.png", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("github.com", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("#top", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Skyline and the Store look for the logo only directly in tool-inf/, so screenshots under
+    /// tool-inf/docs/ are not a second logo. The check once matched subfolders and rejected them.
+    /// </summary>
+    [Fact]
+    public void DocsScreenshotsAreNotCountedAsLogos()
+    {
+        var (code, output) = Check(Zip("docs-with-shot", Png(4096)));
+        Assert.True(code == 0, output);
+        Assert.Contains("logo (skyline-prism-logo.png", output, StringComparison.Ordinal);
+    }
+
     private static byte[] Png(int length)
     {
         var bytes = new byte[length];
@@ -120,7 +157,8 @@ public class PackageContentsCheckTests : IDisposable
         return bytes;
     }
 
-    private string Zip(string name, byte[]? logo, byte[]? second = null, bool manifest = true)
+    private string Zip(string name, byte[]? logo, byte[]? second = null, bool manifest = true,
+        bool docs = true, bool docsScreenshot = true)
     {
         var path = Path.Combine(_dir, name + ".zip");
         using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
@@ -141,6 +179,14 @@ public class PackageContentsCheckTests : IDisposable
             Add("tool-inf/skyline-prism-logo.png", logo);
         if (second is not null)
             Add("tool-inf/extra-logo.png", second);
+        if (docs)
+        {
+            Add("tool-inf/docs/index.html", Encoding.UTF8.GetBytes(
+                "<html><body><a href=\"#top\">top</a> <a href=\"https://github.com/maccoss/skyline-prism\">docs</a>"
+                + " <img src=\"images/shot.png\"></body></html>"));
+            if (docsScreenshot)
+                Add("tool-inf/docs/images/shot.png", Png(4096));
+        }
         return path;
     }
 
