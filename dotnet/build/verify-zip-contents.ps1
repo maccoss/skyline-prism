@@ -44,7 +44,10 @@ try {
     # Link="tool-inf\..."> line in SkylinePrism.App.csproj (PR #111, Vagisha Sharma) - so a moved
     # image, a renamed folder or a tidied csproj removes it, and NOTHING else notices: the zip
     # builds, extracts, launches and installs exactly as before.
-    $images = @($entries | Where-Object { $_.Path -match '^tool-inf/.+\.(png|jpg|jpeg|bmp|gif)$' })
+    #
+    # Directly in tool-inf/ only: Skyline reads the top level, and the Store skips tool-inf/docs/ when
+    # it looks for the logo, so the documentation's screenshots are not logo candidates.
+    $images = @($entries | Where-Object { $_.Path -match '^tool-inf/[^/]+\.(png|jpg|jpeg|bmp|gif)$' })
     if ($images.Count -eq 0) {
         $problems += ("no image in tool-inf/ - the Skyline Tool Store shows the image there as the " +
             "tool logo, so the listing would be blank. Check the <None Include> for " +
@@ -75,6 +78,31 @@ try {
         }
     }
 
+    # ---- the Tool Store documentation page
+    #
+    # The Store shows a Documentation button only when the upload has tool-inf/docs/index.html, and
+    # it serves the folder as-is, so a screenshot the page names but the zip lacks is a broken image
+    # on skyline.ms that nothing else would notice. Check every local src/href against the zip.
+    $docsIndex = 'tool-inf/docs/index.html'
+    $docsCount = 0
+    if (-not ($entries.Path -contains $docsIndex)) {
+        $problems += ("missing $docsIndex - the Skyline Tool Store shows no Documentation button " +
+            "without it. Check the <None Include> for tool-inf\docs in SkylinePrism.App.csproj")
+    }
+    else {
+        $reader = New-Object System.IO.StreamReader($archive.GetEntry($docsIndex).Open())
+        try { $html = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        $refs = [regex]::Matches($html, '(?:src|href)\s*=\s*"([^"#?]+)') | ForEach-Object { $_.Groups[1].Value } |
+            Where-Object { $_ -notmatch '^[a-zA-Z][a-zA-Z0-9+.-]*:' -and $_ -notmatch '^//' } | Sort-Object -Unique
+        foreach ($ref in $refs) {
+            $target = 'tool-inf/docs/' + ($ref -replace '^\./', '')
+            if (-not ($entries.Path -contains $target)) {
+                $problems += "$docsIndex refers to $ref, which is not in the zip (expected $target)"
+            }
+        }
+        $docsCount = @($entries | Where-Object { $_.Path -like 'tool-inf/docs/*' }).Count
+    }
+
     # ---- the instrument-file reader, on published builds
     if ($RequireReader) {
         foreach ($dll in @('SkylinePrism.Pwiz.dll', 'Pwiz.Data.MsData.dll')) {
@@ -95,7 +123,7 @@ try {
     $logoName = if ($images.Count -eq 1) { Split-Path $images[0].Path -Leaf } else { 'none' }
     $readers = @($entries | Where-Object { $_.Path -like 'Pwiz*' -or $_.Path -eq 'SkylinePrism.Pwiz.dll' }).Count
     Write-Host ("  package contents OK: manifest, logo ($logoName, " +
-        "$([math]::Round($images[0].Length / 1KB)) KB), $readers pwiz assemblies.")
+        "$([math]::Round($images[0].Length / 1KB)) KB), docs ($docsCount files), $readers pwiz assemblies.")
 }
 finally {
     $archive.Dispose()

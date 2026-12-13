@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skyline-PRISM - Documentation</title>
+<!--
+  The Skyline Tool Store's "Documentation" button. The Store copies everything under tool-inf/docs/
+  in the uploaded SkylinePrism.zip to the tool's folder on skyline.ms and links this page, so it is
+  replaced on every upload. Keep it self-contained: no scripts, no external fonts or stylesheets,
+  and every local file it references must be in tool-inf/docs/ (verify-zip-contents.ps1 checks).
+  The full documentation is on GitHub and is linked rather than copied, so it cannot go stale here.
+-->
+<style>
+  :root { --ink: #1f2933; --muted: #52606d; --rule: #d9e2ec; --accent: #2f5f8a; --tint: #f0f4f8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: #fff;
+         font: 16px/1.6 "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 24px 64px; }
+  header { border-bottom: 1px solid var(--rule); padding-bottom: 16px; margin-bottom: 8px; }
+  h1 { font-size: 2em; margin: 0 0 4px; }
+  .lede { font-size: 1.1em; color: var(--muted); margin: 0; }
+  h2 { font-size: 1.4em; margin: 40px 0 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.1em; margin: 24px 0 4px; }
+  a { color: var(--accent); }
+  code { font-family: Consolas, "Cascadia Mono", Menlo, monospace; font-size: 0.92em;
+         background: var(--tint); padding: 1px 4px; border-radius: 3px; }
+  nav.toc { background: var(--tint); border-radius: 6px; padding: 12px 20px; margin: 20px 0; }
+  nav.toc ol { margin: 4px 0; padding-left: 20px; columns: 2; column-gap: 32px; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 0.95em; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--rule); }
+  th { background: var(--tint); }
+  figure { margin: 16px 0 24px; }
+  figure img { max-width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 4px; }
+  figcaption { color: var(--muted); font-size: 0.92em; margin-top: 4px; }
+  .note { border-left: 4px solid var(--accent); background: var(--tint); padding: 8px 14px; margin: 16px 0; }
+  footer { margin-top: 48px; padding-top: 12px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+  @media (max-width: 640px) { nav.toc ol { columns: 1; } }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>Skyline-PRISM</h1>
+  <p class="lede">Normalization, batch correction and robust peptide and protein quantification for
+  Skyline documents, with interactive QC and differential analysis.</p>
+</header>
+
+<nav class="toc" aria-label="Contents">
+  <strong>Contents</strong>
+  <ol>
+    <li><a href="#what">What PRISM does</a></li>
+    <li><a href="#install">Requirements and installation</a></li>
+    <li><a href="#start">Your first run</a></li>
+    <li><a href="#samples">Sample types and batches</a></li>
+    <li><a href="#results">Reading the results</a></li>
+    <li><a href="#outputs">Output files</a></li>
+    <li><a href="#sharing">Reports and Panorama</a></li>
+    <li><a href="#standalone">Standalone and command line</a></li>
+    <li><a href="#more">More documentation and help</a></li>
+  </ol>
+</nav>
+
+<h2 id="what">What PRISM does</h2>
+<p>PRISM (Proteomics Reference-Integrated Signal Modeling) takes the transition-level peak areas in one
+or more Skyline documents and turns them into normalized, batch-corrected peptide and protein
+quantities. It is built for studies acquired over several plates or batches that include
+<strong>reference</strong> and <strong>QC</strong> injections, and it uses those controls to show
+whether each correction helped.</p>
+<ul>
+  <li><strong>Rollups</strong>: transitions to peptides (sum by default; also median polish, top-N,
+    consensus, or library-assisted), then peptides to proteins (Tukey median polish by default; also
+    sum, top-N, maxLFQ, or iBAQ).</li>
+  <li><strong>Normalization</strong>: retention-time-aware LOWESS by default, which corrects
+    retention-time-dependent differences between runs (also median, quantile, VSN, or none).</li>
+  <li><strong>Batch correction</strong>: empirical-Bayes ComBat. Peptides and proteins are each corrected
+    once, at their own level; the protein results are built from the normalized peptides before any
+    batch correction, so they are never corrected twice.</li>
+  <li><strong>Protein grouping</strong>: parsimony with indistinguishable-protein grouping and
+    shared-peptide handling, from Skyline's protein assignments or from an enzyme-aware FASTA
+    search.</li>
+  <li><strong>QC</strong>: an HTML report with CV, PCA, intensity and correlation plots before and after
+    each correction, and an interactive viewer for the same diagnostics.</li>
+</ul>
+<p>All processing is done on the log2 scale; the final peptide and protein tables are written back on the
+<strong>linear</strong> scale, like Skyline's own peak areas.</p>
+
+<h2 id="install">Requirements and installation</h2>
+<ul>
+  <li><strong>Skyline-daily</strong> on Windows 10 version 2004 or later.</li>
+  <li>The <strong>.NET 10 Desktop Runtime</strong>, installed once:
+    <code>winget install Microsoft.DotNet.DesktopRuntime.10</code>, or the installer from
+    <a href="https://dotnet.microsoft.com/download/dotnet/10.0">dotnet.microsoft.com</a>. If it is
+    missing, PRISM opens a dialog saying which version to install.</li>
+</ul>
+<p>Install PRISM from Skyline's <strong>Tools &gt; Tool Store</strong>, or download
+<code>SkylinePrism.zip</code> from the
+<a href="https://github.com/maccoss/skyline-prism/releases">GitHub releases</a> and use
+<strong>Tools &gt; Tool Store &gt; Install from file</strong>. It then appears on the
+<strong>Tools</strong> menu. Close PRISM before installing a newer version.</p>
+
+<h2 id="start">Your first run</h2>
+<p>Choose <strong>Skyline-PRISM</strong> from Skyline's Tools menu. The window connects to that Skyline,
+and the line under its title says so. The window has two halves: <strong>Analysis</strong> (Inputs,
+Settings, Log) produces results, and <strong>Visualization</strong> reads them. The output folder,
+<strong>Run PRISM</strong> and <strong>Stop</strong> sit above both.</p>
+
+<h3>1. Inputs: one document per batch</h3>
+<p>Add one input for each batch or plate. PRISM merges them into a single cohort.</p>
+<table>
+  <tr><th>Button</th><th>Use it for</th></tr>
+  <tr><td>Add open document</td><td>A document open in any running Skyline. Exported over the live
+    connection.</td></tr>
+  <tr><td>Add Skyline document</td><td>A <code>.sky</code> that is not open, or a <code>.sky.zip</code>
+    shared archive as downloaded from <a href="https://panoramaweb.org">PanoramaWeb</a>. PRISM opens it
+    read-only in the background with your installed Skyline and never saves it.</td></tr>
+  <tr><td>Add exported report</td><td>A PRISM report you already exported
+    (<code>.parquet</code>, <code>.csv</code> or <code>.tsv</code>).</td></tr>
+</table>
+<p>Each input has a <strong>Batch label</strong> (the document name by default). It becomes that
+input's batch, and it keeps identically named reference and QC injections from different plates
+apart.</p>
+<figure>
+  <img src="images/01-inputs.png" alt="The Inputs tab with three Skyline documents, one per plate">
+  <figcaption>Inputs: one Skyline document per plate, each with its own batch label.</figcaption>
+</figure>
+
+<h3>2. Settings</h3>
+<p>The Settings tab lists the pipeline stages in the order they run. The defaults suit most studies.
+<strong>Protein FASTA</strong> is optional: with one, a peptide is assigned to a protein only where the
+document's digestion enzyme could have produced it; without one, PRISM uses Skyline's protein
+assignments. <strong>Show command line</strong> prints the equivalent <code>prism run</code> command
+for the current settings.</p>
+<figure>
+  <img src="images/02-settings.png" alt="The Settings tab listing the pipeline stages in order">
+  <figcaption>Settings: the pipeline stages, from transition rollup through ion accounting.</figcaption>
+</figure>
+
+<h3>3. Run</h3>
+<p>Pick an output folder (by default <code>PRISM-Output</code> next to the document) and click
+<strong>Run PRISM</strong>. If the folder already holds results, PRISM shows whose they are and asks
+before overwriting anything. The <strong>Log</strong> tab shows progress and is the first place to look
+when a result is slower or emptier than you expected. <strong>Stop</strong> cancels within seconds;
+files already written are left in place and rebuilt by the next run.</p>
+<div class="note">To look at an earlier run, point the output folder at it with
+<strong>Browse...</strong>. Nothing re-runs: every view reads from that folder, and
+<strong>Open provenance...</strong> loads the settings that run used.</div>
+
+<h2 id="samples">Sample types and batches</h2>
+<p>PRISM needs to know which replicates are controls, and which batch each belongs to.</p>
+<ul>
+  <li><strong>Sample type</strong> comes from each replicate's <strong>Sample Type</strong> in Skyline
+    (shown in the Replicates document grid): <code>Standard</code> is a reference sample,
+    <code>Quality Control</code> is a QC sample, and <code>Unknown</code> is an experimental sample.
+    Replicates without one fall back to name patterns such as <code>Pool</code>, <code>Ref</code> and
+    <code>QC</code>.</li>
+  <li><strong>Controls are how you judge a correction.</strong> PRISM reports the CV of the reference
+    and QC samples before and after each step, in the QC report and the QC Plots view. Reference samples
+    (for example an inter-experiment pool) can also anchor the batch correction, as an opt-in setting.
+    Neither normalization nor batch correction is fitted to the QC samples in particular, so their CV
+    is an honest check.</li>
+  <li><strong>Batches</strong>: with two or more inputs, each input is a batch. With a single document,
+    PRISM uses the replicates' <code>Batch Name</code> (or a <code>Batch</code> annotation) if there is
+    one. With only one batch, batch correction is skipped.</li>
+</ul>
+
+<h2 id="results">Reading the results</h2>
+<p>When a run finishes, the <strong>Visualization</strong> views are listed down the left of the window.
+Each keeps its own zoom and selection while you look at another. A view with nothing to show says why
+rather than drawing an empty plot.</p>
+<table>
+  <tr><th>View</th><th>What it shows</th></tr>
+  <tr><td>QC Plots</td><td>CV, PCA, intensity, retention-time and control-correlation diagnostics. Switch
+    <strong>View</strong> between raw and corrected to compare before and after.</td></tr>
+  <tr><td>Spectrum density</td><td>How many peptide precursors a single DIA spectrum had to resolve at
+    once, across retention time and m/z.</td></tr>
+  <tr><td>Dynamic Range</td><td>Abundance against abundance rank for proteins or peptides, with named
+    protein lists highlighted.</td></tr>
+  <tr><td>Ion accounting</td><td>Of the ions that reached the detector, the share a peptide sequence
+    explains, measured from the raw data files.</td></tr>
+  <tr><td>Differential</td><td>A moderated-t (limma) comparison between sample groups: volcano plot,
+    peptide detection test and enrichment, with covariate adjustment.</td></tr>
+  <tr><td>Markers</td><td>A heatmap and per-group boxplot for any protein panel.</td></tr>
+</table>
+<figure>
+  <img src="images/04c-qc-pca-corrected.png" alt="QC Plots: sample PCA of the corrected protein matrix, colored by sample type">
+  <figcaption>QC Plots: PCA of the corrected protein matrix, colored by sample type. Each kind of control
+  should form a tight cluster.</figcaption>
+</figure>
+
+<h3>Selection works both ways</h3>
+<p>When PRISM was launched from Skyline, clicking a protein or peptide on the Dynamic Range or
+Differential plots selects it in Skyline's document tree, so its chromatograms come up. Selecting
+something in Skyline rings the matching point on the plot.</p>
+<figure>
+  <img src="images/06-dynamic-range.png" alt="Dynamic Range plot of protein abundance against rank with a marker list labeled">
+  <figcaption>Dynamic Range, with a protein list switched on and labeled.</figcaption>
+</figure>
+
+<h3>Protein lists</h3>
+<p><strong>Protein lists...</strong> manages named sets of proteins, such as plasma contaminants or
+extracellular-vesicle markers. PRISM ships a library of read-only panels, and you can add your own or
+import them from a text or CSV file. The same lists are used by Dynamic Range, Markers, and marker
+normalization.</p>
+
+<h3>Differential analysis</h3>
+<p>The Differential view compares two groups of samples from the corrected results, entirely on your
+computer. Choose the design (unpaired, paired, or a trend), the level (protein or peptide), the grouping
+column and the two groups; the volcano plot and hit table update as you change them. Clicking a point
+opens that feature's boxplot and selects it in Skyline. Clinical or other per-sample data can be added
+with the <strong>Additional metadata</strong> input at the top of the window, and its columns become
+available for grouping and covariate adjustment.</p>
+<figure>
+  <img src="images/08-differential.png" alt="Differential view with settings, volcano plot and hit table">
+  <figcaption>Differential: settings on the left, the volcano plot in the middle, and the sortable hit
+  table on the right.</figcaption>
+</figure>
+
+<h3>Ion accounting</h3>
+<p>Ion accounting reads the instrument files to measure the signal that was acquired at each MS level,
+and reports what fraction of it the document's peptides quantify and explain.</p>
+<figure>
+  <img src="images/07-ion-accounting.png" alt="Ion accounting: acquired, explained and quantified MS2 signal per replicate">
+  <figcaption>Ion accounting at MS2: acquired signal per replicate, with the explained and quantified
+  portions inside it.</figcaption>
+</figure>
+
+<h2 id="outputs">Output files</h2>
+<p>Everything is written to the output folder. The main files:</p>
+<table>
+  <tr><th>File</th><th>Contents</th></tr>
+  <tr><td><code>corrected_peptides.parquet</code></td><td>Normalized, batch-corrected peptide quantities
+    (linear scale)</td></tr>
+  <tr><td><code>corrected_proteins.parquet</code></td><td>Normalized, batch-corrected protein quantities
+    (linear scale)</td></tr>
+  <tr><td><code>protein_groups.csv</code></td><td>Protein groups and the peptides assigned to
+    each</td></tr>
+  <tr><td><code>sample_metadata.csv</code></td><td>The sample type and batch PRISM used for each
+    sample</td></tr>
+  <tr><td><code>qc_report.html</code></td><td>The QC report, self-contained, with every diagnostic
+    plot</td></tr>
+  <tr><td><code>parameters.json</code></td><td>Every setting the run used, for reproducing it</td></tr>
+  <tr><td><code>prism_run_*.log</code></td><td>The full run log</td></tr>
+</table>
+<p>Parquet files open in R (<code>arrow::read_parquet</code>), Python (<code>pandas.read_parquet</code>)
+and DuckDB. The <a href="https://github.com/maccoss/skyline-prism/blob/main/docs/output_files.md">output
+files reference</a> describes every file and column.</p>
+
+<h2 id="sharing">Reports and Panorama</h2>
+<ul>
+  <li><strong>Open QC Report</strong> opens <code>qc_report.html</code> for the current output
+    folder.</li>
+  <li><strong>Quant report...</strong> on the Differential view writes <code>quant/quant_report.html</code>:
+    the current comparison across every view, with its parameters, in one page.</li>
+  <li><strong>Publish to Panorama...</strong> publishes the QC and quant reports as wiki pages in
+    Panorama folders you choose, and uploads the output folder next to the raw files. It shows the plan
+    before sending anything, and publishing again updates the same pages.</li>
+</ul>
+
+<h2 id="standalone">Standalone and command line</h2>
+<p>Double-clicking the installed <code>SkylinePrism.exe</code> opens the same window with no Skyline
+attached. Everything works on documents and exported reports except the parts that talk to an open
+document.</p>
+<p>The same pipeline is also available as <code>prism</code>, a command-line tool for Windows, Linux and
+macOS, from the <a href="https://github.com/maccoss/skyline-prism/releases">releases page</a>.
+<strong>Show command line</strong> on the Settings tab gives the exact command for your current
+settings, which is the supported way to move an analysis to a server or another machine.</p>
+
+<h2 id="more">More documentation and help</h2>
+<p>The full documentation is on GitHub:</p>
+<ul>
+  <li><a href="https://github.com/maccoss/skyline-prism/blob/main/docs/skyline-tool.md">The Skyline tool</a>:
+    every view and option in detail.</li>
+  <li><a href="https://github.com/maccoss/skyline-prism/blob/main/docs/methods.md">Methods</a>: the
+    rollup, normalization, batch-correction and parsimony algorithms.</li>
+  <li><a href="https://github.com/maccoss/skyline-prism/blob/main/docs/parameters.md">Parameters</a>:
+    every setting and its default.</li>
+  <li><a href="https://github.com/maccoss/skyline-prism/blob/main/docs/differential-analysis.md">Differential analysis</a>:
+    the statistical models behind the Differential view.</li>
+  <li><a href="https://github.com/maccoss/skyline-prism/blob/main/docs/output_files.md">Output files</a>:
+    every file and column.</li>
+  <li><a href="https://github.com/maccoss/skyline-prism/blob/main/docs/panorama-publishing.md">Publishing to Panorama</a>.</li>
+  <li><a href="https://github.com/maccoss/skyline-prism/blob/main/docs/parsimony.md">Protein parsimony</a>.</li>
+</ul>
+<p>Questions and bug reports: <a href="https://github.com/maccoss/skyline-prism/issues">GitHub issues</a>.
+When reporting a problem, the run's log file from the output folder is the most useful thing to
+attach.</p>
+
+<footer>
+  Skyline-PRISM is developed by the MacCoss Lab, Department of Genome Sciences, University of
+  Washington, and released under the MIT License. Source:
+  <a href="https://github.com/maccoss/skyline-prism">github.com/maccoss/skyline-prism</a>.
+</footer>
+
+</main>
+</body>
+</html>
