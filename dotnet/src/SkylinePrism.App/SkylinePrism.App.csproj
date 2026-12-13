@@ -70,6 +70,18 @@
     <!-- Tool logo, staged into the tool zip under tool-inf/. The Skyline Tool Store reads the image in
          tool-inf/ on upload and displays it as the tool logo. -->
     <None Include="..\..\..\images\skyline-prism-logo.png" Link="tool-inf\skyline-prism-logo.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Tool Store's Documentation button. On upload, skyline.ms copies tool-inf/docs/ to the
+         tool's folder and links tool-inf/docs/index.html; Skyline itself ignores the subfolder, and
+         neither looks below tool-inf/ for the logo. The screenshots are linked from images/gui/ (one
+         copy in the repo); an image index.html names must be listed here, and
+         verify-zip-contents.ps1 fails the package if one is missing. -->
+    <None Include="tool-inf\docs\index.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\images\gui\01-inputs.png" Link="tool-inf\docs\images\01-inputs.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\images\gui\02-settings.png" Link="tool-inf\docs\images\02-settings.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\images\gui\04c-qc-pca-corrected.png" Link="tool-inf\docs\images\04c-qc-pca-corrected.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\images\gui\06-dynamic-range.png" Link="tool-inf\docs\images\06-dynamic-range.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\images\gui\07-ion-accounting.png" Link="tool-inf\docs\images\07-ion-accounting.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\images\gui\08-differential.png" Link="tool-inf\docs\images\08-differential.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
