@@ -7,7 +7,8 @@ the last bits (at most 6e-13 relative on the test cohort), with one exception: w
 the default `topn_selection: correlation`, tied transitions are now chosen by intensity, so 14 of 327
 test-cohort peptides picked a different transition. Stage 2 also warns when two rows report different
 areas for the same transition in the same run, which a document holding heavy-labelled peptides
-causes.
+causes. It also updated the bundled libraries, among them DuckDB.NET 1.5.6.1 and Microsoft.Data.Sqlite
+11.0.0; outputs did not change.
 
 ## Bug Fixes
 
