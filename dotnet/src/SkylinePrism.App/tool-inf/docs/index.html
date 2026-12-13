@@ -158,7 +158,8 @@ files already written are left in place and rebuilt by the next run.</p>
   <li><strong>Controls are how you judge a correction.</strong> PRISM reports the CV of the reference
     and QC samples before and after each step, in the QC report and the QC Plots view. Reference samples
     (for example an inter-experiment pool) can also anchor the batch correction, as an opt-in setting.
-    No correction is tuned to the QC samples, so their CV is an honest check.</li>
+    Neither normalization nor batch correction is fitted to the QC samples in particular, so their CV
+    is an honest check.</li>
   <li><strong>Batches</strong>: with two or more inputs, each input is a batch. With a single document,
     PRISM uses the replicates' <code>Batch Name</code> (or a <code>Batch</code> annotation) if there is
     one. With only one batch, batch correction is skipped.</li>

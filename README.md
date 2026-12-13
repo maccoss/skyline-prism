@@ -140,8 +140,9 @@ split across several Skyline documents does not need each report exported by han
 
 - **Add open document** — any running Skyline instance (exported over the live connection, as parquet).
 - **Add Skyline document (.sky)** — a document that is *not* open; PRISM exports it in the background
-  with `SkylineCmd.exe`, which it finds from your Skyline installation (invariant CSV — Skyline's
-  command line has no parquet writer). The document is opened read-only and never saved.
+  by running your installed Skyline (or Skyline-daily) headlessly, as parquet. Only if that cannot be
+  found does it fall back to `SkylineCmd.exe`, which writes invariant CSV because its configuration
+  lacks the parquet libraries. The document is opened read-only and never saved.
 - **Add exported report** — a `.parquet`/`.csv`/`.tsv` PRISM report you already have.
 
 A closed document may be a `.sky` or a **`.sky.zip`** shared document archive, which is how documents
@@ -206,17 +207,27 @@ warning.
 ## Pipeline
 
 ```
-Merge reports  →  Transition→Peptide rollup  →  Peptide normalization  →  Peptide ComBat
-                                                                                │
-                                            ┌───────────────────────────────────┤
-                                            ▼                                   ▼
-                              Protein parsimony + rollup                 corrected_peptides
-                                            │
-                              Protein normalization  →  Protein ComBat  →  corrected_proteins  →  QC report
+Merge reports  →  Transition→Peptide rollup  →  Peptide normalization
+                                                          │
+                          ┌───────────────────────────────┴──────────────┐
+                          ▼                                              ▼
+              Protein parsimony + rollup                          Peptide ComBat
+                          ▼                                              ▼
+                Protein normalization                           corrected_peptides
+                          ▼
+                    Protein ComBat
+                          ▼
+                 corrected_proteins  →  QC report
 ```
 
-Batch correction is applied at the reporting level (peptide and protein), not before rollup. RT-LOWESS
-normalization and reference sample handling are learned from control samples only.
+The two arms split after peptide normalization and **before** any batch correction, so each output is
+ComBat-corrected exactly once, at the level it reports: the protein arm starts from the normalized
+peptides, not the corrected ones. Normalization (RT-LOWESS by default) is fitted across all samples.
+The reference and QC samples are what PRISM evaluates each step on - their CVs before and after appear
+in the QC report - and the reference samples can also anchor the batch correction
+(`batch_correction.reference_anchored`, off by default). Neither normalization nor ComBat is fitted to
+the QC samples in particular, so their CV is an independent check - except that with
+`batch_correction.auto_revert` on, it also decides whether the batch correction is kept.
 
 Optionally, a final **marker normalization** (Stage 5a, off by default) estimates one per-sample score
 from a set of marker proteins — PC1 of the z-scored markers, at the protein level — and removes from
