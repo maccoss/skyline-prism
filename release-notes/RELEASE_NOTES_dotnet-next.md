@@ -31,14 +31,17 @@ as the GitHub Release description and fails if it is missing.
   `peptides_rollup_residuals.parquet`, and within a protein group in the protein residual files, are
   now in sorted order.
 
-- **`transition_rollup.topn_selection: correlation` no longer picks tied transitions by arrival
+- **`transition_rollup.topn_selection: correlation` now breaks ties by intensity, not arrival
   order.** When several of a peptide's transitions have the same median shape correlation - typically
   0, because the correlation is missing in most runs - the top N were filled from the tie in the
   order the rows happened to arrive, so the same input could select different transitions on a
-  different run. Ties now break by transition id. This is the one case where values change
-  materially: 16 of 327 peptides on the test cohort moved, by 4 to 11 log2 units, because a different
-  (equally unranked) transition is now chosen. Those values were arbitrary before; they are now
-  reproducible, but the tie-break is still not informed by signal.
+  different run. Ties now go to the transition with the higher mean intensity (then, if that ties too,
+  to the transition id), which is the choice you would make by hand. `correlation` is the default
+  selection, so this affects every `method: topn` run that leaves it unset. This is the one case where
+  values change materially: on the test cohort 14 of 327 peptides now select a different transition
+  than before. For 10 of the 14 the per-peptide median change is under 0.3 log2 (the largest is 2.2),
+  but individual samples move by 3 to 11 log2 units, where the tied transitions disagree.
+  `topn_selection: intensity` is unaffected.
 
 ## Performance
 
