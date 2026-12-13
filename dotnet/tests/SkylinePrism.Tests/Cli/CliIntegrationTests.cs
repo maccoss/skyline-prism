@@ -814,6 +814,13 @@ public class CliIntegrationTests
                 if (file!.EndsWith(".html", StringComparison.Ordinal))
                     Assert.True(Untimed(WithoutFallbackNote(File.ReadAllText(gui))) == Untimed(File.ReadAllText(cli)),
                         $"{file} differs between the button's report and its recorded command's");
+                // quant_parameters.json / .yaml stamp analyzed_at to the minute, like the report's
+                // header. Byte-comparing them failed whenever the button's run and the replay fell on
+                // either side of a minute boundary (it did on main at b67e968 and on PR 178).
+                else if (file.EndsWith(".json", StringComparison.Ordinal)
+                    || file.EndsWith(".yaml", StringComparison.Ordinal))
+                    Assert.True(Untimed(File.ReadAllText(gui)) == Untimed(File.ReadAllText(cli)),
+                        $"{file} differs between the button's report and its recorded command's");
                 else
                     Assert.True(File.ReadAllBytes(gui).AsSpan().SequenceEqual(File.ReadAllBytes(cli)),
                         $"{file} differs between the button's report and its recorded command's");
