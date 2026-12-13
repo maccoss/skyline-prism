@@ -8,6 +8,9 @@ as the GitHub Release description and fails if it is missing.
 
 ## Bug Fixes
 
+- **Fixed: the Tool Store's Documentation page expanded PRISM as an acronym.** PRISM is a name, not an
+  acronym, and the page no longer spells it out, matching the rest of the documentation.
+
 ## Performance
 
 ## Breaking Changes
