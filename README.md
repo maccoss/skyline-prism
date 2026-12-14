@@ -131,6 +131,12 @@ Install the **.NET 10 Desktop Runtime** (see the prerequisite above —
 it in Skyline via **Tools → Tool Store → Install from file**. The tool appears under the Tools menu
 and connects to the running document.
 
+Connecting to the running document needs **Skyline-daily**: the tool talks to Skyline over its
+JSON-RPC interface, which no Skyline release has yet (a future one will). Started from a Skyline
+release, PRISM says which version it found and that Skyline-daily, which installs beside Skyline, is
+needed, then carries on without the connection - exported reports and closed `.sky` documents still
+work as inputs.
+
 ![Skyline-PRISM on Skyline's Tools menu](images/gui/00-skyline-tools-menu.png)
 
 ![The PRISM window launched from Skyline, on the Inputs tab](images/gui/00b-prism-from-skyline.png)

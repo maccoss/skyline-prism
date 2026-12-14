@@ -97,7 +97,9 @@ public partial class MainWindow : Window
         try
         {
             _session = SkylineSession.FromArguments(App.LaunchArgs);
-            StatusText.Text = $"Connected to Skyline (pipe: {_session.PipeName}).";
+            // Not "Connected" yet: nothing has been asked of Skyline. AttachLaunchingSkylineAsync says so
+            // once it knows the Skyline has a JSON-RPC interface to connect to.
+            StatusText.Text = $"Connecting to Skyline (pipe: {_session.PipeName})...";
         }
         catch (Exception ex)
         {
@@ -110,10 +112,8 @@ public partial class MainWindow : Window
 
         Log("Skyline-PRISM tool ready.");
         Log("Diagnostic log: " + App.LogFilePath);
-        Log(_session is not null
-            ? "Connected. Set an output directory and click Run PRISM."
-            : "Standalone mode. Add inputs on the Inputs tab (exported reports, or .sky documents exported "
-              + "via SkylineCmd), set an output directory, then click Run PRISM.");
+        if (_session is null)
+            Log(StandaloneLogLine);
 
         // Skyline reinstalls its tools into a NEW versioned folder on every update, so an existing
         // shortcut is re-pointed at this build whenever an installed copy of PRISM starts.
@@ -149,23 +149,106 @@ public partial class MainWindow : Window
         AnalysisNav.SelectedIndex = (int)AnalysisPane.Inputs;
 
         if (_session is not null)
-        {
-            _ = AddLaunchingDocumentAsync();
-            _ = SetDefaultOutputDirAsync();
-            _ = LoadReportsAsync();
-            _ = LoadLibrariesAsync();
-        }
+            _ = AttachLaunchingSkylineAsync(_session);
         else
-        {
-            AddOpenDocButton.IsEnabled = false; // re-enabled if a running instance turns up when clicked
-            ShowAnalysis(AnalysisPane.Inputs);  // standalone: the first thing to do is add an input
-        }
+            EnterStandalone();
 
         // Last line of the constructor, and the ship gate's proof that the UI actually came up:
         // App's "tool started" entry is written before this window is built, so it cannot tell a
         // healthy launch from one that threw out of InitializeComponent. Keep this last, and keep the
         // wording in step with verify-tool.ps1.
         App.WriteLog("MainWindow loaded");
+    }
+
+    private const string StandaloneLogLine =
+        "Standalone mode. Add inputs on the Inputs tab (exported reports, or .sky documents exported "
+        + "via SkylineCmd), set an output directory, then click Run PRISM.";
+
+    /// <summary>The window with no Skyline to talk to: the first thing to do is add an input.</summary>
+    private void EnterStandalone()
+    {
+        AddOpenDocButton.IsEnabled = false; // re-enabled if a running instance turns up when clicked
+        ShowAnalysis(AnalysisPane.Inputs);
+    }
+
+    /// <summary>
+    /// Start using the Skyline that launched the tool - unless it has no JSON-RPC interface, in which case
+    /// say which Skyline it is and what to install, and carry on standalone; or unless it is not listening
+    /// at all any more, which says so in the status line.
+    /// </summary>
+    /// <remarks>
+    /// A Skyline release (26.1 and earlier) launches the tool and passes it a connection, but listens only on
+    /// its legacy pipe. Without this check every call timed out, the document was added as "the open (unsaved)
+    /// document", the report lists stayed empty, and nothing said why.
+    /// </remarks>
+    private async Task AttachLaunchingSkylineAsync(SkylineSession session)
+    {
+        // Started fire-and-forget from the constructor, so a failure here would otherwise vanish - and with it
+        // every load below, leaving the status on "Connecting..." with nothing in the log.
+        try
+        {
+            await AttachLaunchingSkylineCoreAsync(session);
+        }
+        catch (Exception ex)
+        {
+            App.WriteLog("Attaching to the launching Skyline failed: " + ex);
+            Log("Could not attach to the Skyline that launched PRISM: " + ex.Message);
+        }
+    }
+
+    private async Task AttachLaunchingSkylineCoreAsync(SkylineSession session)
+    {
+        var legacyPipeName = App.LaunchArgs.Length > 0 ? App.LaunchArgs[0] : null;
+        if (!string.IsNullOrWhiteSpace(legacyPipeName))
+        {
+            var state = await Task.Run(() => JsonRpcAvailability.Probe(legacyPipeName, JsonRpcAvailability.DefaultWait));
+            App.WriteLog($"Skyline JSON-RPC pipe check: {state} (pipe {session.PipeName})");
+            if (state == JsonRpcState.NoPipes)
+            {
+                _session = null;
+                EnterStandalone();
+                StatusText.Text = JsonRpcAvailability.NoSkylineLine("PRISM");
+                Log(StatusText.Text);
+                Log(StandaloneLogLine);
+                return;
+            }
+            if (state == JsonRpcState.LegacyOnly)
+            {
+                var host = await Task.Run(SkylineHost.Launching);
+                App.WriteLog($"Launching Skyline: {host?.ExeName ?? "(not a Skyline executable)"} {host?.Version}");
+                _session = null;
+                EnterStandalone();
+                StatusText.Text = JsonRpcAvailability.StatusLine(host);
+                var message = JsonRpcAvailability.Explain("PRISM", host)
+                              + "\n\nPRISM also works without Skyline: add exported reports or .sky documents on the "
+                              + "Inputs tab, set an output directory, then click Run PRISM.";
+                Log(message.Replace("\n\n", " "));
+                if (!IsLoaded)
+                    await WhenLoadedAsync();
+                MessageBox.Show(this, message, "Skyline-daily needed", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+        }
+
+        StatusText.Text = $"Connected to Skyline (pipe: {session.PipeName}).";
+        Log("Connected. Set an output directory and click Run PRISM.");
+        _ = AddLaunchingDocumentAsync();
+        _ = SetDefaultOutputDirAsync();
+        _ = LoadReportsAsync();
+        _ = LoadLibrariesAsync();
+    }
+
+    private Task WhenLoadedAsync()
+    {
+        var loaded = new TaskCompletionSource();
+        RoutedEventHandler? handler = null;
+        handler = (_, _) =>
+        {
+            Loaded -= handler;
+            loaded.TrySetResult();
+        };
+        Loaded += handler;
+        return loaded.Task;
     }
 
     /// <summary>Seed the Inputs list with the document of the Skyline that launched the tool.</summary>
