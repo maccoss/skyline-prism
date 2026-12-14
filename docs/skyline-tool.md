@@ -108,9 +108,11 @@ any Skyline release, nor an older Skyline-daily. Such a Skyline still launches t
 connection, but listens only on its legacy tool-service pipe. So before using the connection, PRISM looks
 in the pipe list (`JsonRpcAvailability`): the JSON pipe is normally there at once, and if after 3 s only the
 legacy pipe is, PRISM reads the launching Skyline's executable (its parent process), says which Skyline it
-was started from and what to do - install Skyline-daily, which sits beside a Skyline release, or update an
-old Skyline-daily - and carries on as if started standalone. The check is on the pipe, not the version
-number, so a Skyline release that has the interface connects without PRISM knowing its version.
+was started from and what to do - install Skyline-daily, which sits beside a Skyline release, or restart or
+update an old Skyline-daily - and carries on as if started standalone. If neither pipe is there, the
+Skyline that launched PRISM has closed, and the status line says so rather than "Connected". The check is
+on the pipe, not the version number, so a Skyline release that has the interface connects without PRISM
+knowing its version.
 
 `SkylineCmd.exe` is a fourth way to reach Skyline, used for one job only: reading a DIA acquisition's
 isolation windows out of a data file for the Spectrum density tab. That runs against a **throwaway**

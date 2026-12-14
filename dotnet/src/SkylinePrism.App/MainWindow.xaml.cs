@@ -173,7 +173,8 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Start using the Skyline that launched the tool - unless it has no JSON-RPC interface, in which case
-    /// say which Skyline it is and what to install, and carry on standalone.
+    /// say which Skyline it is and what to install, and carry on standalone; or unless it is not listening
+    /// at all any more, which says so in the status line.
     /// </summary>
     /// <remarks>
     /// A Skyline release (26.1 and earlier) launches the tool and passes it a connection, but listens only on
@@ -182,11 +183,35 @@ public partial class MainWindow : Window
     /// </remarks>
     private async Task AttachLaunchingSkylineAsync(SkylineSession session)
     {
+        // Started fire-and-forget from the constructor, so a failure here would otherwise vanish - and with it
+        // every load below, leaving the status on "Connecting..." with nothing in the log.
+        try
+        {
+            await AttachLaunchingSkylineCoreAsync(session);
+        }
+        catch (Exception ex)
+        {
+            App.WriteLog("Attaching to the launching Skyline failed: " + ex);
+            Log("Could not attach to the Skyline that launched PRISM: " + ex.Message);
+        }
+    }
+
+    private async Task AttachLaunchingSkylineCoreAsync(SkylineSession session)
+    {
         var legacyPipeName = App.LaunchArgs.Length > 0 ? App.LaunchArgs[0] : null;
         if (!string.IsNullOrWhiteSpace(legacyPipeName))
         {
             var state = await Task.Run(() => JsonRpcAvailability.Probe(legacyPipeName, JsonRpcAvailability.DefaultWait));
             App.WriteLog($"Skyline JSON-RPC pipe check: {state} (pipe {session.PipeName})");
+            if (state == JsonRpcState.NoPipes)
+            {
+                _session = null;
+                EnterStandalone();
+                StatusText.Text = JsonRpcAvailability.NoSkylineLine("PRISM");
+                Log(StatusText.Text);
+                Log(StandaloneLogLine);
+                return;
+            }
             if (state == JsonRpcState.LegacyOnly)
             {
                 var host = await Task.Run(SkylineHost.Launching);

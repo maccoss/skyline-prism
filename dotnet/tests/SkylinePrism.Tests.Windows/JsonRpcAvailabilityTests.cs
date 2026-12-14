@@ -136,14 +136,28 @@ public class JsonRpcAvailabilityTests
     }
 
     [Fact]
-    public void OldSkylineDaily_IsToldToUpdate_NotToInstall()
+    public void OldSkylineDaily_IsToldToUpdate_NotToInstallBesideARelease()
     {
         var host = new SkylineHost("Skyline-daily.exe", "25.1.1.213");
         var message = JsonRpcAvailability.Explain("Glimpse", host);
         Assert.Contains("Skyline-daily 25.1.1.213", message);
-        Assert.Contains("Update Skyline-daily", message);
-        Assert.DoesNotContain("install Skyline-daily", message);
-        Assert.Contains("Update Skyline-daily", JsonRpcAvailability.StatusLine(host));
+        Assert.Contains("Restart Skyline-daily so it can offer its latest update", message);
+        Assert.Contains("install the latest Skyline-daily from skyline.ms", message);
+        // Skyline hides its Help > Check for Updates item, so naming it would send the user nowhere.
+        Assert.DoesNotContain("Check for Updates", message);
+        Assert.DoesNotContain("beside", message);
+        // A new build whose JSON server failed to start looks the same, so it is not called old outright.
+        Assert.Contains("an older build, or its tool service did not start", message);
+        Assert.Contains("Restart or update Skyline-daily", JsonRpcAvailability.StatusLine(host));
+    }
+
+    [Fact]
+    public void NoPipes_SaysTheSkylineHasGone()
+    {
+        var line = JsonRpcAvailability.NoSkylineLine("PRISM");
+        Assert.Contains("no longer listening", line);
+        Assert.Contains("Start PRISM again from Skyline's Tools menu", line);
+        Assert.All(line, c => Assert.True(c < 128));
     }
 
     [Fact]

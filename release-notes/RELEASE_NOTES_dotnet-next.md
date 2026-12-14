@@ -14,7 +14,7 @@ as the GitHub Release description and fails if it is missing.
   Skyline", the document was added as "the open (unsaved) document", and the report lists stayed empty. The
   tool now checks for the JSON-RPC pipe before using it, and when only Skyline's older tool pipe is there it
   says which Skyline it was started from (for example "Skyline 26.1.0.142"), that Skyline-daily is needed
-  for now and installs beside Skyline - or, from an old Skyline-daily, to update it - and carries on
+  for now and installs beside Skyline - or, from an old Skyline-daily, to restart or update it - and carries on
   without the connection, where exported reports and closed `.sky` documents still work. The check is on
   the pipe, not the version number, so a Skyline release that has the interface will connect.
 - **Fixed: the Tool Store's Documentation page expanded PRISM as an acronym.** PRISM is a name, not an

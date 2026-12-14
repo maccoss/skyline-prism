@@ -124,9 +124,15 @@ public static class JsonRpcAvailability
     {
         if (host is { IsDaily: true })
         {
-            return $"{toolName} was started from Skyline-daily {host.VersionText}, which is older than the "
-                   + $"JSON-RPC interface {toolName} uses to talk to Skyline.\n\n"
-                   + $"Update Skyline-daily (Help > Check for Updates), then start {toolName} again from its Tools menu.";
+            // Not "Help > Check for Updates": Skyline hides that menu item (Skyline.cs sets it invisible and
+            // nothing shows it). A ClickOnce Skyline-daily offers its update when it starts instead.
+            // And not "too old" outright: a build that has the interface but whose JSON server failed to start
+            // looks exactly the same from here.
+            return $"{toolName} was started from Skyline-daily {host.VersionText}, which is not offering the "
+                   + $"JSON-RPC interface {toolName} uses to talk to Skyline: it is an older build, or its tool "
+                   + "service did not start.\n\n"
+                   + "Restart Skyline-daily so it can offer its latest update, or install the latest Skyline-daily "
+                   + $"from skyline.ms, then start {toolName} again from its Tools menu.";
         }
 
         var started = host is { IsRelease: true }
@@ -141,10 +147,19 @@ public static class JsonRpcAvailability
 
     /// <summary>One line for a status bar: the short form of <see cref="Explain"/>.</summary>
     public static string StatusLine(SkylineHost? host) => host is { IsDaily: true }
-        ? $"Not connected: Skyline-daily {host.VersionText} has no JSON-RPC interface. Update Skyline-daily."
+        ? $"Not connected: Skyline-daily {host.VersionText} is not offering a JSON-RPC interface. Restart or update Skyline-daily."
         : host is { IsRelease: true }
             ? $"Not connected: Skyline {host.VersionText} has no JSON-RPC interface. Skyline-daily is needed for now."
             : "Not connected: the launching program has no Skyline JSON-RPC interface. Skyline-daily is needed for now.";
+
+    /// <summary>
+    /// One line for <see cref="JsonRpcState.NoPipes"/>: neither pipe is there, so the Skyline that launched the
+    /// tool has closed (or something else passed the argument). Waiting for it, or calling it connected, only
+    /// hides that.
+    /// </summary>
+    public static string NoSkylineLine(string toolName) =>
+        $"Not connected: the Skyline that started {toolName} is no longer listening for tools (it may have closed). "
+        + $"Start {toolName} again from Skyline's Tools menu.";
 }
 
 /// <summary>The Skyline executable that launched the tool: which edition, and which version.</summary>
