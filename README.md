@@ -184,11 +184,21 @@ prism run -i report.csv -o output/ -c config.yaml
 
 # ...or merge several plates, with a Replicates metadata report
 prism run -i plate1.csv plate2.csv -o output/ -c config.yaml -m replicates.csv
+
+# ...or read Skyline documents straight from Panorama, without Skyline and without downloading them
+prism run -i https://panoramaweb.org/_webdav/Lab/Study/%40files/Plate1.sky.zip Plate2.skyp -o output/
 ```
 
 `prism run` writes the corrected matrices, intermediate parquet, protein groups, provenance, and a QC
 report to the output directory (see [Output](#output)). Run `prism --help` or `prism <command> --help`
 for details.
+
+An input can be a Skyline document on Panorama: the https address of its `.sky.zip`, or the `.skyp`
+file Panorama offers in place of a download. PRISM reads only the document's `.sky` out of the archive,
+with HTTP range requests, and makes the report and replicate metadata itself - typically a few percent
+of the archive is downloaded, and none of the chromatograms. It runs on Linux and macOS too, needs no
+Skyline, and signs in to a folder that is not public with the Panorama sign-in `prism publish` uses. See
+[docs/remote-documents.md](docs/remote-documents.md).
 
 Pointing a run at a directory that already holds results logs a `WARNING:` naming the version, the
 date and the files that would be replaced, then proceeds — a scripted run should not stop to ask. It
@@ -289,7 +299,7 @@ dotnet msbuild dotnet/build/package.proj /p:Configuration=Release
 
 - **[dotnet/README.md](dotnet/README.md)** — building, testing, project layout, and CI for the C# code.
 - **[SPECIFICATION.md](SPECIFICATION.md)** — the authoritative algorithm/format specification.
-- **[docs/](docs/)** — [the Skyline tool](docs/skyline-tool.md), [parameters](docs/parameters.md), [methods](docs/methods.md), [output files](docs/output_files.md), [protein parsimony](docs/parsimony.md), [publishing to Panorama](docs/panorama-publishing.md), and [building a Skyline external tool](https://github.com/uw-maccosslab/claude-plugin-skyline-external-tool) (its own repo now, a Claude plugin).
+- **[docs/](docs/)** — [the Skyline tool](docs/skyline-tool.md), [parameters](docs/parameters.md), [methods](docs/methods.md), [output files](docs/output_files.md), [protein parsimony](docs/parsimony.md), [publishing to Panorama](docs/panorama-publishing.md), [reading documents on Panorama](docs/remote-documents.md), and [building a Skyline external tool](https://github.com/uw-maccosslab/claude-plugin-skyline-external-tool) (its own repo now, a Claude plugin).
 
 ## License
 

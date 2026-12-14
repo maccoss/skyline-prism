@@ -10,6 +10,7 @@ using SkylinePrism.Core.IO;
 using SkylinePrism.Core.Pipeline;
 using SkylinePrism.Core.Qc;
 using SkylinePrism.Core.RawData;
+using SkylinePrism.Core.Remote;
 
 namespace SkylinePrism.Cli;
 
@@ -94,9 +95,11 @@ public static partial class Program
             // One the -c replaced was not substituted, so it is not reported as though it had been.
             foreach (var key in redirectedFasta.Except(overridden ?? Array.Empty<string>()))
                 Notice($"NOTE: {key} no longer exists; using the copy this run archived beside its outputs.");
+            // A report exported from a Skyline document on Panorama goes back to being that document:
+            // the report alone has lost the document's sample types and annotations.
             if (inputs.Count == 0)
                 foreach (var s in Provenance.SourceFiles(provenancePath))
-                    inputs.Add(s);
+                    inputs.Add(RemoteInputs.SourceOf(s));
             provenanceLoaded = true;
         }
         else
@@ -140,6 +143,15 @@ public static partial class Program
 
         try
         {
+            // A Skyline document on Panorama is read where it is, and only its .sky; the report and
+            // metadata are written to the output directory and take the document's place in the list.
+            if (inputs.Any(RemoteSkyDocument.IsRemote))
+            {
+                var (resolved, remoteMetadata) = RemoteInputs.Resolve(inputs, outputDir, Log);
+                inputs = resolved;
+                metadataFiles = RemoteInputs.MetadataInInputOrder(remoteMetadata, metadataFiles);
+            }
+
             // Warned about, not refused. A CLI run is usually scripted, and something that stops a
             // pipeline to ask a question is worse than the surprise it prevents - so this says what
             // is about to go and carries on. It is silent when the previous run used the same
@@ -1295,10 +1307,21 @@ public static partial class Program
         performs protein parsimony and rollup, and writes the corrected peptide/protein
         matrices (linear) plus a QC report. Reads transition-level Skyline reports.
 
+        A Skyline document on Panorama is read in place, without Skyline: only the
+        document's .sky is downloaded from its .sky.zip, never the chromatograms
+        (.skyd). Its report and replicate metadata are written to
+        <output-dir>/remote_documents/ and reused while the file on the server keeps
+        its size. A folder that is not public is read with the Panorama sign-in this
+        computer has (PRISM_PANORAMA_API_KEY, or one saved by PRISM, PanoramaBridge
+        or LabOps), and only over https. Small molecules and crosslinked peptides
+        are not read this way; export those documents with Skyline.
+
         Usage: prism run -i <input...> -o <output-dir> [options]
 
         Options:
-            -i, --input <FILE...>         Skyline transition report(s), CSV/TSV/parquet; repeatable
+            -i, --input <FILE...>         Skyline transition report(s), CSV/TSV/parquet; or a Skyline
+                                          document on Panorama: the https URL of its .sky.zip, or a
+                                          .skyp file; repeatable
             -o, --output-dir <DIR>        Output directory
             -c, --config <FILE>           YAML configuration (see 'prism config-template'); with
                                           --from-provenance, only the keys it sets are changed
@@ -1310,6 +1333,7 @@ public static partial class Program
         EXAMPLES:
             prism run -i report.csv -o out/ -c config.yaml
             prism run -i plate1.csv plate2.csv -o out/ -m replicates.csv
+            prism run -i https://panoramaweb.org/_webdav/Lab/Study/%40files/Plate1.sky.zip -o out/
             prism run -i new.csv -o out2/ --from-provenance out/parameters.json
             prism run -o out3/ --from-provenance out/parameters.json -c overrides.yaml
         """;

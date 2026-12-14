@@ -49,6 +49,29 @@ closed-form arithmetic summed in the same order. Fine-bin membership is discrete
 refuses any cell within 1e-9 of a bin edge rather than let a 1-ulp difference move it.
 `uv run dotnet/tests/fixtures/library_assist/generate.py` rewrites it (only numpy is pinned).
 
+## `remote_document/` - a Skyline document read without Skyline
+
+`BatchCalibrationGroupComparisonTest.sky` is a Skyline test document, copied unchanged from
+ProteoWizard's `pwiz_tools/Skyline/TestFunctional/BatchCalibrationGroupComparisonTest.zip` (Apache
+License 2.0): 24 replicates, Standard sample types, a replicate annotation (Condition), heavy
+precursors. `skyline_prism_report.csv` is the reference: **Skyline's own export** of the PRISM report
+from that document, made by Skyline 26.1.0.266 with the document's `.skyd` beside it:
+
+```
+SkylineCmd --in=BatchCalibrationGroupComparisonTest.sky
+    --report-add=dotnet/src/SkylinePrism.Skyline/Reports/Skyline-PRISM.skyr
+    --report-conflict-resolution=overwrite --report-name=PRISM
+    --report-file=skyline_prism_report.csv --report-invariant
+```
+
+`RemoteDocumentTests` serves the `.sky` from an in-memory web server, inside a `.sky.zip` with a
+stand-in for the chromatograms, and requires `RemoteDocumentExporter`'s parquet to equal this file in
+every cell, exactly: both sides come from the same text in the `.sky`, and the CSV writes doubles in
+round-trip form. **One deliberate difference is not covered here**: Skyline takes AcquiredTime from
+the `.skyd`, PRISM from the `.sky`, which records it in the local time of the computer that saved the
+document. In this document the two agree; in one saved in another time zone they differ by that
+offset (see `docs/remote-documents.md`).
+
 ## `mini/merge/`
 Tiny byte-faithful slices of two real plate exports (`mini_plate1.csv`, `mini_plate2.csv`
 = header + first 2000 data rows of the corresponding

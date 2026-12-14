@@ -15,6 +15,9 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageReference Include="YamlDotNet" Version="18.1.1" />
     <PackageReference Include="ScottPlot" Version="5.1.59" />
+    <!-- Reads a .sky document, and finds it in a .sky.zip on a web server with HTTP Range requests,
+         the way Skyline does (Core/Remote). From NuGet's test server for now: see NuGet.config. -->
+    <PackageReference Include="ProteoWizard.SkylineAlgorithms" Version="26.1.2.348" />
   </ItemGroup>
 
   <ItemGroup>
