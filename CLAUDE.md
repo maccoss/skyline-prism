@@ -1066,6 +1066,12 @@ field guide in **[uw-maccosslab/claude-plugin-skyline-external-tool](https://git
   — open a fresh `NamedPipeClientStream` (message mode) for each request and close it; never hold the
   pipe open (idle reuse throws deserialization errors). `SkylineSession` implements this; the driver
   talks to it through the small `ISkylineClient` interface so tests can use a fake (no live Skyline).
+- **A Skyline release has no JSON-RPC interface (only Skyline-daily does, so far) but still launches
+  the tool and passes it `args[0]`.** It listens only on the legacy pipe, and a connect to a missing
+  pipe times out exactly like one to a busy pipe. `JsonRpcAvailability.Probe` tells them apart from the
+  pipe list, and `SkylineHost.Launching` reads the parent process for the message (the legacy protocol
+  is BinaryFormatter, gone from .NET 9+, so it cannot be asked its version). Gate on the pipe, never on
+  a version number, so a future release that has the interface just works.
 - **Report export:** prefer exporting whole reports to **parquet** (typed, ~20× faster than paginating),
   falling back to invariant-culture CSV. `SkylineReportDriver.Export` does this and also reads the
   built-in "Replicates" document grid for metadata.

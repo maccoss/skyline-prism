@@ -103,6 +103,15 @@ capabilities and only one of them is currently affected by a Skyline bug.
 A run may mix all three freely: the merge reads parquet and CSV in the same pass, so ten closed
 documents, an open one and a report you exported last week combine into one cohort.
 
+The live connection needs a Skyline with the JSON-RPC interface: so far that is Skyline-daily only, not
+any Skyline release, nor an older Skyline-daily. Such a Skyline still launches the tool and passes it a
+connection, but listens only on its legacy tool-service pipe. So before using the connection, PRISM looks
+in the pipe list (`JsonRpcAvailability`): the JSON pipe is normally there at once, and if after 3 s only the
+legacy pipe is, PRISM reads the launching Skyline's executable (its parent process), says which Skyline it
+was started from and what to do - install Skyline-daily, which sits beside a Skyline release, or update an
+old Skyline-daily - and carries on as if started standalone. The check is on the pipe, not the version
+number, so a Skyline release that has the interface connects without PRISM knowing its version.
+
 `SkylineCmd.exe` is a fourth way to reach Skyline, used for one job only: reading a DIA acquisition's
 isolation windows out of a data file for the Spectrum density tab. That runs against a **throwaway**
 document (`--new`) so your own is never touched, and `--new` currently **hangs** through SkylineRunner —
