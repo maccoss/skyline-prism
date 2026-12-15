@@ -251,6 +251,9 @@ skyline-prism/
 │   │   │   ├── Qc/                  # QcReport, CvMetrics, ValidationStatus, DynamicRange,
 │   │   │   │                        #   PrecursorDensity, IsolationScheme
 │   │   │   ├── IO/                  # DuckDbMerge, parquet readers/writers, SkylineColumns
+│   │   │   ├── Remote/              # A .sky.zip on Panorama read in place (HTTP ranges, no Skyline):
+│   │   │   │                        #   RemoteSkyDocument, TransitionReportReader/Writer,
+│   │   │   │                        #   RemoteDocumentExporter (docs/remote-documents.md)
 │   │   │   ├── Numerics/            # Stats, Lowess, Pca, LinAlg, Kde
 │   │   │   ├── Config/              # PrismConfig, ConfigTemplate, ConfigWriter
 │   │   │   └── Visualization/       # PlotRenderer (ScottPlot/SkiaSharp)
