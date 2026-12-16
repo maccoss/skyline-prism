@@ -184,6 +184,9 @@ prism run -i report.csv -o output/ -c config.yaml
 
 # ...or merge several plates, with a Replicates metadata report
 prism run -i plate1.csv plate2.csv -o output/ -c config.yaml -m replicates.csv
+
+# ...or take the replicate metadata straight from the Skyline documents, every annotation included
+prism run -i plate1.csv plate2.csv -o output/ -c config.yaml -m plate1.sky plate2.sky
 ```
 
 `prism run` writes the corrected matrices, intermediate parquet, protein groups, provenance, and a QC

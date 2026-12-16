@@ -1467,4 +1467,67 @@ public class CliIntegrationTests
             Cleanup(second);
         }
     }
+
+    /// <summary>
+    /// <c>-m</c> given the Skyline documents: every replicate annotation reaches sample_metadata.csv,
+    /// and the documents' sample types drive the run, with no Replicates report exported first.
+    /// </summary>
+    [Fact]
+    public void Run_WithSkylineDocumentsAsMetadata_CarriesEveryAnnotation()
+    {
+        var outDir = TempDir();
+        var docs = TempDir();
+        try
+        {
+            // One document per input, named like it, as a pipeline building one per batch would have.
+            var skyPaths = new[] { Input1, Input2 }.Select(input =>
+            {
+                var lines = File.ReadAllLines(input);
+                var col = CsvLine.IndexOf(CsvLine.Split(lines[0]), "Replicate Name");
+                var replicates = lines.Skip(1).Where(l => l.Length > 0)
+                    .Select(l => CsvLine.Split(l)[col]).Distinct().ToList();
+                var sb = new System.Text.StringBuilder();
+                sb.Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<srm_settings format_version=\"25.1\">")
+                  .Append("<settings_summary name=\"Default\"><data_settings>")
+                  .Append("<annotation name=\"Group_Stage\" targets=\"replicate\" type=\"text\" />")
+                  .Append("</data_settings><measured_results>");
+                foreach (var r in replicates)
+                {
+                    var type = r.Contains("Pool", StringComparison.Ordinal) ? " sample_type=\"standard\""
+                        : r.Contains("Carl", StringComparison.Ordinal) ? " sample_type=\"qc\"" : "";
+                    sb.Append($"<replicate name=\"{r}\"{type}>")
+                      .Append($"<annotation name=\"Group_Stage\">G{r[^1]}</annotation></replicate>");
+                }
+                sb.Append("</measured_results></settings_summary></srm_settings>");
+                var path = Path.Combine(docs, Path.GetFileNameWithoutExtension(input) + ".sky");
+                File.WriteAllText(path, sb.ToString());
+                return path;
+            }).ToArray();
+
+            var (code, output) = Invoke("run", "-i", Input1, Input2, "-o", outDir, "-c", Config,
+                "-m", skyPaths[0], skyPaths[1]);
+            Assert.Equal(0, code);
+            Assert.Contains("Replicates read from Skyline document mini_plate1.sky", output, StringComparison.Ordinal);
+
+            var meta = File.ReadAllLines(Path.Combine(outDir, "sample_metadata.csv"));
+            var header = CsvLine.Split(meta[0]);
+            var annIdx = CsvLine.IndexOf(header, "Group_Stage");
+            var typeIdx = CsvLine.IndexOf(header, "sample_type");
+            var nameIdx = CsvLine.IndexOf(header, "sample");
+            Assert.True(annIdx >= 0, "Group_Stage missing from sample_metadata.csv: " + meta[0]);
+            foreach (var row in meta.Skip(1).Where(l => l.Length > 0).Select(CsvLine.Split))
+            {
+                Assert.Equal("G" + row[nameIdx][^1], row[annIdx]);
+                if (row[nameIdx].Contains("Pool", StringComparison.Ordinal))
+                    Assert.Equal("reference", row[typeIdx]);
+                else if (row[nameIdx].Contains("Carl", StringComparison.Ordinal))
+                    Assert.Equal("qc", row[typeIdx]);
+            }
+        }
+        finally
+        {
+            Cleanup(outDir);
+            Cleanup(docs);
+        }
+    }
 }

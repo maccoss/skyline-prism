@@ -320,7 +320,8 @@ public static class QuantReport
         Kv(sb, "Contrast", quant.Contrast.Describe());
         Kv(sb, "Level", quant.Level);
         if (quant.AdditionalMetadataCsvs is { Count: > 0 })
-            Kv(sb, "Additional metadata", string.Join("; ", quant.AdditionalMetadataCsvs));
+            Kv(sb, "Additional metadata", string.Join("; ", quant.AdditionalMetadataCsvs)
+                + $" (joined to the samples; the result is in quant/{SampleMetadataFileName})");
         // The same words the CLI prints and differential.csv's "# method:" line records, naming the
         // prior that actually RAN - which is the thing a reader comparing two results needs.
         Kv(sb, "Method", options.Describe(res.VariancePrior));
@@ -358,6 +359,42 @@ public static class QuantReport
 
     // -------- companion CSVs --------
 
+    /// <summary>
+    /// The per-sample table the analysis ran on, written beside the report: <c>quant/sample_metadata.csv</c>.
+    /// </summary>
+    public const string SampleMetadataFileName = "sample_metadata.csv";
+
+    /// <summary>
+    /// Write the samples the analysis saw - <c>sample_id</c>, then every metadata column the dataset
+    /// carried, the run's own and any joined from an additional metadata CSV - in the run's
+    /// <c>sample_metadata.csv</c> layout.
+    /// </summary>
+    /// <remarks>
+    /// <para>Without it a contrast grouped on a joined column (<c>--additional-metadata</c>, or the tool's
+    /// Additional metadata input) could not be read back from the output directory at all: the run's own
+    /// <c>sample_metadata.csv</c> is deliberately never rewritten by a quant analysis, and
+    /// <c>quant_parameters</c> records only the joined file's PATH - one that usually exists only on the
+    /// machine that ran it. Uploaded or handed on, the output named a grouping column nothing in it
+    /// defined.</para>
+    /// <para>The JOINED result, not a copy of the file that was joined: the join matches samples by value
+    /// (tokens of the sample name, then substrings - <see cref="DifferentialDataset.AttachClinical"/>), so
+    /// a reader holding only the original table would have to repeat that matching to learn which row
+    /// went to which sample. Here every row is already a sample, keyed the way the matrices are.</para>
+    /// <para>Written for every report, with or without a joined table, so a reader always finds the
+    /// analysis's samples in one place; without one it is the run's table restricted to the samples in
+    /// the matrix.</para>
+    /// </remarks>
+    private static void WriteSampleMetadata(string path, DifferentialDataset ds)
+    {
+        var columns = ds.MetadataColumns;
+        var values = columns.Select(ds.MetadataValues).ToArray();
+        using var w = new StreamWriter(path);
+        w.WriteLine(string.Join(",", new[] { "sample_id" }.Concat(columns).Select(Csv)));
+        for (var j = 0; j < ds.SampleIds.Length; j++)
+            w.WriteLine(string.Join(",",
+                new[] { Csv(ds.SampleIds[j]) }.Concat(values.Select(v => Csv(v[j] ?? string.Empty)))));
+    }
+
     private static void WriteCompanionCsvs(string quantDir, QuantReportInputs inputs)
     {
         // The same writer as `prism differential`, so this is the same file - header lines, the
@@ -365,6 +402,8 @@ public static class QuantReport
         DifferentialCsv.Write(Path.Combine(quantDir, "differential.csv"), inputs.Differential,
             inputs.Dataset, inputs.Options, inputs.Rule, inputs.GroupBy, inputs.ALabel, inputs.BLabel,
             inputs.EffectName, inputs.Restrictions);
+
+        WriteSampleMetadata(Path.Combine(quantDir, SampleMetadataFileName), inputs.Dataset);
 
         if (inputs.Detection is { Rows.Count: > 0 } det)
             WriteDetectionCsv(Path.Combine(quantDir, "detection.csv"), det);

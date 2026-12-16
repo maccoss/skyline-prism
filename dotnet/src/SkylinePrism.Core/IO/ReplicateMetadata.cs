@@ -156,12 +156,24 @@ public sealed class ReplicateMetadata
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
             return null;
 
-        var lines = SharedFile.ReadAllLines(path);
+        // A Skyline document is read for the Replicates table it holds - the report's columns plus EVERY
+        // replicate annotation - and then parsed exactly like an exported report. Not caught here: the
+        // file was named as metadata, so one that cannot be read must stop the run, not fall back to
+        // name-based sample typing in silence.
+        var fromDocument = SkylineReplicateTable.IsSkylineDocument(path);
+        var lines = fromDocument ? SkylineReplicateTable.ReadCsvLines(path) : SharedFile.ReadAllLines(path);
         if (lines.Length < 2)
+        {
+            if (fromDocument)
+                log?.Invoke($"Replicates metadata: {Path.GetFileName(path)} has no replicates (no results imported).");
             return null;
+        }
 
         var header = SplitCsv(lines[0]);
-        log?.Invoke("Replicates report columns: " + string.Join(" | ", header.Select(h => h.Trim())));
+        log?.Invoke((fromDocument
+                ? $"Replicates read from Skyline document {Path.GetFileName(path)}; columns: "
+                : "Replicates report columns: ")
+            + string.Join(" | ", header.Select(h => h.Trim())));
 
         var repIdx = FindColumn(header, ReplicateCols);
         if (repIdx < 0)
