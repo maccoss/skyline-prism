@@ -1490,13 +1490,16 @@ public class CliIntegrationTests
                 sb.Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<srm_settings format_version=\"25.1\">")
                   .Append("<settings_summary name=\"Default\"><data_settings>")
                   .Append("<annotation name=\"Group_Stage\" targets=\"replicate\" type=\"text\" />")
+                  .Append("<annotation name=\"Notes\" targets=\"replicate\" type=\"text\" />")
                   .Append("</data_settings><measured_results>");
                 foreach (var r in replicates)
                 {
                     var type = r.Contains("Pool", StringComparison.Ordinal) ? " sample_type=\"standard\""
                         : r.Contains("Carl", StringComparison.Ordinal) ? " sample_type=\"qc\"" : "";
                     sb.Append($"<replicate name=\"{r}\"{type}>")
-                      .Append($"<annotation name=\"Group_Stage\">G{r[^1]}</annotation></replicate>");
+                      .Append($"<annotation name=\"Group_Stage\">G{r[^1]}</annotation>")
+                      // A multi-line value, which the document keeps intact: it must not split the row.
+                      .Append("<annotation name=\"Notes\">line one\nline two, again</annotation></replicate>");
                 }
                 sb.Append("</measured_results></settings_summary></srm_settings>");
                 var path = Path.Combine(docs, Path.GetFileNameWithoutExtension(input) + ".sky");
@@ -1514,9 +1517,12 @@ public class CliIntegrationTests
             var annIdx = CsvLine.IndexOf(header, "Group_Stage");
             var typeIdx = CsvLine.IndexOf(header, "sample_type");
             var nameIdx = CsvLine.IndexOf(header, "sample");
+            var notesIdx = CsvLine.IndexOf(header, "Notes");
             Assert.True(annIdx >= 0, "Group_Stage missing from sample_metadata.csv: " + meta[0]);
             foreach (var row in meta.Skip(1).Where(l => l.Length > 0).Select(CsvLine.Split))
             {
+                Assert.Equal(header.Length, row.Length);
+                Assert.Equal("line one line two, again", row[notesIdx]);
                 Assert.Equal("G" + row[nameIdx][^1], row[annIdx]);
                 if (row[nameIdx].Contains("Pool", StringComparison.Ordinal))
                     Assert.Equal("reference", row[typeIdx]);
@@ -1528,6 +1534,29 @@ public class CliIntegrationTests
         {
             Cleanup(outDir);
             Cleanup(docs);
+        }
+    }
+
+    /// <summary>
+    /// A <c>-m</c> file that is not there stops the run before the merge, not minutes later and not
+    /// silently: skipped, its document's samples were typed by name with nothing said.
+    /// </summary>
+    [Fact]
+    public void Run_WithAMissingMetadataFile_StopsBeforeTheMerge()
+    {
+        var outDir = TempDir();
+        try
+        {
+            var missing = Path.Combine(outDir, "no_such_plate.sky");
+            var (code, output) = Invoke("run", "-i", Input1, Input2, "-o", outDir, "-c", Config,
+                "-m", missing, missing);
+            Assert.NotEqual(0, code);
+            Assert.Contains("Replicate metadata file not found", output, StringComparison.Ordinal);
+            Assert.False(Directory.Exists(Path.Combine(outDir, "merged_data")), "the merge ran before the metadata was checked");
+        }
+        finally
+        {
+            Cleanup(outDir);
         }
     }
 }

@@ -32,6 +32,10 @@ public class SkylineReplicateTableTests
               </annotation>
               <annotation name="Reviewed" targets="precursor_result, transition_result" type="true_false" />
               <annotation name="Notes" targets="protein, replicate" type="text" />
+              <annotation name="Hemolyzed" targets="replicate" type="true_false" />
+              <annotation name="Total_Area" targets="replicate" type="number">
+                <expression column="Files!*.TicArea" aggregate_op="sum" />
+              </annotation>
             </data_settings>
             <measured_results>
               <replicate name="EV-01" batch_name="Plate1" analyte_concentration="2.5" sample_dilution_factor="4">
@@ -39,6 +43,7 @@ public class SkylineReplicateTableTests
                 <annotation name="Subject_ID">Mink01</annotation>
                 <annotation name="Stage">Late</annotation>
                 <annotation name="Notes">hemolyzed, re-run</annotation>
+                <annotation name="Hemolyzed">Hemolyzed</annotation>
               </replicate>
               <replicate name="Pool-01" sample_type="standard" batch_name="Plate1">
                 <sample_file id="_2" file_path="C:\raw\Pool-01.raw" sample_name="Pool-01" />
@@ -55,13 +60,19 @@ public class SkylineReplicateTableTests
         </srm_settings>
         """;
 
-    /// <summary>The CSV Skyline would export for <see cref="Document"/> with a per-document Replicates report.</summary>
+    /// <summary>
+    /// The CSV Skyline would export for <see cref="Document"/> with the tool's per-document Replicates
+    /// report (Replicate, Sample Type, Analyte Concentration, then the annotations), plus Batch Name and
+    /// Sample Dilution Factor, which this document sets. True/false is exported as the bool - True or
+    /// False - although the document stores only the checked one, and as the annotation's own name. The
+    /// calculated Total_Area is not here: Skyline computes it and the document holds no values for it.
+    /// </summary>
     private const string EquivalentReport = """
-        Replicate,SampleType,BatchName,AnalyteConcentration,SampleDilutionFactor,Subject_ID,Stage,Notes
-        EV-01,Unknown,Plate1,2.5,4,Mink01,Late,"hemolyzed, re-run"
-        Pool-01,Standard,Plate1,,1,,,
-        QC-01,Quality Control,,,1,,,
-        Blank-01,Double Blank,,,1,,,
+        Replicate,SampleType,AnalyteConcentration,BatchName,SampleDilutionFactor,Subject_ID,Stage,Notes,Hemolyzed
+        EV-01,Unknown,2.5,Plate1,4,Mink01,Late,"hemolyzed, re-run",True
+        Pool-01,Standard,,Plate1,1,,,,False
+        QC-01,Quality Control,,,1,,,,False
+        Blank-01,Double Blank,,,1,,,,False
         """;
 
     private static string TempDir() => Directory.CreateTempSubdirectory("prism_skyrep_").FullName;
@@ -78,7 +89,8 @@ public class SkylineReplicateTableTests
             var table = SkylineReplicateTable.Read(sky);
 
             // Precursor-result annotations are not replicate columns; "protein, replicate" is one.
-            Assert.Equal(new[] { "Subject_ID", "Stage", "Notes" }, table.AnnotationNames.ToArray());
+            Assert.Equal(new[] { "Subject_ID", "Stage", "Notes", "Hemolyzed" }, table.AnnotationNames.ToArray());
+            Assert.Equal(new[] { "Total_Area" }, table.CalculatedAnnotations.ToArray());
             Assert.Equal(new[] { "EV-01", "Pool-01", "QC-01", "Blank-01" }, table.Replicates.Select(r => r.Name).ToArray());
 
             var ev = table.Replicates[0];
@@ -209,6 +221,119 @@ public class SkylineReplicateTableTests
             string? said = null;
             Assert.Null(ReplicateMetadata.TryLoad(sky, m => said = m));
             Assert.Contains("has no replicates", said, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A true/false annotation is stored only when checked, and as the annotation's NAME; Skyline's report
+    /// exports True or False. Copying the stored text gave a contrast on it no "False" arm at all.
+    /// </summary>
+    [Fact]
+    public void ATrueFalseAnnotation_ReadsAsTheReportShowsIt_AndACalculatedOneIsNamedNotGuessed()
+    {
+        var dir = TempDir();
+        try
+        {
+            var sky = Path.Combine(dir, "plate1.sky");
+            File.WriteAllText(sky, Document);
+
+            var table = SkylineReplicateTable.Read(sky);
+            Assert.Equal(new[] { "True", "False", "False", "False" },
+                table.Replicates.Select(r => r.Annotations["Hemolyzed"]).ToArray());
+            Assert.DoesNotContain(table.Replicates, r => r.Annotations.ContainsKey("Total_Area"));
+
+            var said = new System.Collections.Generic.List<string>();
+            var md = ReplicateMetadata.TryLoad(sky, said.Add)!;
+            Assert.Equal("False", md.ValuesByReplicate["Pool-01"]["Hemolyzed"]);
+            Assert.DoesNotContain("Total_Area", md.ColumnNames);
+            // Left out, but said: a column silently missing is what reading the document is meant to end.
+            Assert.Contains(said, m => m.Contains("calculated annotation(s) Total_Area", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Batch Name and Sample Dilution Factor appear only when a replicate sets them. The tool's report
+    /// leaves both out, and a column holding nothing but Skyline's defaults (empty, 1) would only add a
+    /// meaningless choice to every Group-by list.
+    /// </summary>
+    [Fact]
+    public void BuiltInsAtTheirDefaults_AreNotColumns()
+    {
+        var dir = TempDir();
+        try
+        {
+            var sky = Path.Combine(dir, "plain.sky");
+            File.WriteAllText(sky, """
+                <?xml version="1.0" encoding="utf-8"?>
+                <srm_settings format_version="25.1"><settings_summary name="Default">
+                  <data_settings><annotation name="Group" targets="replicate" type="text" /></data_settings>
+                  <measured_results>
+                    <replicate name="A" sample_dilution_factor="1"><annotation name="Group">x</annotation></replicate>
+                    <replicate name="B" sample_type="qc" />
+                  </measured_results>
+                </settings_summary></srm_settings>
+                """);
+
+            Assert.Equal(new[] { "Replicate,SampleType,AnalyteConcentration,Group", "A,Unknown,,x", "B,Quality Control,," },
+                SkylineReplicateTable.ReadCsvLines(sky));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Reading an archive's header does not take the archive hostage: while it is open, the file can
+    /// still be copied over - a re-download of the same plate, say. ZipFile.OpenRead refused that.
+    /// </summary>
+    [Fact]
+    public void AnArchiveBeingRead_CanStillBeReplaced()
+    {
+        var dir = TempDir();
+        try
+        {
+            var zip = Path.Combine(dir, "plate1.sky.zip");
+            using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+            using (var w = new StreamWriter(archive.CreateEntry("plate1.sky").Open()))
+                w.Write(Document);
+            var newer = Path.Combine(dir, "newer.sky.zip");
+            File.Copy(zip, newer);
+
+            using (var reading = SkylineDocumentXml.OpenDocument(zip))
+            {
+                Assert.True(reading.ReadByte() >= 0);
+                File.Copy(newer, zip, overwrite: true);
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A metadata file that is not there stops the run. Skipped, it typed every replicate of its
+    /// document by name instead, with nothing said.
+    /// </summary>
+    [Fact]
+    public void AMissingMetadataFile_IsRefused_NotSkipped()
+    {
+        var dir = TempDir();
+        try
+        {
+            var ex = Assert.Throws<FileNotFoundException>(
+                () => ReplicateMetadata.TryLoad(new[] { Path.Combine(dir, "plate1.sky") }));
+            Assert.Contains("Replicate metadata file not found", ex.Message, StringComparison.Ordinal);
+            Assert.Throws<FileNotFoundException>(() => ReplicateMetadata.TryLoad(Path.Combine(dir, "plate1.csv")));
         }
         finally
         {

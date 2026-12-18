@@ -1,16 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Xml;
 
 namespace SkylinePrism.Core.IO;
 
 /// <summary>
-/// A Skyline document's Replicates table - every replicate's Sample Type, Batch Name, Analyte
-/// Concentration, Sample Dilution Factor and replicate annotation values - read straight from the
-/// document, so <c>prism run -m document.sky</c> needs no report exported first.
+/// A Skyline document's Replicates table - every replicate's Sample Type, Analyte Concentration, Batch
+/// Name, Sample Dilution Factor and replicate annotation values - read straight from the document, so
+/// <c>prism run -m document.sky</c> needs no report exported first.
 /// </summary>
 /// <remarks>
 /// <para>Why it exists: the CLI's only way to get replicate metadata was a Replicates report exported
@@ -22,25 +22,20 @@ namespace SkylinePrism.Core.IO;
 /// document here gives the CLI the same columns without a Skyline installation at all.</para>
 /// <para>Everything needed lives in <c>&lt;settings_summary&gt;</c>, before the protein list, so a
 /// multi-gigabyte document - or the document entry of a <c>.sky.zip</c>, read in place - costs only its
-/// header. The same reading as the tool's <c>SkyDocumentInfo</c>; that class lives in the
-/// Windows-only Skyline project, which the cross-platform CLI cannot reference.</para>
-/// <para>The output is the CSV the Replicates report would have held - built-in columns under the
-/// report's own names, Sample Type in Skyline's display spelling, each annotation under its plain name
-/// - so <see cref="ReplicateMetadata"/> parses it with exactly the code that parses an exported report,
-/// and a run given the document and a run given its report produce the same sample_metadata.csv.</para>
+/// header. The elements are read by <see cref="SkylineDocumentXml"/>, which the tool's
+/// <c>SkyDocumentInfo</c> uses too.</para>
+/// <para>The output is the CSV the tool's per-document Replicates report would have held, so
+/// <see cref="ReplicateMetadata"/> parses it with exactly the code that parses an exported report:
+/// the same columns (Replicate, Sample Type, Analyte Concentration, then each annotation under its plain
+/// name), Sample Type in Skyline's display spelling, and each value as Skyline's report shows it rather
+/// than as the document stores it. Two differences, both stated where the file is described
+/// (docs/output_files.md): Batch Name and Sample Dilution Factor are added when any replicate sets them
+/// (the tool's report leaves both out; a constant column of Skyline's defaults would only crowd the
+/// Group-by list), and a calculated annotation is left out, because Skyline stores no values for one
+/// (<see cref="Table.CalculatedAnnotations"/>).</para>
 /// </remarks>
 public static class SkylineReplicateTable
 {
-    /// <summary>Skyline's shared-document archive extension.</summary>
-    private const string ArchiveExtension = ".sky.zip";
-
-    /// <summary>
-    /// The built-in columns, in the order and under the names of the report PRISM ships
-    /// (<c>Skyline-PRISM-Replicates.skyr</c>), so either source yields the same sample_metadata.csv.
-    /// </summary>
-    private static readonly string[] BuiltInColumns =
-        { "Replicate", "SampleType", "BatchName", "AnalyteConcentration", "SampleDilutionFactor" };
-
     /// <summary>
     /// Skyline's stored sample-type codes (<c>SampleType.Name</c>) to the display names its Replicates
     /// report exports and <see cref="ReplicateMetadata.MapSampleType"/> reads.
@@ -58,47 +53,36 @@ public static class SkylineReplicateTable
     /// <summary>Whether <paramref name="path"/> names a Skyline document (<c>.sky</c> or <c>.sky.zip</c>), by extension.</summary>
     public static bool IsSkylineDocument(string? path) =>
         !string.IsNullOrWhiteSpace(path)
-        && (path!.EndsWith(".sky", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(ArchiveExtension, StringComparison.OrdinalIgnoreCase));
+        && (path!.EndsWith(".sky", StringComparison.OrdinalIgnoreCase) || SkylineDocumentXml.IsArchive(path));
 
-    /// <summary>One replicate, as the document records it.</summary>
+    /// <summary>One replicate, with each value as Skyline's Replicates report would show it.</summary>
     public sealed record Replicate(
         string Name, string SampleType, string BatchName, string AnalyteConcentration,
         string SampleDilutionFactor, IReadOnlyDictionary<string, string> Annotations);
 
-    /// <summary>The document's replicates and its replicate annotation names, in document order.</summary>
-    public sealed record Table(IReadOnlyList<string> AnnotationNames, IReadOnlyList<Replicate> Replicates);
+    /// <summary>The document's replicates and its replicate annotations, in document order.</summary>
+    /// <param name="AnnotationNames">The annotations carried as columns.</param>
+    /// <param name="Replicates">Every replicate.</param>
+    /// <param name="CalculatedAnnotations">Replicate annotations Skyline computes from an expression and
+    /// stores no values for, so they are not columns here. Named so a caller can say they were left
+    /// out: a column silently missing is the failure this class exists to end.</param>
+    public sealed record Table(
+        IReadOnlyList<string> AnnotationNames, IReadOnlyList<Replicate> Replicates,
+        IReadOnlyList<string> CalculatedAnnotations);
 
     /// <summary>
     /// Read the replicates of a <c>.sky</c>, or of the document inside a <c>.sky.zip</c>.
     /// </summary>
     /// <exception cref="FileNotFoundException">The file does not exist.</exception>
-    /// <exception cref="InvalidDataException">It is not a Skyline document, or an archive holding exactly one.</exception>
+    /// <exception cref="InvalidDataException">It is not a Skyline document, or not an archive holding exactly one.</exception>
+    /// <exception cref="XmlException">It is not XML.</exception>
     public static Table Read(string path)
     {
         if (!File.Exists(path))
             throw new FileNotFoundException($"Skyline document not found: {path}", path);
 
-        if (!path.EndsWith(ArchiveExtension, StringComparison.OrdinalIgnoreCase))
-        {
-            using var stream = new FileStream(
-                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return Read(stream, path);
-        }
-
-        using var archive = ZipFile.OpenRead(path);
-        // The rule the tool applies (SharedDocumentArchive.FindDocumentEntry): one .sky, at most two
-        // folders deep. Anything else is ambiguous, and guessing would read another document's samples.
-        var candidates = archive.Entries
-            .Where(e => e.FullName.EndsWith(".sky", StringComparison.OrdinalIgnoreCase)
-                        && e.FullName.Count(c => c is '/' or '\\') <= 2)
-            .ToList();
-        if (candidates.Count != 1)
-            throw new InvalidDataException(
-                $"'{Path.GetFileName(path)}' contains {(candidates.Count == 0 ? "no" : candidates.Count.ToString())} "
-                + "Skyline documents (.sky); a shared document archive holds exactly one.");
-        using var entry = candidates[0].Open();
-        return Read(entry, path);
+        using var stream = SkylineDocumentXml.OpenDocument(path);
+        return Read(stream, path);
     }
 
     /// <summary>
@@ -110,35 +94,42 @@ public static class SkylineReplicateTable
     /// <summary><see cref="ReadCsvLines"/> over a table already read.</summary>
     public static string[] ToCsvLines(Table table)
     {
+        // The optional built-ins only when some replicate sets them - see the class remarks.
+        var withBatch = table.Replicates.Any(r => r.BatchName.Length > 0);
+        var withDilution = table.Replicates.Any(r => !IsDefaultDilution(r.SampleDilutionFactor));
+
+        var header = new List<string> { "Replicate", "SampleType", "AnalyteConcentration" };
+        if (withBatch)
+            header.Add("BatchName");
+        if (withDilution)
+            header.Add("SampleDilutionFactor");
         // An annotation spelled like a built-in column keeps its own column, as Skyline's export would
         // give it - ReplicateMetadata's Sample Type detection already tells such a pair apart.
-        var header = BuiltInColumns.Concat(table.AnnotationNames).ToList();
+        header.AddRange(table.AnnotationNames);
+
         var lines = new List<string>(table.Replicates.Count + 1) { string.Join(",", header.Select(CsvLine.Quote)) };
         foreach (var r in table.Replicates)
         {
-            var cells = new List<string>
-            {
-                r.Name, r.SampleType, r.BatchName, r.AnalyteConcentration, r.SampleDilutionFactor,
-            };
+            var cells = new List<string> { r.Name, r.SampleType, r.AnalyteConcentration };
+            if (withBatch)
+                cells.Add(r.BatchName);
+            if (withDilution)
+                cells.Add(r.SampleDilutionFactor);
             cells.AddRange(table.AnnotationNames.Select(a => r.Annotations.GetValueOrDefault(a, string.Empty)));
             lines.Add(string.Join(",", cells.Select(CsvLine.Quote)));
         }
         return lines.ToArray();
     }
 
+    private static bool IsDefaultDilution(string value) =>
+        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d == 1.0;
+
     private static Table Read(Stream stream, string path)
     {
-        var settings = new XmlReaderSettings
-        {
-            IgnoreComments = true,
-            IgnoreWhitespace = true,
-            DtdProcessing = DtdProcessing.Prohibit, // never fetch or expand entities from a user's file
-            XmlResolver = null,
-        };
-        using var reader = XmlReader.Create(stream, settings);
+        using var reader = XmlReader.Create(stream, SkylineDocumentXml.ReaderSettings());
 
-        var annotationNames = new List<string>();
-        var replicates = new List<Replicate>();
+        var definitions = new List<SkylineDocumentXml.AnnotationDefinition>();
+        var elements = new List<SkylineDocumentXml.ReplicateElement>();
         var sawRoot = false;
 
         while (reader.Read())
@@ -155,17 +146,14 @@ public static class SkylineReplicateTable
                     break;
 
                 case "annotation":
-                    // Here only a DEFINITION (in <data_settings>), which is what carries "targets"; the
-                    // values inside a <replicate> are consumed by ReadReplicate and never reach this loop.
-                    var name = reader.GetAttribute("name");
-                    var targets = reader.GetAttribute("targets");
-                    if (!string.IsNullOrWhiteSpace(name) && targets is not null && TargetsReplicate(targets)
-                        && !annotationNames.Contains(name!, StringComparer.Ordinal))
-                        annotationNames.Add(name!);
+                    // Only a DEFINITION reaches this loop; the values inside a <replicate> are read with it.
+                    if (SkylineDocumentXml.ReadReplicateAnnotationDefinition(reader) is { } definition
+                        && definitions.All(d => !d.Name.Equals(definition.Name, StringComparison.Ordinal)))
+                        definitions.Add(definition);
                     break;
 
                 case "replicate":
-                    replicates.Add(ReadReplicate(reader));
+                    elements.Add(SkylineDocumentXml.ReadReplicate(reader));
                     break;
 
                 case "protein":
@@ -179,67 +167,41 @@ public static class SkylineReplicateTable
         if (!sawRoot)
             throw new InvalidDataException(
                 $"{Path.GetFileName(path)} is not a Skyline document (no <srm_settings> root element).");
-        return new Table(annotationNames, replicates);
+
+        var carried = definitions.Where(d => !d.IsCalculated).ToList();
+        var replicates = elements.Select(e => AsReported(e, carried)).ToList();
+        return new Table(
+            carried.Select(d => d.Name).ToList(), replicates,
+            definitions.Where(d => d.IsCalculated).Select(d => d.Name).ToList());
     }
 
-    // "protein, peptide, replicate, precursor_result": match the entry exactly, or "precursor_result"
-    // and "transition_result" would count as replicate annotations.
-    private static bool TargetsReplicate(string targets) => targets
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Any(t => t.Equals("replicate", StringComparison.OrdinalIgnoreCase));
-
-    // Positioned on <replicate>; leaves the reader on </replicate> (or on the element when it is empty),
-    // so the caller's next Read() lands on the following node.
-    private static Replicate ReadReplicate(XmlReader reader)
+    /// <summary>
+    /// A replicate's values as Skyline's Replicates report shows them, from what the document stores.
+    /// </summary>
+    private static Replicate AsReported(
+        SkylineDocumentXml.ReplicateElement e, IReadOnlyList<SkylineDocumentXml.AnnotationDefinition> carried)
     {
-        var name = reader.GetAttribute("name") ?? string.Empty;
         // Skyline omits each attribute that holds its default (ChromatogramSet.WriteXml): no sample_type
         // is Unknown, no dilution factor is 1, no concentration or batch is empty.
-        var code = reader.GetAttribute("sample_type");
-        var sampleType = string.IsNullOrEmpty(code)
+        var sampleType = string.IsNullOrEmpty(e.SampleTypeCode)
             ? "Unknown"
-            : SampleTypeDisplay.GetValueOrDefault(code!, code!);
-        var batch = reader.GetAttribute("batch_name") ?? string.Empty;
-        var concentration = reader.GetAttribute("analyte_concentration") ?? string.Empty;
-        var dilution = reader.GetAttribute("sample_dilution_factor") ?? "1";
+            : SampleTypeDisplay.GetValueOrDefault(e.SampleTypeCode!, e.SampleTypeCode!);
+
         var annotations = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        if (!reader.IsEmptyElement)
+        foreach (var d in carried)
         {
-            var depth = reader.Depth;
-            reader.Read();
-            while (!reader.EOF)
-            {
-                if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == depth
-                    && reader.LocalName == "replicate")
-                    break;
-
-                // Only the replicate's OWN annotations, never one nested deeper (a sample file's).
-                if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "annotation"
-                    && reader.Depth == depth + 1)
-                {
-                    var annName = reader.GetAttribute("name");
-                    string value;
-                    if (reader.IsEmptyElement)
-                    {
-                        value = string.Empty;
-                        reader.Read();
-                    }
-                    else
-                    {
-                        // Consumes through </annotation> and lands on the next node: no further Read(),
-                        // or an annotation that is the replicate's last child would swallow </replicate>.
-                        value = reader.ReadElementContentAsString();
-                    }
-                    if (!string.IsNullOrWhiteSpace(annName))
-                        annotations[annName!] = value;
-                    continue;
-                }
-
-                reader.Read();
-            }
+            var stored = e.Annotations.GetValueOrDefault(d.Name, string.Empty);
+            // A true/false annotation is stored only when checked, and then as the annotation's own NAME
+            // (AnnotationDef.ToPersistedString); the report exports the bool, True or False. Copying the
+            // stored text gave a checked replicate the annotation's name and every unchecked one
+            // nothing, so a contrast on it lost its "False" arm.
+            annotations[d.Name] = d.IsTrueFalse
+                ? (string.IsNullOrEmpty(stored) ? bool.FalseString : bool.TrueString)
+                : stored;
         }
 
-        return new Replicate(name, sampleType, batch, concentration, dilution, annotations);
+        return new Replicate(
+            e.Name, sampleType, e.BatchName ?? string.Empty, e.AnalyteConcentration ?? string.Empty,
+            e.SampleDilutionFactor ?? "1", annotations);
     }
 }
