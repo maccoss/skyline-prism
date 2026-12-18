@@ -95,6 +95,21 @@ public sealed class PrismPipeline
         report("============================================================");
         report("Stage 1: Merge / prepare input");
         report("============================================================");
+        // The replicate metadata first, ahead of the merge: it needs nothing the merge produces, and a
+        // file given to -m that is missing or unreadable stops the run - better in a second than after a
+        // merge that can take many minutes on a large cohort.
+        // Metadata files are matched to inputs positionally so each file's rows can be qualified by its
+        // source document ("<replicate>__@__<document>"). Without that, a replicate name reused across
+        // documents (every plate has a "Ref_01") would take the LAST file's type/batch for every document.
+        // Only 1:1 metadata-per-input is unambiguous; otherwise fall back to bare replicate keys.
+        var documentLabels = metadataPaths is not null && metadataPaths.Count == inputs.Count && inputs.Count > 1
+            ? inputs.Select(p => Path.GetFileNameWithoutExtension(p) ?? p).ToList()
+            : null;
+        var metadata = ReplicateMetadata.TryLoad(
+            metadataPaths, report,
+            config.Data.SampleTypeColumn ?? config.Metadata.SampleTypeColumn,
+            config.Data.BatchColumn ?? config.Metadata.BatchColumn,
+            documentLabels);
         var mergedPath = Path.Combine(outputDir, "merged_data");
         var cachePath = mergedPath + ".cache.json";
         // The input files AND the column overrides: DuckDbMerge is given data.sample_column, and the
@@ -179,18 +194,6 @@ public sealed class PrismPipeline
         // Resolve per-sample batch and type: prefer the Replicates metadata (Batch annotation /
         // Skyline Sample Type), else fall back to the Source Document batch + name patterns.
         var sourceBatchMap = GetBatchMap(dataset, cols);
-        // Metadata files are matched to inputs positionally so each file's rows can be qualified by its
-        // source document ("<replicate>__@__<document>"). Without that, a replicate name reused across
-        // documents (every plate has a "Ref_01") would take the LAST file's type/batch for every document.
-        // Only 1:1 metadata-per-input is unambiguous; otherwise fall back to bare replicate keys.
-        var documentLabels = metadataPaths is not null && metadataPaths.Count == inputs.Count && inputs.Count > 1
-            ? inputs.Select(p => Path.GetFileNameWithoutExtension(p) ?? p).ToList()
-            : null;
-        var metadata = ReplicateMetadata.TryLoad(
-            metadataPaths, report,
-            config.Data.SampleTypeColumn ?? config.Metadata.SampleTypeColumn,
-            config.Data.BatchColumn ?? config.Metadata.BatchColumn,
-            documentLabels);
         var resolvedBatch = new Dictionary<string, string>(StringComparer.Ordinal);
         var resolvedType = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var s in samples)
@@ -1149,6 +1152,10 @@ public sealed class PrismPipeline
         return idx >= 0 ? sampleId[..idx] : sampleId;
     }
 
+    // A line break inside a value becomes a space rather than a quoted newline: every reader of
+    // sample_metadata.csv (DifferentialDataset, the QC report, the tool) reads it a LINE at a time, so a
+    // quoted newline would still split the row - one replicate becoming two broken ones. A multi-line
+    // annotation reaches here intact when -m is given the Skyline document.
     private static string Csv(string s) =>
-        s.Contains(',') || s.Contains('"') ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
+        CsvLine.Quote(s.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' '));
 }

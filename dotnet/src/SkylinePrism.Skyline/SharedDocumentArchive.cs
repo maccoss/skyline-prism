@@ -7,6 +7,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using SkylinePrism.Core.IO;
 using SkylinePrism.Core.Pipeline;
 
 namespace SkylinePrism.Skyline;
@@ -34,7 +35,7 @@ namespace SkylinePrism.Skyline;
 public static class SharedDocumentArchive
 {
     /// <summary>Skyline's <c>SrmDocumentSharing.EXT_SKY_ZIP</c>.</summary>
-    public const string Extension = ".sky.zip";
+    public const string Extension = SkylineDocumentXml.ArchiveExtension;
 
     /// <summary>Where <see cref="Extract"/> puts its work: one folder per archive, under this.</summary>
     public const string ExtractRootName = "prism-extracted";
@@ -53,9 +54,7 @@ public static class SharedDocumentArchive
     public const string StampFileName = ".prism-extract.json";
 
     /// <summary>Whether this path names a shared archive, by extension.</summary>
-    public static bool IsArchive(string? path) =>
-        !string.IsNullOrWhiteSpace(path)
-        && path!.EndsWith(Extension, StringComparison.OrdinalIgnoreCase);
+    public static bool IsArchive(string? path) => SkylineDocumentXml.IsArchive(path);
 
     /// <summary>
     /// The archive's name without <c>.sky.zip</c> - the batch label and extraction folder name.
@@ -78,20 +77,7 @@ public static class SharedDocumentArchive
     /// having when the entry itself is 4.4 GB.</para>
     /// </summary>
     /// <exception cref="InvalidDataException">The zip holds no <c>.sky</c>, or more than one.</exception>
-    public static Stream OpenDocumentEntry(string archivePath)
-    {
-        var archive = ZipFile.OpenRead(archivePath);
-        try
-        {
-            var entry = FindDocumentEntry(archive, archivePath);
-            return new OwnedEntryStream(archive, entry.Open());
-        }
-        catch
-        {
-            archive.Dispose();
-            throw;
-        }
-    }
+    public static Stream OpenDocumentEntry(string archivePath) => SkylineDocumentXml.OpenDocumentEntry(archivePath);
 
     /// <summary>
     /// The UNCOMPRESSED size of the archive's <c>.sky</c> entry, read from the central directory (so it
@@ -107,39 +93,13 @@ public static class SharedDocumentArchive
     {
         try
         {
-            using var archive = ZipFile.OpenRead(archivePath);
-            return FindDocumentEntry(archive, archivePath).Length;
+            using var archive = SkylineDocumentXml.OpenArchive(archivePath);
+            return SkylineDocumentXml.FindDocumentEntry(archive, archivePath).Length;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             return 0;
         }
-    }
-
-    /// <summary>
-    /// The single <c>.sky</c> entry, by Skyline's own rule (<c>SrmDocumentSharing.FindSharedSkylineFile</c>):
-    /// among the entries at or near the top level, exactly one must end in <c>.sky</c>. Deeper entries
-    /// are ignored because a shared archive may carry vendor data folders.
-    /// </summary>
-    private static ZipArchiveEntry FindDocumentEntry(ZipArchive archive, string archivePath)
-    {
-        var candidates = archive.Entries
-            .Where(e => e.FullName.EndsWith(".sky", StringComparison.OrdinalIgnoreCase)
-                        && e.FullName.Count(c => c is '/' or '\\') <= 2)
-            .ToList();
-
-        if (candidates.Count == 1)
-            return candidates[0];
-
-        var name = Path.GetFileName(archivePath);
-        throw new InvalidDataException(
-            candidates.Count == 0
-                ? $"'{name}' contains no Skyline document (.sky), so it is not a shared document "
-                  + "archive. If it came from Panorama, download the document rather than a folder of "
-                  + "files."
-                : $"'{name}' contains {candidates.Count} Skyline documents "
-                  + $"({string.Join(", ", candidates.Take(4).Select(c => c.FullName))}), so PRISM "
-                  + "cannot tell which one to use. Extract it and add the document you want.");
     }
 
     /// <summary>What a previous extraction produced, and from what.</summary>
@@ -208,7 +168,7 @@ public static class SharedDocumentArchive
                 return reused;
 
             using var zip = ZipFile.OpenRead(archivePath);
-            var entryName = FindDocumentEntry(zip, archivePath).FullName;
+            var entryName = SkylineDocumentXml.FindDocumentEntry(zip, archivePath).FullName;
             var bytes = zip.Entries.Sum(e => e.Length);
 
             EnsureRoom(target, bytes, archive.Name);
@@ -516,47 +476,6 @@ public static class SharedDocumentArchive
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
-        }
-    }
-
-    /// <summary>A zip entry's stream that owns its archive, so one <c>using</c> closes both.</summary>
-    private sealed class OwnedEntryStream : Stream
-    {
-        private readonly ZipArchive _archive;
-        private readonly Stream _inner;
-
-        public OwnedEntryStream(ZipArchive archive, Stream inner)
-        {
-            _archive = archive;
-            _inner = inner;
-        }
-
-        public override bool CanRead => _inner.CanRead;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => _inner.Position;
-            set => throw new NotSupportedException();
-        }
-
-        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
-        public override int Read(Span<byte> buffer) => _inner.Read(buffer);
-        public override void Flush() => _inner.Flush();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                _inner.Dispose();
-                _archive.Dispose();
-            }
-            base.Dispose(disposing);
         }
     }
 }

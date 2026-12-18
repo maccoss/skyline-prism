@@ -597,6 +597,25 @@ Replicates report (or of the metadata files given to `-m`), with its own name an
 whatever the document defines). This is what makes the output directory self-contained for downstream
 analysis — the study design sits beside the abundances, and a join needs no second file.
 
+From the CLI, give `-m` the Skyline documents themselves (`-m plate1.sky plate2.sky`, or `.sky.zip`)
+to get every annotation: PRISM reads each replicate's Sample Type, Analyte Concentration and annotation
+values from the document header, with no Skyline needed, and gives them the columns the Skyline tool's
+own Replicates report would - each value as Skyline's report shows it (a true/false annotation is
+`True` or `False`, although the document stores only the checked ones). Two differences from the tool's
+report: Batch Name and Sample Dilution Factor become columns when any replicate sets them (the tool's
+report leaves both out), and a **calculated** annotation is left out, because Skyline computes its
+values and stores none - the run log names any such annotation, and a Replicates report that includes it
+can be passed to `-m` instead. A Replicates report exported with the shipped
+`Skyline-PRISM-Replicates.skyr` carries **only** the built-in columns, because a report definition cannot
+name annotations it does not know in advance - so a run given that report writes no annotation columns
+here, however many the document has. The Skyline tool is not affected: it builds the report for each
+document.
+
+A file given to `-m` that does not exist, or that cannot be read, stops the run before the merge. (Up to
+dotnet-v26.35.1 a missing one was skipped without a word, and that document's samples were typed by
+their names.) A line break inside a value is written as a space, since every reader of this file reads
+it a line at a time.
+
 Notes:
 
 - The first four columns keep their names and positions, so anything already reading this file works

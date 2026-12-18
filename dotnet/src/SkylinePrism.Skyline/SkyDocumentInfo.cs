@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Xml;
+using SkylinePrism.Core.IO;
 using SkylinePrism.Core.Qc;
 
 namespace SkylinePrism.Skyline;
@@ -163,13 +164,7 @@ public sealed class SkyDocumentInfo
             return null;
         try
         {
-            var settings = new XmlReaderSettings
-            {
-                IgnoreComments = true,
-                IgnoreWhitespace = true,
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null,
-            };
+            var settings = SkylineDocumentXml.ReaderSettings();
             using var stream = OpenDocument(skyPath);
             using var reader = XmlReader.Create(stream, settings);
             while (reader.Read())
@@ -224,11 +219,7 @@ public sealed class SkyDocumentInfo
     /// at the end of the settings, so an archive answers as cheaply as a loose document does even
     /// when the entry inside it is gigabytes.
     /// </summary>
-    private static Stream OpenDocument(string skyPath) =>
-        SharedDocumentArchive.IsArchive(skyPath)
-            ? SharedDocumentArchive.OpenDocumentEntry(skyPath)
-            : new FileStream(
-                skyPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+    private static Stream OpenDocument(string skyPath) => SkylineDocumentXml.OpenDocument(skyPath);
 
     private static SkyDocumentInfo Read(string skyPath, Stream documentStream)
     {
@@ -242,14 +233,7 @@ public sealed class SkyDocumentInfo
         var sampleFilePaths = new List<string>();
         var sawRoot = false;
 
-        var settings = new XmlReaderSettings
-        {
-            IgnoreComments = true,
-            IgnoreWhitespace = true,
-            DtdProcessing = DtdProcessing.Prohibit, // never fetch/expand external entities from a user file
-            XmlResolver = null,
-        };
-        using var reader = XmlReader.Create(documentStream, settings);
+        using var reader = XmlReader.Create(documentStream, SkylineDocumentXml.ReaderSettings());
 
         while (reader.Read())
         {
@@ -290,20 +274,21 @@ public sealed class SkyDocumentInfo
                     break;
 
                 case "annotation":
-                    // In <data_settings> these are DEFINITIONS (name + targets); inside a <replicate> they
-                    // are VALUES and are handled by ReadReplicate. Only definitions carry "targets".
-                    var targets = reader.GetAttribute("targets");
-                    var annName = reader.GetAttribute("name");
-                    if (targets is not null && !string.IsNullOrWhiteSpace(annName)
-                        && TargetsReplicate(targets)
-                        && !annotationNames.Contains(annName!, StringComparer.Ordinal))
+                    // In <data_settings> these are DEFINITIONS; inside a <replicate> they are VALUES, read
+                    // with the replicate. A calculated annotation is kept: this list names the report's
+                    // columns, and Skyline computes those values when it exports.
+                    if (SkylineDocumentXml.ReadReplicateAnnotationDefinition(reader) is { } definition
+                        && !annotationNames.Contains(definition.Name, StringComparer.Ordinal))
                     {
-                        annotationNames.Add(annName!);
+                        annotationNames.Add(definition.Name);
                     }
                     break;
 
                 case "replicate":
-                    replicates.Add(ReadReplicate(reader, sampleFilePaths));
+                    var replicate = SkylineDocumentXml.ReadReplicate(reader);
+                    sampleFilePaths.AddRange(replicate.SampleFiles);
+                    replicates.Add(new SkyReplicate(
+                        replicate.Name, replicate.SampleTypeCode ?? "", replicate.Annotations, replicate.SampleFiles));
                     break;
 
                 case "protein":
@@ -355,12 +340,6 @@ public sealed class SkyDocumentInfo
         }
     }
 
-    // targets is a comma-separated list, e.g. "protein, peptide, replicate, precursor_result". Match the
-    // "replicate" entry exactly so "precursor_result"/"transition_result" don't produce false positives.
-    private static bool TargetsReplicate(string targets) => targets
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Any(t => t.Equals("replicate", StringComparison.OrdinalIgnoreCase));
-
     private static string EnzymeElementXml(XmlReader reader)
     {
         var attrs = new List<string>();
@@ -378,65 +357,4 @@ public sealed class SkyDocumentInfo
 
     private static string XmlEscapeAttr(string s) => s
         .Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
-
-    // Reads one <replicate> element, collecting its annotation VALUES and appending any <sample_file>
-    // paths to sampleFilePaths. Positioned on <replicate>; leaves the reader on </replicate> (or on the
-    // element itself when it is empty).
-    private static SkyReplicate ReadReplicate(XmlReader reader, List<string> sampleFilePaths)
-    {
-        var name = reader.GetAttribute("name") ?? "";
-        var sampleType = reader.GetAttribute("sample_type") ?? "";
-        var annotations = new Dictionary<string, string>(StringComparer.Ordinal);
-        var mine = new List<string>();
-
-        if (reader.IsEmptyElement)
-            return new SkyReplicate(name, sampleType, annotations, mine);
-
-        var depth = reader.Depth;
-        reader.Read(); // step into the element
-        while (!reader.EOF)
-        {
-            if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == depth
-                && reader.LocalName == "replicate")
-            {
-                break; // leave the reader ON </replicate> so the caller's Read() lands on the next node
-            }
-
-            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "sample_file")
-            {
-                var filePath = reader.GetAttribute("file_path");
-                if (!string.IsNullOrWhiteSpace(filePath))
-                {
-                    mine.Add(filePath!);
-                    sampleFilePaths.Add(filePath!);
-                }
-                // Fall through to the plain Read() below: <sample_file> children (instrument info) are
-                // not needed, and letting the loop walk them keeps the reader's position predictable.
-            }
-
-            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "annotation")
-            {
-                var annName = reader.GetAttribute("name");
-                if (reader.IsEmptyElement)
-                {
-                    if (!string.IsNullOrWhiteSpace(annName))
-                        annotations[annName!] = "";
-                    reader.Read();
-                }
-                else
-                {
-                    // ReadElementContentAsString consumes through </annotation> and positions the reader
-                    // on the FOLLOWING node - so do not Read() again, or the next node gets skipped
-                    // (which would swallow </replicate> when an annotation is the last child).
-                    var value = reader.ReadElementContentAsString();
-                    if (!string.IsNullOrWhiteSpace(annName))
-                        annotations[annName!] = value;
-                }
-                continue;
-            }
-
-            reader.Read();
-        }
-        return new SkyReplicate(name, sampleType, annotations, mine);
-    }
 }

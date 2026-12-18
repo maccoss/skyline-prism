@@ -627,6 +627,10 @@ joined column, so the grouping and covariates a report names can be read back fr
 for instance once it has been uploaded to Panorama. The run's own `sample_metadata.csv` is left as it
 was.
 
+Annotations that live in the Skyline document need no separate table at all: give `prism run -m` the document
+(see [Output Files](output_files.md#sample_metadatacsv)) and they are in `sample_metadata.csv` from the
+start.
+
 A between-subject contrast where subjects were sampled more than once takes the blocked design:
 
 ```bash
