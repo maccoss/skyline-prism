@@ -298,6 +298,12 @@ public class SkylineReplicateTableTests
     [Fact]
     public void AnArchiveBeingRead_CanStillBeReplaced()
     {
+        // Windows enforces FileShare between handles and processes, and is where the hostage happened.
+        // Elsewhere .NET imitates it with advisory locks of its own, and its File.Copy takes an
+        // exclusive one on the target whatever the reader shares - so this only holds on Windows.
+        if (!OperatingSystem.IsWindows())
+            return;
+
         var dir = TempDir();
         try
         {
