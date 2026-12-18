@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Threading;
 using SkylinePrism.App;
 using SkylinePrism.Core.Panorama;
 using Xunit;
@@ -10,8 +9,10 @@ namespace SkylinePrism.Tests.Windows;
 /// <summary>
 /// The Publish to Panorama window opens on what the output directory has and remembers. Built for
 /// real on an STA thread - a window that compiles is not one that constructs, as a handler firing
-/// inside InitializeComponent once proved by crashing the tool on startup.
+/// inside InitializeComponent once proved by crashing the tool on startup. On the shared
+/// <see cref="WpfThread"/>, never a thread of its own.
 /// </summary>
+[Collection(WpfThread.Collection)]
 public sealed class PanoramaPublishWindowTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "prism_pubwin_" + Guid.NewGuid().ToString("N"), "run-a");
@@ -28,27 +29,10 @@ public sealed class PanoramaPublishWindowTests : IDisposable
         catch (IOException) { /* best-effort */ }
     }
 
-    private static T OnSta<T>(Func<T> body)
-    {
-        T result = default!;
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try { result = body(); }
-            catch (Exception ex) { failure = ex; }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-        if (failure is not null)
-            throw new Xunit.Sdk.XunitException("The window threw while being built: " + failure);
-        return result;
-    }
-
     [Fact]
     public void WithOnlyAQcReport_TheQuantStepIsOff_AndPublishWaitsForASignIn()
     {
-        var state = OnSta(() =>
+        var state = WpfThread.Run(() =>
         {
             var window = new PanoramaPublishWindow(_dir);
             var s = (Qc: window.QcCheck.IsChecked, QuantEnabled: window.QuantCheck.IsEnabled, Quant: window.QuantCheck.IsChecked,
@@ -71,7 +55,7 @@ public sealed class PanoramaPublishWindowTests : IDisposable
         new PanoramaTargets("https://panoramaweb.org", new WikiTarget("/MacCoss/maccoss/X", "My-QC-page"), null,
             "/MacCoss/maccoss/X/@files/RawFiles", null).Save(_dir);
 
-        var (folder, page, raw, destination) = OnSta(() =>
+        var (folder, page, raw, destination) = WpfThread.Run(() =>
         {
             var window = new PanoramaPublishWindow(_dir);
             var s = (window.QcFolderBox.Text, window.QcPageBox.Text, window.RawFolderBox.Text, window.DestinationText.Text);
@@ -88,7 +72,7 @@ public sealed class PanoramaPublishWindowTests : IDisposable
     [Fact]
     public void TheLinksFolder_FollowsTheQcFolder_UntilSomeoneChoosesOne()
     {
-        var (on, page, followed, afterChoosing) = OnSta(() =>
+        var (on, page, followed, afterChoosing) = WpfThread.Run(() =>
         {
             var window = new PanoramaPublishWindow(_dir);
             var o = window.LinksCheck.IsChecked == true;
@@ -115,7 +99,7 @@ public sealed class PanoramaPublishWindowTests : IDisposable
         Directory.CreateDirectory(Path.Combine(quantOnly, "quant"));
         File.WriteAllText(Path.Combine(quantOnly, "quant", "quant_report.html"), "<html><body><h1>Quant</h1></body></html>");
 
-        var links = OnSta(() =>
+        var links = WpfThread.Run(() =>
         {
             var window = new PanoramaPublishWindow(quantOnly);
             window.QuantFolderBox.Text = "/MacCoss/maccoss/Q";
@@ -133,7 +117,7 @@ public sealed class PanoramaPublishWindowTests : IDisposable
         var bare = Path.Combine(Path.GetDirectoryName(_dir)!, "run-bare");
         Directory.CreateDirectory(bare);
 
-        var (links, plan) = OnSta(() =>
+        var (links, plan) = WpfThread.Run(() =>
         {
             var window = new PanoramaPublishWindow(bare);
             var s = (window.LinksCheck.IsChecked == true, window.LogBox.Text);
@@ -151,7 +135,7 @@ public sealed class PanoramaPublishWindowTests : IDisposable
         new PanoramaTargets("https://panoramaweb.org", new WikiTarget("/MacCoss/maccoss/X", "My-QC-page"), null, null, null,
             LinksWiki: new WikiTarget("/MacCoss/maccoss/Lab", "PRISM-run-a")).Save(_dir);
 
-        var links = OnSta(() =>
+        var links = WpfThread.Run(() =>
         {
             var window = new PanoramaPublishWindow(_dir);
             window.QcFolderBox.Text = "/MacCoss/maccoss/Elsewhere";
@@ -176,7 +160,7 @@ public sealed class PanoramaPublishWindowTests : IDisposable
     public void TheSignInWindow_ConstructsWithItsPreselectedChoice()
     {
         // ApiKeyChoice is IsChecked in the XAML, so its handler runs inside InitializeComponent.
-        OnSta(() =>
+        WpfThread.Run(() =>
         {
             var type = typeof(PanoramaSignInWindow);
             var ctor = type.GetConstructor(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,

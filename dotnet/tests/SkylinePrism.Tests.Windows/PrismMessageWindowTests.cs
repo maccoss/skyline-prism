@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using SkylinePrism.App;
@@ -10,32 +9,16 @@ namespace SkylinePrism.Tests.Windows;
 
 /// <summary>
 /// The error window that replaced the run-failure message box: the whole error can be copied, and
-/// the locked-file case offers Retry. Built for real on an STA thread, as in
+/// the locked-file case offers Retry. Built for real on the shared <see cref="WpfThread"/>, as in
 /// <see cref="PanoramaPublishWindowTests"/>.
 /// </summary>
+[Collection(WpfThread.Collection)]
 public class PrismMessageWindowTests
 {
-    private static T OnSta<T>(Func<T> body)
-    {
-        T result = default!;
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try { result = body(); }
-            catch (Exception ex) { failure = ex; }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-        if (failure is not null)
-            throw new Xunit.Sdk.XunitException("The window threw while being built: " + failure);
-        return result;
-    }
-
     [Fact]
     public void CopyText_CarriesTheMessageTheDetailsAndTheLog()
     {
-        var text = OnSta(() =>
+        var text = WpfThread.Run(() =>
         {
             var w = new PrismMessageWindow("PRISM run failed", "The process cannot access the file",
                 "System.IO.IOException: ...\n   at PrismPipeline.WriteSampleMetadata", isError: true,
@@ -58,7 +41,7 @@ public class PrismMessageWindowTests
     [Fact]
     public void RetryCancel_RetryIsDefault_AndClosingCancels()
     {
-        var state = OnSta(() =>
+        var state = WpfThread.Run(() =>
         {
             var w = new PrismMessageWindow("Close files to run PRISM", "sample_metadata.csv is open",
                 @"W:\out\sample_metadata.csv", isError: false, new[] { "Retry", "Cancel" }, logPath: null);
