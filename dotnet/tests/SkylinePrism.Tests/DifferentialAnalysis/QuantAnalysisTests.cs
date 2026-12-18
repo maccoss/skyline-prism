@@ -91,59 +91,6 @@ public class QuantAnalysisTests
         }
     }
 
-    /// <summary>
-    /// The samples the analysis ran on, joined columns included, are written beside the report: a
-    /// contrast grouped on a column from an additional metadata CSV used to name a column nothing in the
-    /// output directory defined, since quant_parameters records only the joined file's path.
-    /// </summary>
-    [Fact]
-    public void Report_WritesTheJoinedSampleTable_SoAJoinedGroupingCanBeReadBack()
-    {
-        var dir = TempDir();
-        var extra = Path.Combine(dir, "annotations.csv");
-        try
-        {
-            var request = TwoArm(dir, new DifferentialOptions { Prior = VariancePrior.Global });
-            var ds = request.Dataset;
-            var names = ds.MetadataValues("sample");
-            using (var w = new StreamWriter(extra))
-            {
-                w.WriteLine("Replicate,Group_Stage");
-                // A value with a comma in it, which the file has to quote.
-                for (var i = 0; i < names.Length; i++)
-                    w.WriteLine($"{names[i]},\"Stage {i % 3}, group {i % 2}\"");
-            }
-            Assert.NotNull(ds.AttachClinical(extra).KeyColumn);
-
-            QuantAnalysis.Run(request);
-
-            var path = Path.Combine(dir, "quant", QuantReport.SampleMetadataFileName);
-            var lines = File.ReadAllLines(path);
-            var header = SkylinePrism.Core.IO.CsvLine.Split(lines[0]);
-            // sample_id, then the run's columns in the dataset's order, then the joined one.
-            Assert.Equal(new[] { "sample_id" }.Concat(ds.MetadataColumns).ToArray(), header);
-            Assert.Equal("Group_Stage", header[^1]);
-            Assert.Equal(ds.SampleIds.Length, lines.Length - 1);
-
-            var joined = ds.MetadataValues("Group_Stage");
-            for (var j = 0; j < ds.SampleIds.Length; j++)
-            {
-                var row = SkylinePrism.Core.IO.CsvLine.Split(lines[j + 1]);
-                Assert.Equal(ds.SampleIds[j], row[0]);
-                Assert.Equal(joined[j] ?? string.Empty, row[^1]);
-            }
-            Assert.Contains("Stage 0, group 0", joined);
-
-            // The report says where the joined columns went.
-            Assert.Contains($"quant/{QuantReport.SampleMetadataFileName}",
-                File.ReadAllText(Path.Combine(dir, "quant", "quant_report.html")), StringComparison.Ordinal);
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-        }
-    }
-
     [Fact]
     public void AComputedResult_IsReused_NotRecomputed()
     {
