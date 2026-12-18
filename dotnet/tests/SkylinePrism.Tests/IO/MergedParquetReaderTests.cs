@@ -43,6 +43,24 @@ public class MergedParquetReaderTests
         return path;
     }
 
+    // Written in the order a broken sort returned: PEPA's rows are not adjacent.
+    private static string WriteInterleavedParquet()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "prism_mpr_" + Guid.NewGuid().ToString("N") + ".parquet");
+        using var conn = new DuckDBConnection("Data Source=:memory:");
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            "COPY (SELECT * FROM (VALUES "
+            + "('PEPA', 'y1', 2, 1, 'S1', 100.0, 10.0, 200.1, 0.9), "
+            + "('PEPB', 'y1', 2, 1, 'S1', 200.0, 12.0, 300.1, 0.9), "
+            + "('PEPA', 'y1', 2, 1, 'S2', 110.0, 10.0, 200.1, 0.9)) "
+            + "AS t(pep, ion, pz, zz, samp, area, rt, mz, shape)) "
+            + $"TO '{path.Replace("'", "''")}' (FORMAT PARQUET)";
+        cmd.ExecuteNonQuery();
+        return path;
+    }
+
     [Fact]
     public void GetSortedSamples_ReturnsDistinctSorted()
     {
@@ -90,6 +108,53 @@ public class MergedParquetReaderTests
             Assert.Empty(a.ProductMz);
             Assert.Empty(a.ShapeCorrelation);
             Assert.Equal(2, a.Area.Count); // still reads the core columns
+        }
+        finally { File.Delete(path); }
+    }
+
+    /// <summary>
+    /// A peptide whose rows come back after its block has closed is refused, not split.
+    /// <para>
+    /// This happened for real: DuckDB.NET 2.0.1 did not honor the per-partition <c>ORDER BY</c> with
+    /// <c>preserve_insertion_order=false</c>, the reader split peptides into partial blocks, and two
+    /// runs of one binary wrote 1205 and 1267 peptide rows with nothing failing. A correct sort cannot
+    /// produce that order, so the test orders by sample first, which interleaves PEPA around PEPB
+    /// deterministically: (PEPA, S1), (PEPB, S1), (PEPA, S2).
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void StreamPeptideBlocks_PeptideReturningAfterItsBlockClosed_Throws()
+    {
+        var path = WriteInterleavedParquet();
+        try
+        {
+            var dataset = MergedDataset.Open(path);
+
+            var ex = Assert.Throws<InvalidOperationException>(() => MergedParquetReader
+                .StreamPeptideBlocks(dataset, Cols, Samples(path), includeProductMz: false,
+                    includeShapeCorr: false, memoryBudgetMb: 0, orderBy: "m.s_idx, p.\"pep\"")
+                .ToList());
+
+            Assert.Contains("'PEPA'", ex.Message);
+            Assert.Contains(dataset.Partitions[0], ex.Message);
+            Assert.Contains("not grouped by peptide", ex.Message);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void StreamPeptideBlocks_DefaultOrder_ReadsTheSameRowsAsOneBlockPerPeptide()
+    {
+        // The guard's counterpart: the same file read with the shipped ORDER BY is one block per peptide.
+        var path = WriteInterleavedParquet();
+        try
+        {
+            var blocks = MergedParquetReader
+                .StreamPeptideBlocks(MergedDataset.Open(path), Cols, Samples(path), includeProductMz: false,
+                    includeShapeCorr: false, memoryBudgetMb: 0, orderBy: null)
+                .ToList();
+            Assert.Equal(new[] { "PEPA", "PEPB" }, blocks.Select(b => b.Peptide));
+            Assert.Equal(new[] { 2, 1 }, blocks.Select(b => b.Area.Count));
         }
         finally { File.Delete(path); }
     }
