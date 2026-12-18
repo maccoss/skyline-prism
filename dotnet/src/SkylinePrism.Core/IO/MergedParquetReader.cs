@@ -49,10 +49,27 @@ public static class MergedParquetReader
     /// are grouped into one block, and partitions are processed in turn - safe because the merge
     /// guarantees a peptide never spans two of them, so a block is always complete when it is yielded.
     /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// A partition's rows came back not grouped by peptide: a peptide reappeared after its block was
+    /// yielded. Thrown rather than yielding a second, partial block for it - blocks already yielded
+    /// before the reappearance are not withdrawn, so a caller must treat the whole read as failed.
+    /// </exception>
     public static IEnumerable<PeptideBlock> StreamPeptideBlocks(
         MergedDataset dataset, SkylineColumns cols, IReadOnlyList<string> samples, bool includeProductMz = false,
         bool includeShapeCorr = false, int memoryBudgetMb = 0)
+        => StreamPeptideBlocks(dataset, cols, samples, includeProductMz, includeShapeCorr, memoryBudgetMb,
+            orderBy: null);
+
+    /// <param name="orderBy">
+    /// The partition's <c>ORDER BY</c> expression, or null for the peptide column - which is the only
+    /// ordering that groups correctly. Anything else exists for tests: a correct sort cannot return a
+    /// peptide's rows apart, so this is how a test reproduces a read that did.
+    /// </param>
+    internal static IEnumerable<PeptideBlock> StreamPeptideBlocks(
+        MergedDataset dataset, SkylineColumns cols, IReadOnlyList<string> samples, bool includeProductMz,
+        bool includeShapeCorr, int memoryBudgetMb, string? orderBy)
     {
+        orderBy ??= $"p.\"{cols.Peptide}\"";
         var withMz = includeProductMz && cols.ProductMz is not null;
         var withShape = includeShapeCorr && cols.ShapeCorrelation is not null;
         var extra = "";
@@ -99,9 +116,18 @@ public static class MergedParquetReader
                 // INNER join: a row whose sample is not in the run's sample list is dropped here,
                 // exactly as the old per-row dictionary lookup dropped it.
                 $"JOIN {sampleSql} m ON m.s_name = p.\"{cols.Sample}\" " +
-                $"ORDER BY p.\"{cols.Peptide}\"");
+                $"ORDER BY {orderBy}");
             using var reader = cmd.ExecuteReader();
 
+            // Every peptide whose block this partition has already closed. Grouping trusts the ORDER BY
+            // above to keep a peptide's rows together, and if they ever come back apart, the loop
+            // below would quietly split one peptide into several partial blocks and the rollup would
+            // write each as its own row. That happened: DuckDB.NET 2.0.1 did not honor this ORDER BY
+            // with preserve_insertion_order=false, and two runs of one binary wrote 1205 and 1267
+            // peptide rows with nothing failing. So a peptide that returns is refused here.
+            // Per partition, because the merge already guarantees a peptide never spans two; and keyed
+            // on the strings this loop compares, so it needs no agreement with DuckDB's collation.
+            var closed = new HashSet<string>(StringComparer.Ordinal);
             PeptideBlock? current = null;
             while (reader.Read())
             {
@@ -109,7 +135,12 @@ public static class MergedParquetReader
                 if (current is null || !string.Equals(current.Peptide, pep, StringComparison.Ordinal))
                 {
                     if (current is not null)
+                    {
+                        closed.Add(current.Peptide);
                         yield return current;
+                    }
+                    if (closed.Contains(pep))
+                        throw NotGrouped(pep, partition);
                     current = new PeptideBlock { Peptide = pep };
                 }
 
@@ -130,6 +161,18 @@ public static class MergedParquetReader
                 yield return current;
         }
     }
+
+    private static InvalidOperationException NotGrouped(string peptide, string partition) =>
+        new(
+            $"The merged data was not grouped by peptide: rows of peptide '{peptide}' came back after "
+            + $"its block had closed, reading {partition}. Rolling up would have split it into partial "
+            + "peptides, so the run stops here. The per-partition ORDER BY was not honored - check the "
+            + "DuckDB.NET version and settings (DuckDB.NET 2.0.1 with preserve_insertion_order=false "
+            + "did this)."
+            + (peptide.Length == 0
+                ? " An empty peptide name and a missing one are both read as '', and DuckDB sorts "
+                  + "them to opposite ends of a partition, so data holding both can be refused here too."
+                : ""));
 
     /// <summary>
     /// Stream each precursor's Skyline peak-quality metrics in every run: one
