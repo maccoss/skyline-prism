@@ -1302,7 +1302,11 @@ public static partial class Program
             -o, --output-dir <DIR>        Output directory
             -c, --config <FILE>           YAML configuration (see 'prism config-template'); with
                                           --from-provenance, only the keys it sets are changed
-            -m, --metadata <FILE...>      Replicate metadata / Replicates report(s), merged; repeatable
+            -m, --metadata <FILE...>      Replicate metadata, merged; repeatable. A Replicates report
+                                          (CSV), or the Skyline document itself (.sky / .sky.zip),
+                                          which carries every replicate annotation into
+                                          sample_metadata.csv - the shipped Replicates report
+                                          definition carries only the built-in columns
                 --from-provenance <FILE>  Re-run with the settings from a prior parameters.json
                 --force-reprocess         Ignore the merge cache and re-read the inputs
             -h, --help                    Show this help
@@ -1310,6 +1314,7 @@ public static partial class Program
         EXAMPLES:
             prism run -i report.csv -o out/ -c config.yaml
             prism run -i plate1.csv plate2.csv -o out/ -m replicates.csv
+            prism run -i plate1.csv plate2.csv -o out/ -m plate1.sky plate2.sky
             prism run -i new.csv -o out2/ --from-provenance out/parameters.json
             prism run -o out3/ --from-provenance out/parameters.json -c overrides.yaml
         """;

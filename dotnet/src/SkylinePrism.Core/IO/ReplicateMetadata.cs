@@ -153,15 +153,47 @@ public sealed class ReplicateMetadata
         string? path, Action<string>? log = null,
         string? sampleTypeColumn = null, string? batchColumn = null)
     {
-        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        if (string.IsNullOrEmpty(path))
             return null;
+        // A file named as metadata that is not there stops the run. Skipping it - as this did up to
+        // dotnet-v26.35.1 - typed every replicate of that document by its name instead, with nothing
+        // said: a typo in -m cost a plate its references and QCs, and ComBat its anchors.
+        if (!File.Exists(path))
+            throw new FileNotFoundException(
+                $"Replicate metadata file not found: {path}. Without it, that document's sample types and "
+                + "batches would be guessed from replicate names; fix the path or leave the file out.", path);
 
-        var lines = SharedFile.ReadAllLines(path);
+        // A Skyline document is read for the Replicates table it holds - the report's columns plus EVERY
+        // replicate annotation - and then parsed exactly like an exported report. Not caught here, for
+        // the same reason as above: one that cannot be read must stop the run.
+        var fromDocument = SkylineReplicateTable.IsSkylineDocument(path);
+        string[] lines;
+        if (fromDocument)
+        {
+            var table = SkylineReplicateTable.Read(path);
+            if (table.CalculatedAnnotations.Count > 0)
+                log?.Invoke($"Replicates metadata: {Path.GetFileName(path)} has calculated annotation(s) "
+                    + $"{string.Join(", ", table.CalculatedAnnotations)}, which Skyline computes and does not "
+                    + "store, so they are not in sample_metadata.csv. Export a Replicates report with them "
+                    + "and pass that to -m to carry them.");
+            lines = SkylineReplicateTable.ToCsvLines(table);
+        }
+        else
+        {
+            lines = SharedFile.ReadAllLines(path);
+        }
         if (lines.Length < 2)
+        {
+            if (fromDocument)
+                log?.Invoke($"Replicates metadata: {Path.GetFileName(path)} has no replicates (no results imported).");
             return null;
+        }
 
         var header = SplitCsv(lines[0]);
-        log?.Invoke("Replicates report columns: " + string.Join(" | ", header.Select(h => h.Trim())));
+        log?.Invoke((fromDocument
+                ? $"Replicates read from Skyline document {Path.GetFileName(path)}; columns: "
+                : "Replicates report columns: ")
+            + string.Join(" | ", header.Select(h => h.Trim())));
 
         var repIdx = FindColumn(header, ReplicateCols);
         if (repIdx < 0)

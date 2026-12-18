@@ -621,6 +621,10 @@ than once; the tables are joined in the order given. It was called `--clinical` 
 dotnet-v26.30.0, and that name still works - every quant report written before then records its
 command with it - but prints a deprecation warning.
 
+Annotations that live in the Skyline document need no separate table at all: give `prism run -m` the document
+(see [Output Files](output_files.md#sample_metadatacsv)) and they are in `sample_metadata.csv` from the
+start.
+
 A between-subject contrast where subjects were sampled more than once takes the blocked design:
 
 ```bash
