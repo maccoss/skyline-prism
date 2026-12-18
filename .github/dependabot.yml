@@ -26,3 +26,13 @@ updates:
       dotnet-dependencies:
         patterns:
           - "*"
+    # DuckDB.NET major versions are taken by hand, never in a group bump. 2.0.1 (PR #186) returns an
+    # ORDER BY query's rows OUT OF ORDER when the connection has preserve_insertion_order=false and
+    # more than one thread - which every PRISM connection has (DuckDbTuning.Apply) - so the Stage 2
+    # reader split peptides into duplicate partial rows and two runs of one binary disagreed on the
+    # peptide count. 1.5.x is clean under the same settings. A major DuckDB change also needs a real
+    # cohort through Stage 1 and 2 (see CLAUDE.md), which no Dependabot PR does. Minor and patch
+    # updates still arrive.
+    ignore:
+      - dependency-name: "DuckDB.NET.Data.Full"
+        update-types: ["version-update:semver-major"]
