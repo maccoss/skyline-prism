@@ -621,6 +621,14 @@ than once; the tables are joined in the order given. It was called `--clinical` 
 dotnet-v26.30.0, and that name still works - every quant report written before then records its
 command with it - but prints a deprecation warning.
 
+With `--report`, the joined columns the analysis used are written into the output directory:
+`quant/sample_metadata.csv` holds every sample the analysis saw, with the run's metadata columns and
+the joined columns the contrast, covariates, subject, restrictions or marker grouping read, so the
+grouping and covariates a report names can be read back from the output alone - for instance once it
+has been uploaded to Panorama. A joined column the analysis did not use is not written: an additional
+metadata table is often clinical, and `prism publish` uploads the output directory. The run's own
+`sample_metadata.csv` is left as it was.
+
 A between-subject contrast where subjects were sampled more than once takes the blocked design:
 
 ```bash

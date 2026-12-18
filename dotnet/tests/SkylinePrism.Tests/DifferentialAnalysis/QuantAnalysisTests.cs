@@ -91,6 +91,115 @@ public class QuantAnalysisTests
         }
     }
 
+    /// <summary>
+    /// The samples the analysis ran on are written beside the report, with the joined columns the
+    /// analysis USED: a contrast adjusted for a column from an additional metadata CSV used to name a
+    /// column nothing in the output directory defined, since quant_parameters records only the joined
+    /// file's path. A joined column nothing read stays out - the table is often clinical, and this file
+    /// is uploaded by prism publish.
+    /// </summary>
+    [Fact]
+    public void Report_WritesTheJoinedColumnsItUsed_AndNoOthers()
+    {
+        var dir = TempDir();
+        var extra = Path.Combine(dir, "annotations.csv");
+        try
+        {
+            var (ds, det, a, b) = DetectionAnalysisTests.Setup();
+            var names = ds.MetadataValues("sample");
+            var runColumns = ds.MetadataColumns.ToArray();
+            using (var w = new StreamWriter(extra))
+            {
+                w.WriteLine("Replicate,Age,Group_Stage,MRN");
+                // A value with a comma in it, which the file has to quote.
+                for (var i = 0; i < names.Length; i++)
+                    w.WriteLine($"{names[i]},{20 + 3 * i},\"Stage {i % 3}, group {i % 2}\",MRN-{1000 + i}");
+            }
+            Assert.NotNull(ds.AttachClinical(extra).KeyColumn);
+            Assert.Equal(new[] { "Age", "Group_Stage", "MRN" }, ds.JoinedColumns.ToArray());
+
+            QuantAnalysis.Run(new QuantRequest
+            {
+                OutputDir = dir,
+                Dataset = ds,
+                Options = new DifferentialOptions
+                {
+                    Prior = VariancePrior.Global,
+                    Covariates = new[] { Covariate.FromMetadata("Age", ds.MetadataValues("Age")) },
+                },
+                Rule = SignificanceRule.Default,
+                GroupBy = "sample_type",
+                GroupA = a,
+                GroupB = b,
+                ALevels = new[] { "even" },
+                BLevels = new[] { "odd" },
+                CachedDetection = det,
+                RunDetection = true,
+            });
+
+            var path = Path.Combine(dir, "quant", QuantReport.SampleMetadataFileName);
+            var lines = File.ReadAllLines(path);
+            var header = SkylinePrism.Core.IO.CsvLine.Split(lines[0]);
+            // sample_id, then every run column in the dataset's order, then only the joined one it used.
+            Assert.Equal(new[] { "sample_id" }.Concat(runColumns).Append("Age").ToArray(), header);
+            Assert.DoesNotContain("MRN", lines[0], StringComparison.Ordinal);
+            Assert.DoesNotContain("Group_Stage", lines[0], StringComparison.Ordinal);
+            Assert.Equal(ds.SampleIds.Length, lines.Length - 1);
+
+            var age = ds.MetadataValues("Age");
+            for (var j = 0; j < ds.SampleIds.Length; j++)
+            {
+                var row = SkylinePrism.Core.IO.CsvLine.Split(lines[j + 1]);
+                Assert.Equal(ds.SampleIds[j], row[0]);
+                Assert.Equal(age[j] ?? string.Empty, row[^1]);
+            }
+
+            // The report says where the joined columns went.
+            Assert.Contains($"quant/{QuantReport.SampleMetadataFileName}",
+                File.ReadAllText(Path.Combine(dir, "quant", "quant_report.html")), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A file the report rewrites that is open in Excel stops the report before anything is written,
+    /// and names the file. Found by the write, the report failed part-way through with a bare sharing
+    /// violation, leaving some files new and some from the previous report.
+    /// </summary>
+    [Fact]
+    public void Report_WithAFileOpenElsewhere_RefusesBeforeWritingAnything()
+    {
+        if (!OperatingSystem.IsWindows())
+            return; // sharing is advisory elsewhere: nothing is ever held
+
+        var dir = TempDir();
+        try
+        {
+            QuantAnalysis.Run(TwoArm(dir, new DifferentialOptions { Prior = VariancePrior.Global }));
+            var quantDir = Path.Combine(dir, "quant");
+            var parameters = Path.Combine(quantDir, "quant_parameters.yaml");
+            var before = File.GetLastWriteTimeUtc(parameters);
+
+            // What Excel does to a CSV it shows: open it, sharing read only.
+            using (new FileStream(Path.Combine(quantDir, QuantReport.SampleMetadataFileName),
+                       FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var ex = Assert.Throws<IOException>(
+                    () => QuantAnalysis.Run(TwoArm(dir, new DifferentialOptions { Prior = VariancePrior.Global })));
+                Assert.Contains(QuantReport.SampleMetadataFileName, ex.Message, StringComparison.Ordinal);
+                Assert.Contains("Nothing was written", ex.Message, StringComparison.Ordinal);
+            }
+            Assert.Equal(before, File.GetLastWriteTimeUtc(parameters));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Fact]
     public void AComputedResult_IsReused_NotRecomputed()
     {

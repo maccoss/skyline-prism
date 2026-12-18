@@ -269,6 +269,20 @@ public sealed class DifferentialDataset
     /// </summary>
     public IReadOnlyList<string> AttachedClinicalCsvs => _attachedClinical;
 
+    private readonly List<string> _joinedColumns = new();
+
+    /// <summary>
+    /// The metadata columns that came from <see cref="AttachClinical"/> rather than from the run's own
+    /// <c>sample_metadata.csv</c>, under the names they were added as (a clash is suffixed
+    /// <c>_clin</c>), in the order added.
+    /// </summary>
+    /// <remarks>
+    /// Kept apart because they are not the run's data: a joined table is often clinical, and what the
+    /// quant report writes beside its outputs - which <c>prism publish</c> uploads - takes only the
+    /// joined columns the analysis used (<see cref="QuantReport"/>).
+    /// </remarks>
+    public IReadOnlyList<string> JoinedColumns => _joinedColumns;
+
     /// <summary>
     /// Join a clinical metadata CSV to the samples, ported from the explorer's <c>attach_clinical</c>.
     /// The identifier column is auto-detected by value (<c>infer_clinical_key</c>): the column whose
@@ -346,6 +360,7 @@ public sealed class DifferentialDataset
 
             _metaByColumn[name] = values;
             _metadataColumns.Add(name);
+            _joinedColumns.Add(name);
             added.Add(name);
         }
 
