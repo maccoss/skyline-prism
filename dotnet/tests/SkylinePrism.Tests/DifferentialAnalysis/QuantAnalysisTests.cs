@@ -92,14 +92,14 @@ public class QuantAnalysisTests
     }
 
     /// <summary>
-    /// The samples the analysis ran on are written beside the report, with the joined columns the
-    /// analysis USED: a contrast adjusted for a column from an additional metadata CSV used to name a
-    /// column nothing in the output directory defined, since quant_parameters records only the joined
-    /// file's path. A joined column nothing read stays out - the table is often clinical, and this file
-    /// is uploaded by prism publish.
+    /// The samples in the matrix are written beside the report with every metadata column, joined ones
+    /// included: a contrast adjusted for a column from an additional metadata CSV used to name a column
+    /// nothing in the output directory defined, since quant_parameters records only the joined file's
+    /// path. Every joined column is written, used or not, so the metadata is the same wherever the
+    /// analysis is read.
     /// </summary>
     [Fact]
-    public void Report_WritesTheJoinedColumnsItUsed_AndNoOthers()
+    public void Report_WritesEveryJoinedColumn_SoAJoinedGroupingCanBeReadBack()
     {
         var dir = TempDir();
         var extra = Path.Combine(dir, "annotations.csv");
@@ -116,7 +116,6 @@ public class QuantAnalysisTests
                     w.WriteLine($"{names[i]},{20 + 3 * i},\"Stage {i % 3}, group {i % 2}\",MRN-{1000 + i}");
             }
             Assert.NotNull(ds.AttachClinical(extra).KeyColumn);
-            Assert.Equal(new[] { "Age", "Group_Stage", "MRN" }, ds.JoinedColumns.ToArray());
 
             QuantAnalysis.Run(new QuantRequest
             {
@@ -140,19 +139,22 @@ public class QuantAnalysisTests
             var path = Path.Combine(dir, "quant", QuantReport.SampleMetadataFileName);
             var lines = File.ReadAllLines(path);
             var header = SkylinePrism.Core.IO.CsvLine.Split(lines[0]);
-            // sample_id, then every run column in the dataset's order, then only the joined one it used.
-            Assert.Equal(new[] { "sample_id" }.Concat(runColumns).Append("Age").ToArray(), header);
-            Assert.DoesNotContain("MRN", lines[0], StringComparison.Ordinal);
-            Assert.DoesNotContain("Group_Stage", lines[0], StringComparison.Ordinal);
+            // sample_id, then every run column in the dataset's order, then every joined one - used
+            // (Age, a covariate) or not (Group_Stage, MRN).
+            var joined = new[] { "Age", "Group_Stage", "MRN" };
+            Assert.Equal(new[] { "sample_id" }.Concat(runColumns).Concat(joined).ToArray(), header);
             Assert.Equal(ds.SampleIds.Length, lines.Length - 1);
 
-            var age = ds.MetadataValues("Age");
             for (var j = 0; j < ds.SampleIds.Length; j++)
             {
                 var row = SkylinePrism.Core.IO.CsvLine.Split(lines[j + 1]);
+                Assert.Equal(header.Length, row.Length);
                 Assert.Equal(ds.SampleIds[j], row[0]);
-                Assert.Equal(age[j] ?? string.Empty, row[^1]);
+                for (var k = 0; k < joined.Length; k++)
+                    Assert.Equal(ds.MetadataValues(joined[k])[j] ?? string.Empty, row[header.Length - joined.Length + k]);
             }
+            // The value with a comma in it survived as one field.
+            Assert.Contains(lines.Skip(1), l => l.Contains("\"Stage 0, group 0\"", StringComparison.Ordinal));
 
             // The report says where the joined columns went.
             Assert.Contains($"quant/{QuantReport.SampleMetadataFileName}",

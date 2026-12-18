@@ -111,7 +111,7 @@ public static class QuantReport
 
         File.WriteAllText(Path.Combine(quantDir, "quant_parameters.yaml"), quant.ToYaml());
         File.WriteAllText(Path.Combine(quantDir, "quant_parameters.json"), quant.ToJson());
-        WriteCompanionCsvs(quantDir, quant, inputs);
+        WriteCompanionCsvs(quantDir, inputs);
 
         var runInfo = ReadRunInfoSafe(outputDir);
         var pipelineConfig = ReadPipelineConfigSafe(outputDir);
@@ -323,7 +323,7 @@ public static class QuantReport
         Kv(sb, "Level", quant.Level);
         if (quant.AdditionalMetadataCsvs is { Count: > 0 })
             Kv(sb, "Additional metadata", string.Join("; ", quant.AdditionalMetadataCsvs)
-                + $" (joined to the samples; the joined columns this analysis used are in quant/{SampleMetadataFileName})");
+                + $" (joined to the samples; the result is in quant/{SampleMetadataFileName})");
         // The same words the CLI prints and differential.csv's "# method:" line records, naming the
         // prior that actually RAN - which is the thing a reader comparing two results needs.
         Kv(sb, "Method", options.Describe(res.VariancePrior));
@@ -367,8 +367,8 @@ public static class QuantReport
     public const string SampleMetadataFileName = "sample_metadata.csv";
 
     /// <summary>
-    /// Write the samples the analysis saw - <c>sample_id</c>, then the run's own metadata columns, then
-    /// the columns joined from an additional metadata CSV that this analysis USED - in the run's
+    /// Write the samples in the matrix - <c>sample_id</c>, then every metadata column the dataset
+    /// carried, the run's own and any joined from an additional metadata CSV - in the run's
     /// <c>sample_metadata.csv</c> layout.
     /// </summary>
     /// <remarks>
@@ -382,20 +382,15 @@ public static class QuantReport
     /// (tokens of the sample name, then substrings - <see cref="DifferentialDataset.AttachClinical"/>), so
     /// a reader holding only the original table would have to repeat that matching to learn which row
     /// went to which sample. Here every row is already a sample, keyed the way the matrices are.</para>
-    /// <para>Only the joined columns the analysis used (<see cref="SampleMetadataColumns"/>). A joined
-    /// table is often clinical - dates of birth, record numbers - and this file sits in the output
-    /// directory that <c>prism publish</c> uploads, where until now that table never went. The columns a
-    /// contrast, covariate, subject, restriction or marker grouping read are what a reader needs to
-    /// check the result; the rest stay on the machine that holds the table. The run's own columns are
-    /// all here: they are in the output directory already.</para>
+    /// <para>Every column, not only those the contrast read: the metadata is the same wherever the
+    /// analysis is read, so a column the pane offered for grouping is in the output too.</para>
     /// <para>Written for every report, with or without a joined table, so a reader always finds the
     /// analysis's samples in one place; without one it is the run's table restricted to the samples in
     /// the matrix.</para>
     /// </remarks>
-    private static void WriteSampleMetadata(
-        string path, DifferentialDataset ds, QuantConfig quant, QuantReportInputs inputs)
+    private static void WriteSampleMetadata(string path, DifferentialDataset ds)
     {
-        var columns = SampleMetadataColumns(ds, quant, inputs);
+        var columns = ds.MetadataColumns;
         var values = columns.Select(ds.MetadataValues).ToArray();
         using var w = new StreamWriter(path);
         w.WriteLine(string.Join(",", new[] { "sample_id" }.Concat(columns).Select(Csv)));
@@ -408,44 +403,6 @@ public static class QuantReport
     // everywhere (DifferentialDataset, the tool), so a quoted newline would still split the row.
     private static string OneLine(string? value) =>
         (value ?? string.Empty).Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
-
-    /// <summary>
-    /// The metadata columns <c>quant/sample_metadata.csv</c> carries, in the dataset's order: every
-    /// column of the run's own table, and of the joined ones (<see cref="DifferentialDataset.JoinedColumns"/>)
-    /// only those the analysis read - the grouping column, the trend axis's column, each restriction's
-    /// column, the subject, each covariate, and each marker panel's grouping column.
-    /// </summary>
-    public static IReadOnlyList<string> SampleMetadataColumns(
-        DifferentialDataset ds, QuantConfig quant, QuantReportInputs inputs)
-    {
-        var used = new HashSet<string>(StringComparer.Ordinal);
-        void Use(string? column)
-        {
-            if (!string.IsNullOrEmpty(column))
-                used.Add(column!);
-        }
-
-        Use(quant.Contrast.GroupBy);
-        Use(inputs.GroupBy);
-        // A trend is recorded by its axis LABEL, which can name one reading of a text column
-        // ("Visit (Week)"); the column is what holds the values.
-        if (quant.Contrast.TrendOver is { } trend)
-            Use(TrendAxis.Find(trend, ds.MetadataColumns, ds.MetadataValues)?.Column ?? trend);
-        foreach (var r in quant.Contrast.RestrictTo ?? Array.Empty<QuantRestriction>())
-            Use(r.Column);
-        foreach (var r in inputs.Restrictions)
-            Use(r.Column);
-        Use(quant.Subject);
-        // By the covariate's own name, the metadata column: quant.Covariates lists DESIGN columns, which
-        // for a categorical covariate are its levels' indicators rather than the column itself.
-        foreach (var c in inputs.Options.Covariates ?? Array.Empty<Covariate>())
-            Use(c.Name);
-        foreach (var m in inputs.Markers ?? Array.Empty<MarkerReportSection>())
-            Use(m.GroupColumn);
-
-        var joined = new HashSet<string>(ds.JoinedColumns, StringComparer.Ordinal);
-        return ds.MetadataColumns.Where(c => !joined.Contains(c) || used.Contains(c)).ToList();
-    }
 
     /// <summary>
     /// The files in <c>quant/</c> that a report rewrites and that a person opens elsewhere - Excel, for
@@ -480,7 +437,7 @@ public static class QuantReport
             + (held.Count == 1 ? "it" : "them") + ", then make the report again. Nothing was written.");
     }
 
-    private static void WriteCompanionCsvs(string quantDir, QuantConfig quant, QuantReportInputs inputs)
+    private static void WriteCompanionCsvs(string quantDir, QuantReportInputs inputs)
     {
         // The same writer as `prism differential`, so this is the same file - header lines, the
         // gene/protein/accession columns and the number format included.
@@ -488,7 +445,7 @@ public static class QuantReport
             inputs.Dataset, inputs.Options, inputs.Rule, inputs.GroupBy, inputs.ALabel, inputs.BLabel,
             inputs.EffectName, inputs.Restrictions);
 
-        WriteSampleMetadata(Path.Combine(quantDir, SampleMetadataFileName), inputs.Dataset, quant, inputs);
+        WriteSampleMetadata(Path.Combine(quantDir, SampleMetadataFileName), inputs.Dataset);
 
         if (inputs.Detection is { Rows.Count: > 0 } det)
             WriteDetectionCsv(Path.Combine(quantDir, "detection.csv"), det);
