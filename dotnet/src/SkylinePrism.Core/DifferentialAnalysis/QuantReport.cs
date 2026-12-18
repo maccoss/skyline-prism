@@ -7,6 +7,7 @@ using System.Text;
 using SkylinePrism.Core.Config;
 using SkylinePrism.Core.DifferentialAnalysis.Detection;
 using SkylinePrism.Core.DifferentialAnalysis.Enrichment;
+using SkylinePrism.Core.IO;
 using SkylinePrism.Core.Pipeline;
 using SkylinePrism.Core.Qc;
 using SkylinePrism.Core.Visualization;
@@ -100,6 +101,7 @@ public static class QuantReport
     {
         var quantDir = Path.Combine(outputDir, "quant");
         Directory.CreateDirectory(quantDir);
+        RefuseIfHeldOpen(quantDir);
 
         // The PRISM rendering this report is the one that ran the analysis (the pane, the CLI and the
         // report all call this right after running it). The run's parameters.json names the PRISM that
@@ -320,7 +322,8 @@ public static class QuantReport
         Kv(sb, "Contrast", quant.Contrast.Describe());
         Kv(sb, "Level", quant.Level);
         if (quant.AdditionalMetadataCsvs is { Count: > 0 })
-            Kv(sb, "Additional metadata", string.Join("; ", quant.AdditionalMetadataCsvs));
+            Kv(sb, "Additional metadata", string.Join("; ", quant.AdditionalMetadataCsvs)
+                + $" (joined to the samples; the result is in quant/{SampleMetadataFileName})");
         // The same words the CLI prints and differential.csv's "# method:" line records, naming the
         // prior that actually RAN - which is the thing a reader comparing two results needs.
         Kv(sb, "Method", options.Describe(res.VariancePrior));
@@ -358,6 +361,82 @@ public static class QuantReport
 
     // -------- companion CSVs --------
 
+    /// <summary>
+    /// The per-sample table the analysis ran on, written beside the report: <c>quant/sample_metadata.csv</c>.
+    /// </summary>
+    public const string SampleMetadataFileName = "sample_metadata.csv";
+
+    /// <summary>
+    /// Write the samples in the matrix - <c>sample_id</c>, then every metadata column the dataset
+    /// carried, the run's own and any joined from an additional metadata CSV - in the run's
+    /// <c>sample_metadata.csv</c> layout.
+    /// </summary>
+    /// <remarks>
+    /// <para>Without it a contrast grouped on a joined column (<c>--additional-metadata</c>, or the tool's
+    /// Additional metadata input) could not be read back from the output directory at all: the run's own
+    /// <c>sample_metadata.csv</c> is deliberately never rewritten by a quant analysis, and
+    /// <c>quant_parameters</c> records only the joined file's PATH - one that usually exists only on the
+    /// machine that ran it. Uploaded or handed on, the output named a grouping column nothing in it
+    /// defined.</para>
+    /// <para>The JOINED result, not a copy of the file that was joined: the join matches samples by value
+    /// (tokens of the sample name, then substrings - <see cref="DifferentialDataset.AttachClinical"/>), so
+    /// a reader holding only the original table would have to repeat that matching to learn which row
+    /// went to which sample. Here every row is already a sample, keyed the way the matrices are.</para>
+    /// <para>Every column, not only those the contrast read: the metadata is the same wherever the
+    /// analysis is read, so a column the pane offered for grouping is in the output too.</para>
+    /// <para>Written for every report, with or without a joined table, so a reader always finds the
+    /// analysis's samples in one place; without one it is the run's table restricted to the samples in
+    /// the matrix.</para>
+    /// </remarks>
+    private static void WriteSampleMetadata(string path, DifferentialDataset ds)
+    {
+        var columns = ds.MetadataColumns;
+        var values = columns.Select(ds.MetadataValues).ToArray();
+        using var w = new StreamWriter(path);
+        w.WriteLine(string.Join(",", new[] { "sample_id" }.Concat(columns).Select(Csv)));
+        for (var j = 0; j < ds.SampleIds.Length; j++)
+            w.WriteLine(string.Join(",",
+                new[] { Csv(ds.SampleIds[j]) }.Concat(values.Select(v => Csv(OneLine(v[j]))))));
+    }
+
+    // A line break inside a value becomes a space: sample_metadata.csv is read a LINE at a time
+    // everywhere (DifferentialDataset, the tool), so a quoted newline would still split the row.
+    private static string OneLine(string? value) =>
+        (value ?? string.Empty).Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+
+    /// <summary>
+    /// The files in <c>quant/</c> that a report rewrites and that a person opens elsewhere - Excel, for
+    /// the tables - so a report can stop before writing anything rather than fail half-way.
+    /// </summary>
+    private static readonly string[] UserOpenedOutputs =
+    {
+        "quant_parameters.yaml", "quant_parameters.json", "differential.csv", "differential_values.csv",
+        SampleMetadataFileName, "detection.csv", "enrichment_terms.csv", "quant_report.html",
+    };
+
+    /// <summary>
+    /// Refuse, before writing anything, when another program has a file open that this report rewrites.
+    /// </summary>
+    /// <remarks>
+    /// Windows does not allow writing a file Excel has open, and <c>quant/sample_metadata.csv</c> is
+    /// one people open. Found by the write instead, the report failed part-way, with some files new and
+    /// some from the previous report, and a bare sharing violation to explain it. The run asks the same
+    /// question before it starts (<see cref="Pipeline.PrismPipeline.UserOpenedOutputs"/>).
+    /// </remarks>
+    private static void RefuseIfHeldOpen(string quantDir)
+    {
+        var names = UserOpenedOutputs.Concat(
+            Directory.EnumerateFiles(quantDir, "markers_*.csv").Select(Path.GetFileName).OfType<string>());
+        var held = SharedFile.HeldOpen(quantDir, names);
+        if (held.Count == 0)
+            return;
+        throw new IOException(
+            $"{string.Join(", ", held)} in {quantDir} {(held.Count == 1 ? "is" : "are")} open in another program - "
+            + "usually Excel. The quant report rewrites " + (held.Count == 1 ? "it" : "them")
+            + ", and Windows does not allow writing a file another program has open. Close "
+            + (held.Count == 1 ? "it" : "them") + ", then make the report again. Nothing was written.");
+    }
+
     private static void WriteCompanionCsvs(string quantDir, QuantReportInputs inputs)
     {
         // The same writer as `prism differential`, so this is the same file - header lines, the
@@ -365,6 +444,8 @@ public static class QuantReport
         DifferentialCsv.Write(Path.Combine(quantDir, "differential.csv"), inputs.Differential,
             inputs.Dataset, inputs.Options, inputs.Rule, inputs.GroupBy, inputs.ALabel, inputs.BLabel,
             inputs.EffectName, inputs.Restrictions);
+
+        WriteSampleMetadata(Path.Combine(quantDir, SampleMetadataFileName), inputs.Dataset);
 
         if (inputs.Detection is { Rows.Count: > 0 } det)
             WriteDetectionCsv(Path.Combine(quantDir, "detection.csv"), det);

@@ -18,6 +18,14 @@ as the GitHub Release description and fails if it is missing.
   Skyline stores no values for one, and the run log names it. The Skyline tool was never affected:
   it builds the report for each document.
 
+- **Every quant report writes `quant/sample_metadata.csv`**: every sample in the matrix, with the
+  run's metadata columns and every column joined from an additional metadata CSV. A contrast grouped
+  on a joined column (`--additional-metadata`, or the tool's Additional metadata input) used to name a
+  column that nothing in the output directory defined - `quant_parameters` recorded only the joined
+  file's path, usually on the machine that ran it - so an output uploaded to Panorama could not be
+  read back. The file holds the result of the join, which matches samples by value, so a reader needs
+  no matching of its own. The run's own `sample_metadata.csv` is still never rewritten.
+
 ## Bug Fixes
 
 - **A `-m` file that does not exist now stops `prism run`, before the merge.** It was skipped without
@@ -25,6 +33,9 @@ as the GitHub Release description and fails if it is missing.
   could cost a plate its references and QCs, and ComBat its anchors, with nothing in the log.
 - **A line break inside a replicate annotation no longer splits its row of `sample_metadata.csv`.** It
   is written as a space; every reader of the file reads it a line at a time.
+- **A quant report no longer fails part-way when one of its files is open in Excel.** It now checks
+  first, names the open file, and writes nothing; before, it stopped at the first file it could not
+  write, with some files from the new report and some from the previous one.
 
 ## Performance
 

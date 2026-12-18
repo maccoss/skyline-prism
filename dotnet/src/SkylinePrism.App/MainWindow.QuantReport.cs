@@ -81,6 +81,14 @@ public partial class MainWindow
                 // Opening the browser is best-effort; the file is written regardless.
             }
         }
+        catch (IOException ex)
+        {
+            // A file the report rewrites is open elsewhere (QuantReport refuses before writing and names
+            // it), or a write failed. Say so where the user is looking: left to the handler, the message
+            // went only to the Log tab and this line stayed on "Generating quant report...".
+            App.WriteLog($"Quant report failed: {ex}");
+            DiffStatusText.Text = "Quant report not written: " + ex.Message;
+        }
         finally
         {
             QuantReportButton.IsEnabled = true;

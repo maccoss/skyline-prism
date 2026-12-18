@@ -621,6 +621,12 @@ than once; the tables are joined in the order given. It was called `--clinical` 
 dotnet-v26.30.0, and that name still works - every quant report written before then records its
 command with it - but prints a deprecation warning.
 
+With `--report`, the joined columns are written into the output directory:
+`quant/sample_metadata.csv` holds every sample in the matrix with the run's metadata columns and every
+joined column, so the grouping and covariates a report names can be read back from the output alone -
+for instance once it has been uploaded to Panorama. The run's own `sample_metadata.csv` is left as it
+was.
+
 Annotations that live in the Skyline document need no separate table at all: give `prism run -m` the document
 (see [Output Files](output_files.md#sample_metadatacsv)) and they are in `sample_metadata.csv` from the
 start.
