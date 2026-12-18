@@ -15,6 +15,15 @@ defaults:
     working-directory: dotnet
 
 jobs:
+  # Every job carries a timeout-minutes, a few times its usual length. Without one a hung test holds
+  # its runner for GitHub's six-hour default: on 2026-12-18 the windows-pack job sat in its Test step
+  # for 2h18m, its WPF window tests stuck, until it was cancelled by hand.
+  #
+  # The test steps also pass --blame-hang-timeout, which bounds each TEST rather than the job: a test
+  # that runs past it is named in the log, a dump of the test host is taken, and the step fails. The
+  # longest single test measures under a minute, so 5 minutes is not tight. The dump is uploaded as
+  # the test-hang-* artifact when the step fails - that dump is the stack of whatever hung.
+
   # The shared algorithm/IO/QC layer and the CLI are plain net10.0 and must build + pass
   # the full parity suite on Linux, macOS, and Windows.
   cli-crossplat:
@@ -24,6 +33,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -59,7 +69,19 @@ jobs:
         run: dotnet build SkylinePrism.CrossPlatform.slnf --no-restore --configuration Debug
 
       - name: Test
-        run: dotnet test SkylinePrism.CrossPlatform.slnf --no-build --configuration Debug --logger "console;verbosity=normal"
+        timeout-minutes: 15
+        run: >
+          dotnet test SkylinePrism.CrossPlatform.slnf --no-build --configuration Debug
+          --logger "console;verbosity=normal"
+          --blame-hang-timeout 5m --blame-hang-dump-type mini --results-directory TestResults
+
+      - name: Upload hang dump
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-hang-${{ matrix.os }}
+          path: dotnet/TestResults
+          if-no-files-found: ignore
 
   # Coverage gate for the Core + CLI layer. Runs on Linux only (coverage is platform-independent)
   # and fails the build if line OR branch coverage falls below the floor - a regression guard, not a
@@ -86,6 +108,7 @@ jobs:
   cli-reader:
     name: CLI carries the instrument-file reader (all release targets)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: dotnet
@@ -144,6 +167,7 @@ jobs:
   coverage:
     name: Coverage gate (Core + CLI)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -184,6 +208,7 @@ jobs:
   windows-pack:
     name: Full solution + tool zip (windows)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -196,7 +221,19 @@ jobs:
         run: dotnet build SkylinePrism.sln --configuration Debug
 
       - name: Test
-        run: dotnet test SkylinePrism.sln --no-build --configuration Debug --logger "console;verbosity=normal"
+        timeout-minutes: 15
+        run: >
+          dotnet test SkylinePrism.sln --no-build --configuration Debug
+          --logger "console;verbosity=normal"
+          --blame-hang-timeout 5m --blame-hang-dump-type mini --results-directory TestResults
+
+      - name: Upload hang dump
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-hang-windows-pack
+          path: dotnet/TestResults
+          if-no-files-found: ignore
 
       - name: Build (Release)
         run: dotnet build SkylinePrism.sln --configuration Release
