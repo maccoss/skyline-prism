@@ -615,8 +615,14 @@ prism differential -d output/ --additional-metadata clinical.csv --group-by Diag
     --adjust-for Age,Sex
 ```
 
-A table that matches fewer than half the samples is refused rather than silently ignored, since the
-command almost certainly depends on one of its columns. `--additional-metadata` can be given more
+A table may list only the samples a contrast needs. A sample with no row gets no value in any of
+the table's columns, so a contrast on one leaves it out of both arms, and the join reports how many
+samples matched and names the ones that did not. A sample is matched to a row by an exact name or
+token first; failing that, by a substring, but only when the substring points to a single row -
+replicate names from one acquisition share their leading tokens, and a token found in every row
+identifies no sample. A table whose best key column matches neither half the samples nor half of its
+own rows is refused rather than silently ignored, since the command almost certainly depends on one
+of its columns. `--additional-metadata` can be given more
 than once; the tables are joined in the order given. It was called `--clinical` up to
 dotnet-v26.30.0, and that name still works - every quant report written before then records its
 command with it - but prints a deprecation warning.

@@ -1664,7 +1664,7 @@ public partial class MainWindow
             PopulateDiffGroupValues();
             DiffStatusText.Text =
                 $"Attached {result.AddedColumns.Count} metadata column(s) via key '{result.KeyColumn}' " +
-                $"(matched {result.MatchRate:P0} of samples): {string.Join(", ", result.AddedColumns)}.";
+                $"({result.Describe()}): {string.Join(", ", result.AddedColumns)}.";
         }
         catch (Exception ex)
         {

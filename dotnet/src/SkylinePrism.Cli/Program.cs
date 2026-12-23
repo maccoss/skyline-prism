@@ -440,10 +440,10 @@ public static partial class Program
             if (joined.KeyColumn is null || joined.AddedColumns.Count == 0)
                 throw new ArgumentException(
                     $"--additional-metadata: no column of {Path.GetFileName(path)} matched the samples "
-                    + $"(best match {rate}); the key column needs to hold the replicate names for at least "
-                    + "half the samples.");
+                    + $"(best match {rate}); the key column needs to hold the replicate names of at least "
+                    + "half the samples, or at least half of its own rows must name a sample.");
             Console.WriteLine($"Additional metadata: joined {Path.GetFileName(path)} on '{joined.KeyColumn}' "
-                + $"({rate} of samples matched), added {string.Join(", ", joined.AddedColumns)}");
+                + $"({joined.Describe()}), added {string.Join(", ", joined.AddedColumns)}");
         }
     }
 
