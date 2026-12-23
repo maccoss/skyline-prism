@@ -198,6 +198,155 @@ public class DifferentialDatasetTests
         Assert.Equal(new[] { "R2__@__X" }, aligned.Select(a => a.Col)); // R1 ambiguous, dropped
     }
 
+    /// <summary>
+    /// Regression: a clinical CSV that lists only SOME samples must leave the rest without a value.
+    /// Every mini replicate is named "IRType-Plasma-...", so a token shared by all of them ("IRTYPE")
+    /// is a substring of every clinical key. The substring fallback used to take the FIRST clinical
+    /// row containing it, which handed every unlisted sample row one's group - on a real cohort that
+    /// put 50 pools, blanks and other diagnoses into the ALS arm ("ALS 68 vs HC 7" instead of
+    /// "ALS 18 vs HC 7") while reporting 100% of samples matched.
+    /// </summary>
+    [Fact]
+    public void AttachClinical_PartialTable_LeavesUnlistedSamplesWithoutAGroup()
+    {
+        var d = DifferentialDataset.Load(MiniOutput, FeatureLevel.Protein);
+        var names = d.MetadataValues("sample");
+        var listed = names.Distinct().Take(20).Select((n, i) => (Name: n!, Group: i % 2 == 0 ? "ALS" : "HC"))
+            .ToList();
+        var groupOf = listed.ToDictionary(l => l.Name, l => l.Group);
+
+        var path = Path.Combine(Path.GetTempPath(), $"prism-clin-{Guid.NewGuid():N}.csv");
+        try
+        {
+            File.WriteAllLines(path, new[] { "Replicate,condition" }
+                .Concat(listed.Select(l => $"{l.Name},{l.Group}")));
+
+            var result = d.AttachClinical(path);
+
+            Assert.Equal("Replicate", result.KeyColumn);
+            var condition = d.MetadataValues("condition");
+            for (var i = 0; i < names.Length; i++)
+                Assert.Equal(groupOf.TryGetValue(names[i]!, out var g) ? g : null, condition[i]);
+
+            // The match rate is the true one, and the unmatched samples are named and counted.
+            var matched = names.Count(n => groupOf.ContainsKey(n!));
+            Assert.True(matched < names.Length / 2, "premise: the table covers well under half the samples");
+            Assert.Equal(names.Length, result.SampleCount);
+            Assert.Equal(matched, result.MatchedSamples);
+            Assert.Equal(matched / (double)names.Length, result.MatchRate, 12);
+            Assert.Equal(names.Length - matched, result.UnmatchedSamples.Count);
+            Assert.Equal((20, 20), (result.ClinicalRowsMatched, result.ClinicalRowCount));
+            Assert.Contains($"matched {matched} of {names.Length} samples", result.Describe(),
+                StringComparison.Ordinal);
+
+            // And the contrast built on it holds exactly the listed samples, split as listed.
+            var arms = ContrastArms.Resolve(condition, new[] { "HC" }, new[] { "ALS" });
+            Assert.True(arms.Ok, arms.Error);
+            Assert.Equal(names.Count(n => groupOf.TryGetValue(n!, out var g) && g == "HC"), arms.A.Count);
+            Assert.Equal(names.Count(n => groupOf.TryGetValue(n!, out var g) && g == "ALS"), arms.B.Count);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// The same failure on replicate names shaped like the ones it was found on (the project name is
+    /// replaced): every name shares "2026" and "STUDYX", which every listed key also contains. Only
+    /// the listed samples may match.
+    /// </summary>
+    [Fact]
+    public void InferClinicalKey_SharedNameTokens_DoNotMatchUnlistedSamples()
+    {
+        var samples = new[]
+        {
+            "2026-07-StudyX-PAC-A1-HC_POOL-G_A5-059",
+            "2026-07-StudyX-PAC-A2-ALS-G_A1-055",
+            "2026-07-StudyX-PAC-A3-ALS-B_A5-005",
+            "2026-07-StudyX-PAC-A5-PD-B_C2-017",
+            "2026-07-StudyX-PAC-A6-HC-G_B3-031",
+            "2026-07-StudyX-PAC-A7-Blank-G_H12-090",
+        };
+        var header = new[] { "Replicate", "condition" };
+        var rows = new[]
+        {
+            new[] { samples[1], "ALS" },
+            new[] { samples[2], "ALS" },
+            new[] { samples[4], "HC" },
+        };
+
+        var match = DifferentialDataset.InferClinicalKey(header, rows, samples);
+
+        Assert.Equal(0, match.KeyIndex);
+        Assert.Equal(new[] { (1, 0), (2, 1), (4, 2) },
+            match.Map.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)));
+        Assert.Equal(3 / 6.0, match.Rate, 12);
+        Assert.Equal(1.0, match.RowCoverage, 12);
+    }
+
+    /// <summary>
+    /// Row coverage counts ROWS. A diagnosis column whose two levels appear as tokens in the names
+    /// matches 3 of 8 samples through just two rows; over distinct values that is "2 of 2" and would
+    /// have passed the row-coverage gate, giving every ALS sample the first ALS row's age.
+    /// </summary>
+    [Fact]
+    public void InferClinicalKey_LowCardinalityColumn_DoesNotPassOnRowCoverage()
+    {
+        var samples = new[]
+        {
+            "2026-07-StudyX-PAC-A2-ALS-G_A1-055",
+            "2026-07-StudyX-PAC-A3-ALS-B_A5-005",
+            "2026-07-StudyX-PAC-A6-HC-G_B3-031",
+            "2026-07-StudyX-PAC-A1-POOL-G_A5-059",
+            "2026-07-StudyX-PAC-A5-PD-B_C2-017",
+            "2026-07-StudyX-PAC-A7-Blank-G_H12-090",
+            "2026-07-StudyX-PAC-A8-POOL-G_H1-091",
+            "2026-07-StudyX-PAC-A9-Blank-G_H2-092",
+        };
+        // The subject ids appear nowhere in the replicate names, so only "condition" matches.
+        var header = new[] { "SubjectID", "condition", "Age" };
+        var rows = new[]
+        {
+            new[] { "P001", "ALS", "61" }, new[] { "P002", "ALS", "62" }, new[] { "P003", "HC", "63" },
+            new[] { "P004", "ALS", "64" }, new[] { "P005", "HC", "65" }, new[] { "P006", "ALS", "66" },
+        };
+
+        var match = DifferentialDataset.InferClinicalKey(header, rows, samples);
+
+        Assert.Equal(1, match.KeyIndex);
+        Assert.Equal(6, match.RowCount);
+        Assert.Equal(2 / 6.0, match.RowCoverage, 12);
+        Assert.True(match.Rate < 0.5 && match.RowCoverage < 0.5, "neither gate may pass a diagnosis column");
+    }
+
+    /// <summary>
+    /// The substring fallback still does its job when it singles out one row - a key written inside
+    /// the replicate name, or a name token found inside a longer key - and refuses when it does not.
+    /// </summary>
+    [Fact]
+    public void InferClinicalKey_SubstringFallback_AcceptsOnlyAUniqueRow()
+    {
+        var header = new[] { "Subject" };
+        var rows = new[]
+        {
+            new[] { "S0101" },
+            new[] { "S0102-CSF" },
+            new[] { "S0103-CSF" },
+        };
+        var samples = new[]
+        {
+            "Plate1_S0101_rep1", // value inside the name
+            "Plate1_S0102_rep1", // token inside one value
+            "Plate1_S010_rep1",  // token "S010" is inside all three values: ambiguous
+        };
+
+        var match = DifferentialDataset.InferClinicalKey(header, rows, samples);
+
+        Assert.Equal(new[] { (0, 0), (1, 1) },
+            match.Map.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)));
+    }
+
     [Fact]
     public void AttachClinical_NoMatch_AddsNothing()
     {

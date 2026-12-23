@@ -69,8 +69,58 @@ public sealed record FeatureIdentity(
 }
 
 /// <summary>Outcome of joining a clinical metadata CSV to a dataset.</summary>
+/// <param name="KeyColumn">The clinical column the samples were joined on, or null when none qualified.</param>
+/// <param name="MatchRate">Fraction of the dataset's samples that found a clinical row.</param>
+/// <param name="ClinicalColumnCount">Clinical columns other than the key.</param>
+/// <param name="AddedColumns">Metadata columns added, as named in <see cref="DifferentialDataset.MetadataColumns"/>.</param>
 public sealed record ClinicalAttachResult(
-    string? KeyColumn, double MatchRate, int ClinicalColumnCount, IReadOnlyList<string> AddedColumns);
+    string? KeyColumn, double MatchRate, int ClinicalColumnCount, IReadOnlyList<string> AddedColumns)
+{
+    /// <summary>Samples in the dataset.</summary>
+    public int SampleCount { get; init; }
+
+    /// <summary>Samples that found a clinical row. The rest get no value in any added column.</summary>
+    public int MatchedSamples { get; init; }
+
+    /// <summary>
+    /// Names of the samples that found no clinical row, in matrix order. Ordinary for a table that
+    /// lists only the samples of interest; they carry null in every added column, so a contrast on
+    /// one of those columns leaves them out of both arms.
+    /// </summary>
+    public IReadOnlyList<string> UnmatchedSamples { get; init; } = Array.Empty<string>();
+
+    /// <summary>Rows of the table with a non-blank key - the rows a sample could match.</summary>
+    public int ClinicalRowCount { get; init; }
+
+    /// <summary>Clinical rows that at least one sample matched.</summary>
+    public int ClinicalRowsMatched { get; init; }
+
+    /// <summary>
+    /// The match in one line - true counts, and the unmatched samples by name - for the CLI and the
+    /// Differential pane alike, so the two cannot report the same join differently.
+    /// </summary>
+    public string Describe()
+    {
+        var line = $"matched {MatchedSamples} of {SampleCount} samples"
+                   + $" ({ClinicalRowsMatched} of {ClinicalRowCount} rows of the table)";
+        if (UnmatchedSamples.Count > 0)
+            line += $"; {UnmatchedSamples.Count} sample(s) have no row in the table and get no value, so a "
+                    + $"contrast on one of its columns leaves them out ({NamePreview.Of(UnmatchedSamples, 3)})";
+        return line;
+    }
+}
+
+/// <summary>
+/// The clinical column chosen as the join key and how each sample maps to it; see
+/// <see cref="DifferentialDataset.InferClinicalKey"/>.
+/// </summary>
+/// <param name="KeyIndex">Index of the key column in the header, or -1 when no column matched anything.</param>
+/// <param name="Rate">Fraction of the samples that matched a row.</param>
+/// <param name="RowCoverage">Fraction of the rows with a non-blank key that some sample matched.</param>
+/// <param name="RowCount">Rows with a non-blank key.</param>
+/// <param name="Map">Sample index to clinical row index, for the matched samples only.</param>
+internal sealed record ClinicalKeyMatch(
+    int KeyIndex, double Rate, double RowCoverage, int RowCount, IReadOnlyDictionary<int, int> Map);
 
 /// <summary>
 /// A loaded PRISM output ready for differential analysis, ported from the explorer's
@@ -275,17 +325,25 @@ public sealed class DifferentialDataset
     /// values best match the sample names, preferring near one-to-one columns so a low-cardinality
     /// column cannot win by coincidence. Every other clinical column is added to
     /// <see cref="MetadataColumns"/> (suffixed <c>_clin</c> on a name clash), aligned to
-    /// <see cref="SampleIds"/>, so it becomes available for grouping and covariates. Returns null key
-    /// column (and adds nothing) when nothing matches at least half the samples.
+    /// <see cref="SampleIds"/>, so it becomes available for grouping and covariates. A sample with no
+    /// clinical row gets null in every added column. Returns null key column (and adds nothing) when
+    /// the best column covers neither half the samples nor half its own rows.
     /// </summary>
+    /// <remarks>
+    /// A table listing only the samples of interest is an ordinary input - 25 diagnosed subjects out of
+    /// 75 injections, with the pools and blanks left out - so the join is accepted when the key column
+    /// identifies most of ITS rows, not only when it covers most of the samples. What it must never do
+    /// is give an unlisted sample a listed one's values; see <see cref="InferClinicalKey"/>.
+    /// </remarks>
     public ClinicalAttachResult AttachClinical(string clinicalCsvPath)
     {
         if (!File.Exists(clinicalCsvPath))
             throw new FileNotFoundException($"Clinical CSV not found: {clinicalCsvPath}", clinicalCsvPath);
 
+        var n = SampleIds.Length;
         var lines = SharedFile.ReadAllLines(clinicalCsvPath);
         if (lines.Length < 2)
-            return new ClinicalAttachResult(null, 0.0, 0, Array.Empty<string>());
+            return new ClinicalAttachResult(null, 0.0, 0, Array.Empty<string>()) { SampleCount = n };
 
         var header = CsvLine.Split(lines[0]);
         var rows = new List<string[]>(lines.Length - 1);
@@ -293,42 +351,17 @@ public sealed class DifferentialDataset
             if (!string.IsNullOrEmpty(lines[r]))
                 rows.Add(CsvLine.Split(lines[r]));
 
-        var n = SampleIds.Length;
         var names = _metaByColumn.TryGetValue("sample", out var s) ? s : null;
-        var sampleTok = new List<string>[n];
-        var nameUp = new string[n];
+        var sampleNames = new string[n];
         for (var i = 0; i < n; i++)
-        {
-            var nm = names?[i] ?? SampleIds[i];
-            sampleTok[i] = SampleKeys(nm);
-            nameUp[i] = nm.Trim().ToUpperInvariant();
-        }
+            sampleNames[i] = names?[i] ?? SampleIds[i];
 
-        string? bestCol = null;
-        double bestRate = 0;
-        Dictionary<int, int>? bestMap = null;
-        var bestScore = -1.0;
-        for (var c = 0; c < header.Length; c++)
-        {
-            var mapping = MatchClinicalColumn(rows, c, sampleTok, nameUp, n);
-            if (mapping.Count == 0)
-                continue;
-            var rate = mapping.Count / (double)n;
-            var oneToOne = mapping.Values.Distinct().Count() / (double)mapping.Count;
-            var score = rate * oneToOne;
-            if (score > bestScore)
-            {
-                bestScore = score;
-                bestCol = header[c];
-                bestRate = rate;
-                bestMap = mapping;
-            }
-        }
+        var match = InferClinicalKey(header, rows, sampleNames);
+        if (match.KeyIndex < 0 || (match.Rate < MinClinicalCoverage && match.RowCoverage < MinClinicalCoverage))
+            return new ClinicalAttachResult(null, match.Rate, 0, Array.Empty<string>()) { SampleCount = n };
 
-        if (bestCol is null || bestMap is null || bestRate < 0.5)
-            return new ClinicalAttachResult(null, bestRate, 0, Array.Empty<string>());
-
-        var keyIdx = Array.IndexOf(header, bestCol);
+        var keyIdx = match.KeyIndex;
+        var bestMap = match.Map;
         var added = new List<string>();
         for (var c = 0; c < header.Length; c++)
         {
@@ -351,7 +384,66 @@ public sealed class DifferentialDataset
 
         if (added.Count > 0)
             _attachedClinical.Add(Path.GetFullPath(clinicalCsvPath));
-        return new ClinicalAttachResult(bestCol, bestRate, header.Length - 1, added);
+        var unmatched = Enumerable.Range(0, n).Where(i => !bestMap.ContainsKey(i))
+            .Select(i => sampleNames[i]).ToList();
+        return new ClinicalAttachResult(header[keyIdx], match.Rate, header.Length - 1, added)
+        {
+            SampleCount = n,
+            MatchedSamples = bestMap.Count,
+            UnmatchedSamples = unmatched,
+            ClinicalRowCount = match.RowCount,
+            ClinicalRowsMatched = bestMap.Values.Distinct().Count(),
+        };
+    }
+
+    /// <summary>
+    /// The least a key column must cover - of the samples, or of its own rows - to be joined on.
+    /// </summary>
+    private const double MinClinicalCoverage = 0.5;
+
+    /// <summary>
+    /// Choose the clinical column whose values best identify the samples - the explorer's
+    /// <c>infer_clinical_key</c>. Each column is matched by <see cref="MatchClinicalColumn"/> and
+    /// scored by the fraction of samples matched times the fraction of matches that went to distinct
+    /// rows, so a low-cardinality column such as a diagnosis cannot win by coincidence. Returns the
+    /// best column whatever its coverage; whether that is enough is the caller's call.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ClinicalKeyMatch.RowCoverage"/> is over ROWS, not distinct values, on purpose. Over
+    /// distinct values a two-level column (ALS / HC) whose levels appear as tokens in the replicate
+    /// names covers "2 of 2" and would pass the row-coverage gate, handing every ALS sample the first
+    /// ALS row's age and sex. Over rows it covers 2 of 25 and is refused.
+    /// </remarks>
+    internal static ClinicalKeyMatch InferClinicalKey(
+        IReadOnlyList<string> header, IReadOnlyList<string[]> rows, IReadOnlyList<string> sampleNames)
+    {
+        var n = sampleNames.Count;
+        var sampleTok = new List<string>[n];
+        var nameUp = new string[n];
+        for (var i = 0; i < n; i++)
+        {
+            sampleTok[i] = SampleKeys(sampleNames[i]);
+            nameUp[i] = (sampleNames[i] ?? string.Empty).Trim().ToUpperInvariant();
+        }
+
+        var best = new ClinicalKeyMatch(-1, 0.0, 0.0, 0, new Dictionary<int, int>());
+        var bestScore = -1.0;
+        for (var c = 0; c < header.Count; c++)
+        {
+            var mapping = MatchClinicalColumn(rows, c, sampleTok, nameUp, n, out var keyedRows);
+            if (mapping.Count == 0)
+                continue;
+            var rate = mapping.Count / (double)n;
+            var distinctRows = mapping.Values.Distinct().Count();
+            var score = rate * (distinctRows / (double)mapping.Count);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = new ClinicalKeyMatch(c, rate, distinctRows / (double)keyedRows, keyedRows, mapping);
+            }
+        }
+
+        return best;
     }
 
     /// <summary>Candidate identifier tokens for a sample name (full name, trailing token, then every
@@ -378,10 +470,13 @@ public sealed class DifferentialDataset
     }
 
     /// <summary>Map sample index to clinical row index for one column by exact token then substring
-    /// match - the explorer's <c>_match_clinical_column</c>.</summary>
-    private static Dictionary<int, int> MatchClinicalColumn(List<string[]> rows, int colIdx,
-        List<string>[] sampleTok, string[] nameUp, int n)
+    /// match - the explorer's <c>_match_clinical_column</c>. A sample that matches no row is absent
+    /// from the map. <paramref name="keyedRows"/> is the number of rows with a non-blank value in
+    /// the column.</summary>
+    private static Dictionary<int, int> MatchClinicalColumn(IReadOnlyList<string[]> rows, int colIdx,
+        List<string>[] sampleTok, string[] nameUp, int n, out int keyedRows)
     {
+        keyedRows = 0;
         var valToRow = new Dictionary<string, int>(StringComparer.Ordinal);
         var longVals = new List<(string Val, int Row)>();
         for (var r = 0; r < rows.Count; r++)
@@ -392,7 +487,10 @@ public sealed class DifferentialDataset
             if (string.IsNullOrEmpty(raw))
                 continue;
             var key = raw.Trim().ToUpperInvariant();
-            if (key.Length == 0 || valToRow.ContainsKey(key))
+            if (key.Length == 0)
+                continue;
+            keyedRows++;
+            if (valToRow.ContainsKey(key))
                 continue;
             valToRow[key] = r;
             if (key.Length >= 3)
@@ -411,29 +509,59 @@ public sealed class DifferentialDataset
                 }
 
             if (hit < 0)
-            {
-                var up = nameUp[i];
-                foreach (var k in sampleTok[i])
-                {
-                    if (k.Length < 4)
-                        continue;
-                    foreach (var (val, r) in longVals)
-                        if (val.Contains(k, StringComparison.Ordinal) || up.Contains(val, StringComparison.Ordinal))
-                        {
-                            hit = r;
-                            break;
-                        }
-
-                    if (hit >= 0)
-                        break;
-                }
-            }
+                hit = UniqueSubstringHit(sampleTok[i], nameUp[i], longVals);
 
             if (hit >= 0)
                 mapping[i] = hit;
         }
 
         return mapping;
+    }
+
+    /// <summary>
+    /// The substring fallback: a clinical value written inside the sample name, else a sample token
+    /// (four characters or more, most specific first) inside a clinical value. Each is accepted only
+    /// when it singles out ONE row; -1 otherwise.
+    /// </summary>
+    /// <remarks>
+    /// This used to take the first row that matched at all. Replicate names in one acquisition share
+    /// their leading tokens - a date, a project, a plate - and so does every key in a clinical table
+    /// built from them, so a sample the table does not list found the shared token in the first row
+    /// and took that row's values. A table listing 7 controls and 18 ALS cases out of 75 injections
+    /// thereby put all 50 unlisted pools, blanks and other diagnoses into whichever group the first
+    /// row had, and reported 100% of samples matched. A token in many rows identifies nothing.
+    /// </remarks>
+    private static int UniqueSubstringHit(
+        List<string> tokens, string nameUp, List<(string Val, int Row)> longVals)
+    {
+        var inName = SingleRow(longVals.Where(v => nameUp.Contains(v.Val, StringComparison.Ordinal)));
+        if (inName >= 0)
+            return inName;
+
+        foreach (var k in tokens)
+        {
+            if (k.Length < 4)
+                continue;
+            var row = SingleRow(longVals.Where(v => v.Val.Contains(k, StringComparison.Ordinal)));
+            if (row >= 0)
+                return row;
+        }
+
+        return -1;
+    }
+
+    /// <summary>The one row among <paramref name="hits"/>, or -1 when there are none or several.</summary>
+    private static int SingleRow(IEnumerable<(string Val, int Row)> hits)
+    {
+        var row = -1;
+        foreach (var (_, r) in hits)
+        {
+            if (row >= 0 && r != row)
+                return -1;
+            row = r;
+        }
+
+        return row;
     }
 
     /// <summary>
