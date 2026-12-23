@@ -89,7 +89,7 @@ public sealed record ClinicalAttachResult(
     /// </summary>
     public IReadOnlyList<string> UnmatchedSamples { get; init; } = Array.Empty<string>();
 
-    /// <summary>Distinct non-blank values in the key column - the clinical rows that could be matched.</summary>
+    /// <summary>Rows of the table with a non-blank key - the rows a sample could match.</summary>
     public int ClinicalRowCount { get; init; }
 
     /// <summary>Clinical rows that at least one sample matched.</summary>
@@ -116,11 +116,11 @@ public sealed record ClinicalAttachResult(
 /// </summary>
 /// <param name="KeyIndex">Index of the key column in the header, or -1 when no column matched anything.</param>
 /// <param name="Rate">Fraction of the samples that matched a row.</param>
-/// <param name="RowCoverage">Fraction of the key column's distinct values that some sample matched.</param>
-/// <param name="ValueCount">Distinct non-blank values in the key column.</param>
+/// <param name="RowCoverage">Fraction of the rows with a non-blank key that some sample matched.</param>
+/// <param name="RowCount">Rows with a non-blank key.</param>
 /// <param name="Map">Sample index to clinical row index, for the matched samples only.</param>
 internal sealed record ClinicalKeyMatch(
-    int KeyIndex, double Rate, double RowCoverage, int ValueCount, IReadOnlyDictionary<int, int> Map);
+    int KeyIndex, double Rate, double RowCoverage, int RowCount, IReadOnlyDictionary<int, int> Map);
 
 /// <summary>
 /// A loaded PRISM output ready for differential analysis, ported from the explorer's
@@ -391,7 +391,7 @@ public sealed class DifferentialDataset
             SampleCount = n,
             MatchedSamples = bestMap.Count,
             UnmatchedSamples = unmatched,
-            ClinicalRowCount = match.ValueCount,
+            ClinicalRowCount = match.RowCount,
             ClinicalRowsMatched = bestMap.Values.Distinct().Count(),
         };
     }
@@ -408,6 +408,12 @@ public sealed class DifferentialDataset
     /// rows, so a low-cardinality column such as a diagnosis cannot win by coincidence. Returns the
     /// best column whatever its coverage; whether that is enough is the caller's call.
     /// </summary>
+    /// <remarks>
+    /// <see cref="ClinicalKeyMatch.RowCoverage"/> is over ROWS, not distinct values, on purpose. Over
+    /// distinct values a two-level column (ALS / HC) whose levels appear as tokens in the replicate
+    /// names covers "2 of 2" and would pass the row-coverage gate, handing every ALS sample the first
+    /// ALS row's age and sex. Over rows it covers 2 of 25 and is refused.
+    /// </remarks>
     internal static ClinicalKeyMatch InferClinicalKey(
         IReadOnlyList<string> header, IReadOnlyList<string[]> rows, IReadOnlyList<string> sampleNames)
     {
@@ -424,7 +430,7 @@ public sealed class DifferentialDataset
         var bestScore = -1.0;
         for (var c = 0; c < header.Count; c++)
         {
-            var mapping = MatchClinicalColumn(rows, c, sampleTok, nameUp, n, out var values);
+            var mapping = MatchClinicalColumn(rows, c, sampleTok, nameUp, n, out var keyedRows);
             if (mapping.Count == 0)
                 continue;
             var rate = mapping.Count / (double)n;
@@ -433,7 +439,7 @@ public sealed class DifferentialDataset
             if (score > bestScore)
             {
                 bestScore = score;
-                best = new ClinicalKeyMatch(c, rate, distinctRows / (double)values, values, mapping);
+                best = new ClinicalKeyMatch(c, rate, distinctRows / (double)keyedRows, keyedRows, mapping);
             }
         }
 
@@ -465,10 +471,12 @@ public sealed class DifferentialDataset
 
     /// <summary>Map sample index to clinical row index for one column by exact token then substring
     /// match - the explorer's <c>_match_clinical_column</c>. A sample that matches no row is absent
-    /// from the map. <paramref name="valueCount"/> is the column's distinct non-blank values.</summary>
+    /// from the map. <paramref name="keyedRows"/> is the number of rows with a non-blank value in
+    /// the column.</summary>
     private static Dictionary<int, int> MatchClinicalColumn(IReadOnlyList<string[]> rows, int colIdx,
-        List<string>[] sampleTok, string[] nameUp, int n, out int valueCount)
+        List<string>[] sampleTok, string[] nameUp, int n, out int keyedRows)
     {
+        keyedRows = 0;
         var valToRow = new Dictionary<string, int>(StringComparer.Ordinal);
         var longVals = new List<(string Val, int Row)>();
         for (var r = 0; r < rows.Count; r++)
@@ -479,7 +487,10 @@ public sealed class DifferentialDataset
             if (string.IsNullOrEmpty(raw))
                 continue;
             var key = raw.Trim().ToUpperInvariant();
-            if (key.Length == 0 || valToRow.ContainsKey(key))
+            if (key.Length == 0)
+                continue;
+            keyedRows++;
+            if (valToRow.ContainsKey(key))
                 continue;
             valToRow[key] = r;
             if (key.Length >= 3)
@@ -504,7 +515,6 @@ public sealed class DifferentialDataset
                 mapping[i] = hit;
         }
 
-        valueCount = valToRow.Count;
         return mapping;
     }
 
