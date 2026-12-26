@@ -37,6 +37,7 @@ output_dir/
 ├── protein_groups.csv              # Protein group definitions and peptide assignments
 ├── sample_metadata.csv             # Sample metadata (auto-generated or merged from input)
 ├── marker_normalization.csv        # Per-sample marker score + loadings (if marker_normalization)
+├── tic_normalization.csv           # Per-sample MS1 TIC area and factors (if method `tic` at either level)
 ├── fasta/                          # Copy of the search database(s) this run used (if any)
 ├── parameters.json                 # Complete provenance and processing parameters
 ├── isolation_schemes.xml           # The acquisition's DIA isolation windows, if any were learned
@@ -354,7 +355,7 @@ nothing to check against, and it is read as it is.
 | `Truncated` | bool | Whether peak was truncated |
 | `Replicate Name` | string | Sample replicate name |
 | `File Name` | string | Raw data file name |
-| `Total Ion Current Area` | int64 | Total ion current for the MS1 scan |
+| `Total Ion Current Area` | int64 | MS1 total ion current area of the whole run, repeated on every row of it; read by `tic` normalization |
 | `Acquired Time` | timestamp | Acquisition timestamp |
 | `Batch` | string | Batch assignment |
 | `Source Document` | string | Source CSV file name (used for batch assignment) |
@@ -473,7 +474,7 @@ output reflects whatever version you ran (the example below is illustrative).
       "use_ms1": false
     },
     "global_normalization": {
-      "method": "rt_lowess | median | quantile | vsn | none"
+      "method": "rt_lowess | median | tic | quantile | vsn | none"
     },
     "protein_rollup": {
       "method": "sum | median_polish | topn",
@@ -644,6 +645,22 @@ Notes:
 - `experimental`: Study samples (default if not matching reference/qc patterns).
 
 ---
+
+### tic_normalization.csv
+
+Written when `global_normalization.method` or `protein_normalization.method` is `tic`, and removed by a
+later run that uses it at neither level. One row per sample. `parameters.json` records the TIC areas and
+their median under `tic_normalization`.
+
+| Column | Description |
+|---|---|
+| `sample_id` | As in `sample_metadata.csv` |
+| `tic_area` | MS1 total ion current area from the Skyline report |
+| `log2_offset` | log2(`tic_area`) minus the cohort median: the whole scaling, subtracted on the log2 scale |
+| `scale_factor` | The same as a multiplier on linear abundances, 2^-`log2_offset` |
+| `peptide_log2_applied` | What peptide normalization subtracted; the median over peptides if it was not `tic` |
+| `protein_log2_applied` | What the protein step subtracted. With the previous column it adds up to `log2_offset`. Blank when protein normalization was not `tic` |
+| `no_signal_fraction` | Fraction of the sample's transition rows in the report whose area is blank, zero or negative. Those are filled with a low value before the rollup and scaled with the rest, so where this is high and `scale_factor` is well above 1, an absent peptide can look present |
 
 ### peptides_rollup_residuals.parquet
 

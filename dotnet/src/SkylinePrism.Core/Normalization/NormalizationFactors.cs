@@ -26,7 +26,7 @@ internal sealed class NormalizationFactors
     /// <summary>The method actually applied, which is not always the one requested - see <see cref="Compute"/>.</summary>
     public required string Method { get; init; }
 
-    /// <summary>median: value - Offsets[sample].</summary>
+    /// <summary>median and tic: value - Offsets[sample].</summary>
     public double[]? Offsets { get; init; }
 
     /// <summary>vsn: asinh(VsnScale[sample] * 2^value).</summary>
@@ -67,7 +67,7 @@ internal sealed class NormalizationFactors
             case "none":
                 return value;
 
-            default: // median
+            default: // median, tic
                 return value - Offsets![sample]; // NaN - x = NaN
         }
     }
@@ -88,10 +88,22 @@ internal sealed class NormalizationFactors
         string method,
         string? rtColumn = null,
         double rtLowessFrac = 0.3,
-        int rtLowessGridPoints = 100)
+        int rtLowessGridPoints = 100,
+        IReadOnlyList<double>? ticOffsets = null)
     {
         if (method == "quantile")
             return null;
+
+        // Nothing to read from the matrix: the offsets were measured by the instrument. Handled before
+        // the switch below, whose default is median, so tic can never quietly become it.
+        if (method == TicNormalization.Method)
+        {
+            if (ticOffsets is null || ticOffsets.Count != samples.Count)
+                throw new ArgumentException(
+                    $"tic normalization needs one offset per sample ({samples.Count}); got "
+                    + $"{ticOffsets?.Count ?? 0}.", nameof(ticOffsets));
+            return new NormalizationFactors { Method = method, Offsets = ticOffsets.ToArray() };
+        }
 
         using var reader = ParquetColumnReader.Open(wideParquet);
 

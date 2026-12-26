@@ -69,14 +69,14 @@ public static class ConfigWriter
 
         Add("data", Data(config.Data, config.Metadata));
         Add("transition_rollup", TransitionRollup(config.TransitionRollup));
-        Add("global_normalization", GlobalNormalization(config.GlobalNormalization, def.GlobalNormalization));
+        Add("global_normalization", GlobalNormalization(config.EffectiveGlobalNormalization(), config.GlobalNormalization, def.GlobalNormalization));
         Add("sample_outlier_detection", OutlierDetection(config.SampleOutlierDetection, def.SampleOutlierDetection));
         Add("batch_correction", BatchCorrection(config.BatchCorrection, def.BatchCorrection));
         Add("parsimony", Parsimony(config.Parsimony, def.Parsimony));
         Add("protein_rollup", ProteinRollup(config.ProteinRollup, def.ProteinRollup));
         Add("protein_normalization", new Dictionary<string, object?>
         {
-            ["method"] = config.ProteinNormalization.Method,
+            ["method"] = config.EffectiveProteinNormalization(),
         });
         Add("marker_normalization", MarkerNormalization(config.MarkerNormalization));
         Add("qc_report", QcReport(config.QcReport));
@@ -147,10 +147,11 @@ public static class ConfigWriter
     }
 
     private static Dictionary<string, object?> GlobalNormalization(
-        PrismConfig.GlobalNormalizationSection gn, PrismConfig.GlobalNormalizationSection def)
+        string method, PrismConfig.GlobalNormalizationSection gn,
+        PrismConfig.GlobalNormalizationSection def)
     {
-        var s = new Dictionary<string, object?> { ["method"] = gn.Method };
-        if (gn.Method?.ToLowerInvariant() == "rt_lowess")
+        var s = new Dictionary<string, object?> { ["method"] = method };
+        if (method == "rt_lowess")
         {
             var lowess = new Dictionary<string, object?>();
             AddIfChanged(lowess, "frac", gn.RtLowess.Frac, def.RtLowess.Frac);

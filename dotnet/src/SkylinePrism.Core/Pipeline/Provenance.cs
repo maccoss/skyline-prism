@@ -49,10 +49,15 @@ public static class Provenance
     /// (<see cref="Library.FragmentNoiseCurve.ToProvenance"/>): its source, the pool groups and both
     /// curves. Recorded under <c>library_assist_noise</c>; omitted for every other method.
     /// </param>
+    /// <param name="ticNormalization">
+    /// The MS1 TIC areas a run with method <c>tic</c> at either level scaled by
+    /// (<see cref="Normalization.TicNormalization.ToProvenance"/>). Recorded under
+    /// <c>tic_normalization</c>; omitted for every other method.
+    /// </param>
     public static void Write(
         string path, PrismConfig config, IReadOnlyList<string> sourceFiles, Stats stats,
         string processingDateUtc, IReadOnlyList<FastaArchive.Entry>? archivedFasta = null,
-        object? libraryAssistNoise = null)
+        object? libraryAssistNoise = null, object? ticNormalization = null)
     {
         var doc = new Dictionary<string, object?>
         {
@@ -78,6 +83,8 @@ public static class Provenance
         };
         if (libraryAssistNoise is not null)
             doc["library_assist_noise"] = libraryAssistNoise;
+        if (ticNormalization is not null)
+            doc["tic_normalization"] = ticNormalization;
         File.WriteAllText(path, JsonSerializer.Serialize(doc, Options()));
     }
 

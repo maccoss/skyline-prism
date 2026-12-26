@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<views>
+  <view name="TicGolden" rowsource="pwiz.Skyline.Model.Databinding.Entities.Peptide" sublist="Results!*">
+    <column name="" />
+    <column name="Results!*.Value.ResultFile.Replicate" />
+    <column name="Results!*.Value.ResultFile.TicArea" />
+    <column name="Results!*.Value.Quantification.NormalizedArea" />
+    <column name="Results!*.Value.Quantification.NormalizedArea.Raw" />
+  </view>
+</views>

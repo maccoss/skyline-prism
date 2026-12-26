@@ -21,7 +21,8 @@ namespace SkylinePrism.Tests.IO;
 /// "Peptide Modified Sequence Unimod Ids"); parquet writes PascalCase with no spaces
 /// ("ProteinAccession", "PeptideModifiedSequenceUnimodIds"), and renames Total Ion Current Area to
 /// TicArea. <see cref="SkylineColumns.FindColumn"/> normalizes case, spaces and underscores, which
-/// covers all of these except TicArea - and nothing in Core reads TicArea.</item>
+/// covers all of these except TicArea; <see cref="SkylineColumns.TicArea"/> is looked up by both
+/// names.</item>
 /// <item><b>Physical types differ.</b> Skyline's parquet writes Area as Double and the charges as
 /// Int32. On a CSV, DuckDB infers types from the data, so a slice whose areas are all whole
 /// numbers - like these fixtures - comes back as Int64. The rollup therefore sees integer columns
@@ -75,6 +76,45 @@ public class ExportFormatParityTests
             foreach (var d in new[] { csvOut, pqOut })
                 if (Directory.Exists(d))
                     Directory.Delete(d, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// The TIC area is the one column the two exports give different names, and a CSV with an #N/A in it
+    /// is read as text. Compared here rather than by a tic-normalized run, because Skyline had no TIC
+    /// area for some of this fixture's runs and such a run is refused.
+    /// </summary>
+    [Fact]
+    public void ParquetAndCsvExports_GiveTheSameTicAreas()
+    {
+        var mergeDir = Fixtures.Path2("mini", "merge");
+        var root = Path.Combine(Path.GetTempPath(), "prism_tic_fmt_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            SampleTicAreas Read(string ext)
+            {
+                var outDir = Path.Combine(root, ext);
+                PrismPipeline.Run(
+                    new[] { Path.Combine(mergeDir, "mini_plate1." + ext), Path.Combine(mergeDir, "mini_plate2." + ext) },
+                    outDir, PrismConfig.Load(Path.Combine(Fixtures.Path2("mini", "e2e-sum"), "config.yaml")));
+                var dataset = MergedDataset.Open(Path.Combine(outDir, "merged_data"));
+                return ext == "csv"
+                    ? SampleTicAreas.Read(dataset, "Sample ID", "Total Ion Current Area", "Area")
+                    : SampleTicAreas.Read(dataset, "Sample ID", "TicArea", "Area");
+            }
+            var csv = Read("csv");
+            var parquet = Read("parquet");
+
+            Assert.True(csv.Areas.Count > 100);
+            Assert.Equal(csv.Areas.OrderBy(kv => kv.Key), parquet.Areas.OrderBy(kv => kv.Key));
+            Assert.Equal(
+                csv.NoSignalFraction.OrderBy(kv => kv.Key), parquet.NoSignalFraction.OrderBy(kv => kv.Key));
+            Assert.True(csv.NoSignalFraction.Count > csv.Areas.Count, "the fixture should hold runs without a TIC");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 

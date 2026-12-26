@@ -45,6 +45,14 @@ public sealed class SkylineColumns
 
     public string? ProductMz { get; init; }
     public string? AcquiredTime { get; init; }
+
+    /// <summary>
+    /// The result file's MS1 total ion current area. The one column whose two export names differ by more
+    /// than spacing: <c>Total Ion Current Area</c> in a CSV report, <c>TicArea</c> in a parquet one. Read
+    /// only by normalization method <c>tic</c>.
+    /// </summary>
+    public string? TicArea { get; init; }
+
     public string? Protein { get; init; }
     public string? ProteinName { get; init; }
     public string? ProteinGene { get; init; }
@@ -122,6 +130,7 @@ public sealed class SkylineColumns
             IsotopeDotProduct = FindColumn(available, "Isotope Dot Product"),
             ProductMz = FindColumn(available, "Product Mz"),
             AcquiredTime = FindColumn(available, "Acquired Time"),
+            TicArea = FindColumn(available, "Total Ion Current Area", "TicArea"),
             Protein = Ov(o.Protein) ?? FindColumn(available, "Protein Accession"),
             ProteinName = Ov(o.ProteinName) ?? FindColumn(available, "Protein"),
             ProteinGene = FindColumn(available, "Protein Gene"),

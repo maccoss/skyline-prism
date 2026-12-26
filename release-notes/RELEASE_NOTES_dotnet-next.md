@@ -6,8 +6,28 @@ as the GitHub Release description and fails if it is missing.
 
 ## New Features
 
+- **MS1 TIC normalization**, for comparing samples of very different matrices, such as total plasma and
+  extracellular vesicles captured from the same plasma. The other methods estimate loading from the
+  peptides themselves and so remove the difference between matrices. `global_normalization.method: tic`
+  scales each sample's peptides by its MS1 total ion current area, which the Skyline-PRISM report already
+  exports, relative to the cohort median. `protein_normalization.method: tic` puts the proteins on the same
+  scale whichever of the other log2-scale methods the peptides used (all but `vsn`), applying only what peptide normalization has not, so no sample is
+  scaled twice. For different matrices set both: `median` proteins after `tic` peptides runs, with a
+  warning. The results match Skyline's own Total Ion Current normalization. Both are also on the tool's
+  Analysis tab.
+  - `tic_normalization.csv` records each sample's TIC area and what was applied at each level.
+  - The run stops before the rollup, naming the samples, if any has no TIC area or more than one.
+  - The log warns when the ComBat batches look like the groups being compared (each matrix in its own
+    document, for example), because ComBat would then remove the difference between them. No setting is
+    changed.
+  - The log names low-TIC samples in which many transitions had no signal. Those are filled with a low
+    value before the rollup and scaled with the rest, so an absent peptide can look present there.
+
 ## Bug Fixes
 
+- The tool's protein normalization box now offers `quantile` and `vsn`, which the pipeline always accepted.
+  Opening an earlier run that used either left the box on whatever it showed before, so re-running it
+  normalized the proteins differently without saying so.
 - The transition-to-peptide rollup now stops with an error, naming the peptide and the partition,
   if the merged data comes back from DuckDB not grouped by peptide. Before, a peptide whose rows
   arrived apart was silently split into partial peptides, each written as its own row. This was seen
@@ -20,3 +40,10 @@ as the GitHub Release description and fails if it is missing.
 ## Performance
 
 ## Breaking Changes
+
+- An unrecognized `global_normalization.method` or `protein_normalization.method` now stops the run and
+  lists the valid names. Before, it silently ran `median`. This includes `protein_normalization.method:
+  rt_lowess`, which was never available for proteins (a protein has no retention time).
+- Those two names are now read ignoring case and surrounding spaces, and an empty one means the default
+  (`rt_lowess` for peptides, `median` for proteins). Before, `RT_LOWESS`, `None` or an empty peptide method
+  silently ran `median`, so a config written that way gives different abundances now.

@@ -61,7 +61,8 @@ internal static class StreamingNormalizeCorrect
     {
         var samples = r.Samples;
         var factors = NormalizationFactors.Compute(
-            r.WideParquet, samples, r.NormMethod, r.RtColumn, r.RtLowessFrac, r.RtLowessGridPoints)
+            r.WideParquet, samples, r.NormMethod, r.RtColumn, r.RtLowessFrac, r.RtLowessGridPoints,
+            r.TicOffsets)
             ?? throw new InvalidOperationException(
                 $"Normalization method '{r.NormMethod}' has no cell-wise factors; "
                 + "CanHandle should have routed this to the in-memory path.");

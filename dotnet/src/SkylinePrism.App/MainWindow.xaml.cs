@@ -794,6 +794,33 @@ public partial class MainWindow : Window
     private void OnFastaChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
         => UpdateFastaHint();
 
+    private void OnPeptideNormChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        => UpdateProteinNormHint();
+
+    private void OnProteinNormChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        => UpdateProteinNormHint();
+
+    /// <summary>
+    /// Point out the pairs of settings that work against each other: TIC-scaled peptides whose proteins
+    /// are then put back on a common level, and TIC after VSN, which the run refuses. Only said, not
+    /// changed - both choices are the user's.
+    /// </summary>
+    private void UpdateProteinNormHint()
+    {
+        if (!IsInitialized)
+            return; // raised while the XAML is still loading, before the protein row exists
+        var protein = ComboText(ProteinNormCombo, "median");
+        ProteinNormHint.Text = (ComboText(PeptideNormCombo, "rt_lowess"), protein) switch
+        {
+            ("tic", "median" or "quantile" or "vsn") =>
+                $"{protein} removes the overall difference that tic keeps; choose tic or none to keep it",
+            ("vsn", "tic") => "tic cannot follow vsn peptides, which are not on the log2 scale",
+            _ => "",
+        };
+        ProteinNormHint.Visibility =
+            ProteinNormHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void OnProteinRollupChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (IsInitialized)

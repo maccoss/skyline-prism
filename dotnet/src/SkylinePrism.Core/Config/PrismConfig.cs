@@ -254,11 +254,64 @@ public sealed class PrismConfig
                 + "marker_normalization.protein_list (a saved or shipped list name) or "
                 + "protein_list_file (a file of members).");
 
+        ValidateNormalization();
+
         var bcm = BatchCorrection.Method?.ToLowerInvariant();
         if (bcm is not null && bcm != "combat")
             throw new NotSupportedException(
                 $"batch_correction.method '{BatchCorrection.Method}' is not implemented (only combat).");
     }
+
+    /// <summary>
+    /// The two normalization methods exist and can be combined. Part of <see cref="Validate"/>, and also
+    /// called by the pipeline itself, because the tool builds its config from its controls and never
+    /// passes through <see cref="Validate"/>.
+    /// </summary>
+    public void ValidateNormalization()
+    {
+        // Checked because anything unrecognized used to run as median, which a misspelt "tic" must not:
+        // the two differ most on exactly the cohorts tic is chosen for.
+        var validGn = new[] { "rt_lowess", "median", "tic", "quantile", "vsn", "none" };
+        if (Array.IndexOf(validGn, EffectiveGlobalNormalization()) < 0)
+            throw new NotSupportedException(
+                $"global_normalization.method '{GlobalNormalization.Method}' is not recognized. "
+                + $"Valid: {string.Join(", ", validGn)}.");
+        // No rt_lowess: a protein has no retention time, and asking for it ran median instead.
+        var validPn = new[] { "median", "tic", "quantile", "vsn", "none" };
+        if (Array.IndexOf(validPn, EffectiveProteinNormalization()) < 0)
+            throw new NotSupportedException(
+                $"protein_normalization.method '{ProteinNormalization.Method}' is not recognized. "
+                + $"Valid: {string.Join(", ", validPn)}.");
+        // VSN leaves the peptides on an arcsinh scale. The proteins rolled up from them are on it too, so
+        // a log2 TIC offset cannot be subtracted, nor the part already applied be read off as one.
+        if (EffectiveGlobalNormalization() == "vsn" && EffectiveProteinNormalization() == "tic")
+            throw new NotSupportedException(
+                "protein_normalization.method 'tic' cannot follow global_normalization.method 'vsn': VSN puts "
+                + "the values on an arcsinh scale, where a TIC factor has no meaning. Use tic, median, "
+                + "rt_lowess, quantile or none for the peptides, or another method for the proteins.");
+    }
+
+    /// <summary>
+    /// The peptide normalization to run: <c>global_normalization.method</c> in lower case, or the
+    /// section's default when it was left blank. (A method, not a property, so that neither a
+    /// serializer nor the stage-dependency table takes it for a config key.)
+    /// </summary>
+    public string EffectiveGlobalNormalization() =>
+        string.IsNullOrWhiteSpace(GlobalNormalization.Method)
+            ? new GlobalNormalizationSection().Method
+            : GlobalNormalization.Method.Trim().ToLowerInvariant();
+
+    /// <summary>
+    /// The protein normalization to run: <c>protein_normalization.method</c>, read the same way.
+    /// </summary>
+    public string EffectiveProteinNormalization() =>
+        string.IsNullOrWhiteSpace(ProteinNormalization.Method)
+            ? new ProteinNormalizationSection().Method
+            : ProteinNormalization.Method.Trim().ToLowerInvariant();
+
+    /// <summary>Whether either level is normalized by MS1 TIC, so the run needs the TIC areas.</summary>
+    public bool UsesTicNormalization() =>
+        EffectiveGlobalNormalization() == "tic" || EffectiveProteinNormalization() == "tic";
 
     // Nested schema of every config key the pipeline actually reads. Keys absent here are
     // reported by FindUnknownKeys. (null leaf = scalar key; nested dict = a subsection.)

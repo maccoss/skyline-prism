@@ -77,7 +77,7 @@ public static partial class QcReport
 
         // RT diagnostic plots are only meaningful when RT-lowess normalization actually ran (matches
         // Python, which gates them on rt_lowess_result being present).
-        var rtLowessRan = string.Equals(runConfig.GlobalNormalization.Method, "rt_lowess", StringComparison.OrdinalIgnoreCase);
+        var rtLowessRan = runConfig.EffectiveGlobalNormalization() == "rt_lowess";
         var peptidePlots = RenderLevelSections("peptide", pepRaw, pepCorrected, typeLabels, refIdx, qcIdx, savePlots, plotsDir, rtLowessRan);
         var proteinPlots = RenderLevelSections("protein", protRaw, protCorrected, typeLabels, refIdx, qcIdx, savePlots, plotsDir, rtLowessRan);
 

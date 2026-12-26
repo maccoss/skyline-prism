@@ -358,6 +358,56 @@ $$\log_2(I_{p,s}') = \log_2(I_{p,s}) - \mathrm{median_p}(\log_2(I_{p,s})) + M_{g
 
 Where $M_{global}$ is the global median across all samples.
 
+### MS1 TIC Normalization
+
+Scales each sample by its MS1 total ion current area, as Skyline measured it (`Total Ion Current Area`,
+or `TicArea` in a parquet export):
+
+$$\log_2(I_{p,s}') = \log_2(I_{p,s}) - \left(\log_2(\mathrm{TIC}_s) - \mathrm{median}_s(\log_2(\mathrm{TIC}_s))\right)$$
+
+**When to use it.** Median and RT-LOWESS estimate a sample's loading from the peptides being normalized,
+which assumes that most of them do not change between samples. That holds within one matrix. It does not
+hold between total plasma and extracellular vesicles captured from the same plasma, where equalizing the
+peptides removes the difference being measured. The TIC comes from the instrument rather than from the
+peptide list. What it assumes instead is that equal MS1 signal means equal material, so it is a poor
+choice when the TIC is dominated by something that is not sample (polymer, detergent, a carrier).
+
+**It matches Skyline's "Total Ion Current" normalization**, area / (TIC / median TIC), and is tested
+against Skyline's own export to 1e-13 relative. Two differences, neither of which changes a comparison
+between samples: PRISM's median is over the whole cohort, where Skyline's is over one document (which is
+what makes matrices in separate documents comparable), and it is taken on the log2 scale, which for an
+even number of samples differs from the linear median by one constant shared by every sample.
+
+**At the protein level** (`protein_normalization.method: tic`) the proteins, rolled up from the normalized
+peptides, are put on the same MS1 TIC scale whether or not the peptides were. A sample is scaled by its
+TIC once: where a median is recomputed from the matrix it is given, the TIC area is a fixed property of the
+run, and applying it at both levels would over-correct by the whole difference. The protein step subtracts
+
+$$\Delta_s = \left(\log_2(\mathrm{TIC}_s) - \mathrm{median}_s(\log_2(\mathrm{TIC}_s))\right) - \mathrm{median}_p\left(\log_2(I_{p,s}^{rollup}) - \log_2(I_{p,s}^{normalized})\right)$$
+
+that is, the TIC scaling less what peptide normalization already did to that sample. After `tic` peptides
+that is zero; after `none` it is the whole scaling; after `median` it is exact; after `rt_lowess` or
+`quantile`, which move each peptide by its own amount, it uses the median peptide. It cannot follow `vsn`,
+whose output is on an arcsinh scale rather than log2, and the run refuses that combination.
+`tic` peptides followed by `median` proteins is allowed but works against itself, and the run log warns.
+
+**Transitions without signal.** The factor is applied after the transition rollup, so
+`peptides_rollup.parquet` stays raw. The rollup has by then filled each transition that has no signal with a
+low value (half the 1st percentile of that peptide's positive areas, at least 1), and the fill is scaled
+with everything else. In a sample scaled up several-fold, an absent peptide can therefore look present. The
+log names samples scaled up at least 2-fold in which 5% or more of the transitions had no signal, and
+`tic_normalization.csv` gives the fraction for every sample.
+
+**With ComBat.** ComBat removes every consistent difference between batches. If each matrix is its own
+Skyline document and documents are the batches, that includes the difference between the matrices. The log
+warns when the batches look like the groups being compared (their TIC ranges do not overlap, or an
+annotation has one value in each batch), but PRISM does not change the setting, and matrices loaded to the
+same TIC with nothing annotated give no sign. Turn `batch_correction` off, or define batches that each hold
+every matrix.
+
+This is a relative scale between samples, with no units. It is not a fraction of signal assigned: see
+[Ion Accounting](#ion-accounting) for why a peak area must not be divided by a summed TIC to get one.
+
 ### Variance Stabilizing Normalization (VSN)
 
 Applies arcsinh transformation to stabilize variance across intensity ranges:
@@ -954,7 +1004,7 @@ Two of the three quantities you would reach for are the wrong kind of number.
 
 | Quantity | What it is | Why it fails as a denominator |
 |---|---|---|
-| `TicArea` | one value per replicate | MS1 by construction. On the committed cohort fixture, the *precursor* areas of 327 of 75,202 peptides alone come to 45.6% of it |
+| `TicArea` | one value per replicate | MS1 by construction, and used only to scale samples against each other (`tic` normalization). On the committed cohort fixture, the *precursor* areas of 327 of 75,202 peptides alone come to 45.6% of it |
 | summed per-scan TIC | a sum of **intensities** | an intensity is a rate; a peak `Area` is an intensity-time integral. Their ratio carries units of time and is not a fraction |
 | `LC Peak Transition Ion Count` | genuinely ions | correct per transition, but Skyline computes it about 29x slower per row, and per-transition counts cannot be summed (see *The union*) |
 

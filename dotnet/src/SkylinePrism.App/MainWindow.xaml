@@ -214,9 +214,12 @@
 
                                 <StackPanel Orientation="Horizontal" Margin="0,5">
                                     <TextBlock Text="2. Peptide normalization:" Width="230" VerticalAlignment="Center" />
-                                    <ComboBox x:Name="PeptideNormCombo" Width="160">
+                                    <ComboBox x:Name="PeptideNormCombo" Width="160"
+                                              SelectionChanged="OnPeptideNormChanged"
+                                              ToolTip="How each sample is put on a common scale.&#x0a;&#x0a;rt_lowess and median assume that most peptides do not change between samples. That holds within one kind of sample, not between different ones.&#x0a;&#x0a;tic scales each sample by its MS1 total ion current area, as Skyline measured it. Use it to compare different matrices, such as total plasma and vesicles captured from the same plasma.">
                                         <ComboBoxItem>rt_lowess</ComboBoxItem>
                                         <ComboBoxItem>median</ComboBoxItem>
+                                        <ComboBoxItem>tic</ComboBoxItem>
                                         <ComboBoxItem>quantile</ComboBoxItem>
                                         <ComboBoxItem>vsn</ComboBoxItem>
                                         <ComboBoxItem>none</ComboBoxItem>
@@ -290,10 +293,18 @@
 
                                 <StackPanel Orientation="Horizontal" Margin="0,5">
                                     <TextBlock Text="6. Protein normalization:" Width="230" VerticalAlignment="Center" />
-                                    <ComboBox x:Name="ProteinNormCombo" Width="160">
+                                    <ComboBox x:Name="ProteinNormCombo" Width="160" VerticalAlignment="Center"
+                                              SelectionChanged="OnProteinNormChanged"
+                                              ToolTip="Applied to the proteins, after they are rolled up from the normalized peptides.&#x0a;&#x0a;median gives every sample the same median protein abundance.&#x0a;&#x0a;tic scales each sample by its MS1 total ion current area, whatever the peptides used. It applies only what peptide normalization has not, so a sample is never scaled by its TIC twice.&#x0a;&#x0a;none leaves the proteins as rolled up.">
                                         <ComboBoxItem>median</ComboBoxItem>
+                                        <ComboBoxItem>tic</ComboBoxItem>
+                                        <ComboBoxItem>quantile</ComboBoxItem>
+                                        <ComboBoxItem>vsn</ComboBoxItem>
                                         <ComboBoxItem>none</ComboBoxItem>
                                     </ComboBox>
+                                    <TextBlock x:Name="ProteinNormHint" VerticalAlignment="Center" Margin="10,0,0,0"
+                                               Foreground="#888" Visibility="Collapsed"
+                                               TextWrapping="Wrap" MaxWidth="320" />
                                 </StackPanel>
 
                                 <StackPanel Orientation="Horizontal" Margin="0,5">
