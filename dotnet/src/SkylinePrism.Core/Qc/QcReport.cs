@@ -76,8 +76,9 @@ public static partial class QcReport
         var typeLabels = sampleCols.Select(s => sampleTypes.GetValueOrDefault(s, "unknown")).ToList();
 
         // RT diagnostic plots are only meaningful when RT-lowess normalization actually ran (matches
-        // Python, which gates them on rt_lowess_result being present).
-        var rtLowessRan = runConfig.EffectiveGlobalNormalization() == "rt_lowess";
+        // Python, which gates them on rt_lowess_result being present). The recorded name exactly: any other
+        // spelling ran median in the releases that recorded it (CanonicalizeNormalizationMethods).
+        var rtLowessRan = runConfig.GlobalNormalization.Method == "rt_lowess";
         var peptidePlots = RenderLevelSections("peptide", pepRaw, pepCorrected, typeLabels, refIdx, qcIdx, savePlots, plotsDir, rtLowessRan);
         var proteinPlots = RenderLevelSections("protein", protRaw, protCorrected, typeLabels, refIdx, qcIdx, savePlots, plotsDir, rtLowessRan);
 

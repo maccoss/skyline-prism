@@ -55,6 +55,7 @@ public sealed class PrismPipeline
         Action? beforeQcReport = null)
     {
         config.ValidateNormalization();
+        config.CanonicalizeNormalizationMethods();
         Directory.CreateDirectory(outputDir);
         var reportRaw = log ?? (_ => { });
 

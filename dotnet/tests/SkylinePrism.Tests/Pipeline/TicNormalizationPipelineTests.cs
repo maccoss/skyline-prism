@@ -343,6 +343,16 @@ public class TicNormalizationPipelineTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_dir, "out", "peptides_rollup.parquet")));
     }
 
+    /// <summary>parameters.json holds the method that ran, however the config spelled it.</summary>
+    [Fact]
+    public void TheRunRecordsTheMethodThatRan()
+    {
+        var (outDir, _) = Run(Config(peptides: " TIC ", proteins: ""), new[] { WriteReport("Plasma", PlasmaTic) });
+        var recorded = Provenance.LoadConfig(Path.Combine(outDir, "parameters.json"));
+        Assert.Equal("tic", recorded.GlobalNormalization.Method);
+        Assert.Equal("median", recorded.ProteinNormalization.Method);
+    }
+
     /// <summary>The tool never calls Validate, so the pipeline has to refuse this itself.</summary>
     [Fact]
     public void ProteinTic_AfterVsn_IsRefusedByThePipeline() =>

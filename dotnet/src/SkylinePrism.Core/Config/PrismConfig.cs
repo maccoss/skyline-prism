@@ -263,6 +263,22 @@ public sealed class PrismConfig
     }
 
     /// <summary>
+    /// Replace the two normalization method names by the ones that run (<c>"" -> rt_lowess</c>,
+    /// <c>" TIC " -> tic</c>). The pipeline does this first, so parameters.json and the stage-cache
+    /// fingerprints hold the method that made the numbers.
+    /// </summary>
+    /// <remarks>
+    /// Anything reading a finished run takes the recorded name as it stands, and must not interpret it:
+    /// releases up to dotnet-v26.36.0 ran median for a blank or differently cased name, so reading their
+    /// blank as rt_lowess would report a normalization that never happened.
+    /// </remarks>
+    public void CanonicalizeNormalizationMethods()
+    {
+        GlobalNormalization.Method = EffectiveGlobalNormalization();
+        ProteinNormalization.Method = EffectiveProteinNormalization();
+    }
+
+    /// <summary>
     /// The two normalization methods exist and can be combined. Part of <see cref="Validate"/>, and also
     /// called by the pipeline itself, because the tool builds its config from its controls and never
     /// passes through <see cref="Validate"/>.

@@ -123,7 +123,21 @@ public class ConfigWriterTests
         Assert.DoesNotContain("consensus_regularization", yaml);
     }
 
-    /// <summary>The written config names the method that runs, and keeps that method's tuning.</summary>
+    /// <summary>
+    /// The QC report's parameter table is this YAML for a finished run's recorded config. A release that
+    /// recorded a blank or "None" ran median, so it must not be shown as rt_lowess or none.
+    /// </summary>
+    [Fact]
+    public void AnEarlierRunsRecordedMethod_IsWrittenAsRecorded()
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = "None";
+        Assert.Contains("method: None", ConfigWriter.ToYaml(c));
+        c.GlobalNormalization.Method = "";
+        Assert.DoesNotContain("rt_lowess", ConfigWriter.ToYaml(c));
+    }
+
+    /// <summary>Once canonical, as every run is, the method that runs is named and keeps its tuning.</summary>
     [Fact]
     public void BlankOrPaddedMethod_IsWrittenAsTheMethodThatRuns()
     {
@@ -131,6 +145,7 @@ public class ConfigWriterTests
         c.GlobalNormalization.Method = "";
         c.GlobalNormalization.RtLowess.Frac = 0.2;
         c.ProteinNormalization.Method = " Median ";
+        c.CanonicalizeNormalizationMethods();
         var yaml = ConfigWriter.ToYaml(c);
         Assert.Contains("method: rt_lowess", yaml);
         Assert.Contains("frac: 0.2", yaml);
