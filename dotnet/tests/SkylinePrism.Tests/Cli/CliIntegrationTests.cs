@@ -143,6 +143,23 @@ public class CliIntegrationTests
         finally { Cleanup(outDir); }
     }
 
+    /// <summary>The YAML that made an earlier vsn run still regenerates its report; a misspelling does not.</summary>
+    [Fact]
+    public void Qc_AcceptsTheConfigOfAnEarlierVsnRun()
+    {
+        var outDir = TempDir();
+        try
+        {
+            Assert.Equal(0, Run(outDir));
+            var yaml = Path.Combine(outDir, "old.yaml");
+            File.WriteAllText(yaml, "global_normalization:\n  method: vsn\n");
+            Assert.Equal(0, Invoke("qc", "-d", outDir, "-c", yaml).Code);
+            File.WriteAllText(yaml, "global_normalization:\n  method: vns\n");
+            Assert.NotEqual(0, Invoke("qc", "-d", outDir, "-c", yaml).Code);
+        }
+        finally { Cleanup(outDir); }
+    }
+
     /// <summary>
     /// <c>prism publish --dry-run</c> says what it would do - and needs no network or sign-in to do it -
     /// and the real QC report a run writes is one Panorama would accept, both as a wiki body and,

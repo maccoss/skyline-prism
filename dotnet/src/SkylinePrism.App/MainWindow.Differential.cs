@@ -271,6 +271,7 @@ public partial class MainWindow
         _diffLoaded = false;
         _diffLoadedDir = null;
         _diffDataset = null;
+        ShowRunWarning(DiffRunWarningText, null);
         // A new directory is a new run with its own controls, so the prior-source default applies
         // again. Without this, opening a run WITHOUT controls and then one WITH them would leave
         // the second fitting its prior on design groups with nothing said.
@@ -280,6 +281,18 @@ public partial class MainWindow
         // Blank the Organism box until a run loads; null-checked, as this can run before the XAML has.
         if (DiffOrganismCombo is not null)
             ShowDiffOrganism();
+    }
+
+    /// <summary>
+    /// Show what a reader of the loaded run has to know (<see cref="DifferentialDataset.RunWarning"/>) above
+    /// the pane's plot. Its own line, not the status line, which the next contrast overwrites.
+    /// </summary>
+    private static void ShowRunWarning(System.Windows.Controls.TextBlock? box, DifferentialDataset? ds)
+    {
+        if (box is null)
+            return; // called before the XAML has loaded
+        box.Text = ds?.RunWarning is { } warning ? "WARNING: " + warning : "";
+        box.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private FeatureLevel DiffSelectedLevel() =>
@@ -1189,6 +1202,7 @@ public partial class MainWindow
             return; // already current for this directory + level
 
         ClearDiffOutput();
+        ShowRunWarning(DiffRunWarningText, null);
         DiffStatusText.Text = "Loading...";
         var request = ++_diffRequest;
 
@@ -1208,8 +1222,6 @@ public partial class MainWindow
                         out var source);
                     return (loaded, guess, source);
                 });
-            if (ds.RunWarning is { } runWarning)
-                Log("WARNING: " + runWarning);
         }
         catch (Exception ex)
         {
@@ -1235,6 +1247,7 @@ public partial class MainWindow
             return; // a newer load superseded this one
 
         _diffDataset = ds;
+        ShowRunWarning(DiffRunWarningText, ds);
         _diffLoaded = true;
         _diffLoadedDir = dir;
         _diffLoadedLevel = level;

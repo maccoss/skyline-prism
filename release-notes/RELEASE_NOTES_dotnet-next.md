@@ -56,7 +56,8 @@ as the GitHub Release description and fails if it is missing.
   at most, and as 1.07-fold for a signal at a tenth of the sample median. CVs shrank with them, which made
   the results look more precise. Comparing 3 vesicle and 3 plasma runs, log2 fold changes were half of those
   after `median`. A config that names `vsn` now stops with an explanation; use `median`, `rt_lowess` or `tic`.
-  Earlier `vsn` results still open, with a warning in the QC and quant reports and in the differential analysis.
+  Earlier `vsn` results still open, with a warning in the QC and quant reports, the differential analysis and
+  the Markers pane. Opening such a run's `parameters.json` in the tool selects `median` instead and says so.
 - An unrecognized `global_normalization.method` or `protein_normalization.method` now stops the run and
   lists the valid names. Before, it silently ran `median`. This includes `protein_normalization.method:
   rt_lowess`, which was never available for proteins (a protein has no retention time).

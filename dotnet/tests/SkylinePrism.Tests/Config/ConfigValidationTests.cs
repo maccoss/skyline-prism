@@ -106,6 +106,27 @@ public class ConfigValidationTests
         Assert.Contains("compressed fold changes", message);
     }
 
+    /// <summary>The tool loads an earlier vsn run's other settings, with median in its place, and says so.</summary>
+    [Fact]
+    public void ReplaceRemovedMethods_PutsMedianWhereVsnWas_AndSaysSo()
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = "tic";
+        c.ProteinNormalization.Method = "vsn";
+        var said = c.ReplaceRemovedMethods();
+        Assert.Contains("protein normalization", said);
+        Assert.DoesNotContain("peptide", said);
+        Assert.Equal("tic", c.GlobalNormalization.Method);
+        Assert.Equal("median", c.ProteinNormalization.Method);
+        c.Validate();
+        Assert.Null(c.ReplaceRemovedMethods());
+
+        // Only vsn: a misspelling is still refused, not quietly turned into median.
+        c.GlobalNormalization.Method = "medain";
+        Assert.Null(c.ReplaceRemovedMethods());
+        Assert.Throws<NotSupportedException>(c.Validate);
+    }
+
     /// <summary>vsn proteins left the peptides alone; vsn peptides carried on into the proteins.</summary>
     [Theory]
     [InlineData("vsn", "median", true, true)]

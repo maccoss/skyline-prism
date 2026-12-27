@@ -223,7 +223,8 @@ public static partial class Program
         // the sections a QC-only config omits with defaults would attribute the numbers to settings
         // that never ran.
         var config = configPath is not null
-            ? PrismConfig.LoadValidated(configPath, w => Console.Error.WriteLine($"WARNING: {w}"))
+            ? PrismConfig.LoadValidated(
+                configPath, w => Console.Error.WriteLine($"WARNING: {w}"), finishedRun: true)
             : new PrismConfig();
         if (opts.GetSingleOrNull("--no-save-plots") is not null)
             config.QcReport.SavePlots = false;

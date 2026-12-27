@@ -996,6 +996,8 @@
                                 ToolTipService.ShowOnDisabled="True"
                                 ToolTip="Also run the peptide on/off detection test in the quant report (Fisher; McNemar when paired; the Firth GLM when adjusted; DetectionQValue &lt; 0.01). Off by default: on ordinary proteins it repeats the abundance test, and over tens of thousands of peptides the correction leaves almost nothing. For features that are genuinely on or off, such as cryptic-exon peptides. Two-group designs only." />
                             </DockPanel>
+                            <TextBlock x:Name="DiffRunWarningText" DockPanel.Dock="Top" Foreground="#8A6D00"
+                                       TextWrapping="Wrap" Margin="8,4,8,2" Visibility="Collapsed" />
                             <DockPanel DockPanel.Dock="Top" Margin="8,2,8,4">
                                 <!-- Shown only once work has run past a second (BeginDiffBusy). -->
                                 <ProgressBar x:Name="DiffProgress" DockPanel.Dock="Left" Width="120" Height="12"
@@ -1074,6 +1076,8 @@
                                     Content="&#x00BB;" Padding="3,0" VerticalAlignment="Stretch"
                                     AutomationProperties.Name="Expand Markers settings"
                                     Click="OnMarkersSettingsExpand" ToolTip="Show the settings" />
+                            <TextBlock x:Name="MarkersRunWarningText" DockPanel.Dock="Top" Foreground="#8A6D00"
+                                       TextWrapping="Wrap" Margin="8,6,8,0" Visibility="Collapsed" />
                             <TextBlock x:Name="MarkersStatusText"
                             Foreground="#888" TextWrapping="Wrap" Margin="8,6,8,2" DockPanel.Dock="Top" />
                             <Border DockPanel.Dock="Bottom" Background="#F3F4F6" BorderBrush="#D0D4DA"

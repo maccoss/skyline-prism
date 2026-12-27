@@ -963,12 +963,18 @@ public partial class MainWindow : Window
         try
         {
             var config = Provenance.LoadConfig(dlg.FileName, out _, m => Log("NOTE: " + m));
+            var replaced = config.ReplaceRemovedMethods();
             // As the command line does. A name no box holds would leave the box on its last choice, and the
             // run would use that while the log said the file's settings were loaded.
             config.ValidateNormalization();
             config.CanonicalizeNormalizationMethods();
             ApplyConfigToUi(config);
             Log($"Loaded settings from provenance: {dlg.FileName}");
+            if (replaced is not null)
+            {
+                Log("WARNING: " + replaced);
+                MessageBox.Show(replaced, "Open provenance", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
         catch (Exception ex)
         {

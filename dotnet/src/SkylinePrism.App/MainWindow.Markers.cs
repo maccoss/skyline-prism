@@ -75,6 +75,7 @@ public partial class MainWindow
         var dir = OutputDirBox.Text?.Trim();
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
         {
+            ShowRunWarning(MarkersRunWarningText, null);
             MarkersStatusText.Text = "Set a PRISM output directory above to evaluate a marker panel.";
             return;
         }
@@ -100,11 +101,13 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            ShowRunWarning(MarkersRunWarningText, null);
             MarkersStatusText.Text = "Load failed: " + ex.Message;
             return;
         }
 
         _markersActive = ds;
+        ShowRunWarning(MarkersRunWarningText, ds);
 
         _markersSuppress = true;
         try

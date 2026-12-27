@@ -91,10 +91,11 @@ public class MarkerListPickerTests
     {
         var handler = Between(CodeBehind, "private void OnOpenProvenance", "\n    }");
 
+        var replace = handler.IndexOf("config.ReplaceRemovedMethods()", StringComparison.Ordinal);
         var validate = handler.IndexOf("config.ValidateNormalization()", StringComparison.Ordinal);
         var canonicalize = handler.IndexOf("config.CanonicalizeNormalizationMethods()", StringComparison.Ordinal);
         var apply = handler.IndexOf("ApplyConfigToUi(config)", StringComparison.Ordinal);
-        Assert.True(validate >= 0 && validate < canonicalize && canonicalize < apply);
+        Assert.True(replace >= 0 && replace < validate && validate < canonicalize && canonicalize < apply);
     }
 
     private static string Between(string source, string start, string end)
