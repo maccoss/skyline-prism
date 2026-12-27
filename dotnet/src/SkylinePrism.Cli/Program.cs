@@ -447,14 +447,11 @@ public static partial class Program
         foreach (var path in opts.GetList("--additional-metadata").Concat(deprecated))
         {
             var joined = dataset.AttachClinical(path);
-            var rate = (joined.MatchRate * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
             if (joined.KeyColumn is null || joined.AddedColumns.Count == 0)
                 throw new ArgumentException(
-                    $"--additional-metadata: no column of {Path.GetFileName(path)} matched the samples "
-                    + $"(best match {rate}); the key column needs to hold the replicate names for at least "
-                    + "half the samples.");
+                    $"--additional-metadata {Path.GetFileName(path)}: {joined.DescribeRefusal()}.");
             Console.WriteLine($"Additional metadata: joined {Path.GetFileName(path)} on '{joined.KeyColumn}' "
-                + $"({rate} of samples matched), added {string.Join(", ", joined.AddedColumns)}");
+                + $"({joined.Describe()}), added {string.Join(", ", joined.AddedColumns)}");
         }
     }
 

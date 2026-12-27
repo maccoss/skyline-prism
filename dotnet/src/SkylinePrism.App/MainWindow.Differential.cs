@@ -1259,15 +1259,20 @@ public partial class MainWindow
         SetDiffOrganismGuess(dir, inferredOrganism, organismSource);
 
         // Re-apply a previously attached clinical CSV to the freshly loaded dataset (best-effort).
+        var joinStatus = string.Empty;
         if (_clinicalCsvPath is not null && File.Exists(_clinicalCsvPath))
         {
             try
             {
-                ds.AttachClinical(_clinicalCsvPath);
+                var joined = ds.AttachClinical(_clinicalCsvPath);
+                joinStatus = joined.KeyColumn is null || joined.AddedColumns.Count == 0
+                    ? $" Additional metadata: nothing was added, because {joined.DescribeRefusal()}."
+                    : $" Additional metadata joined via key '{joined.KeyColumn}' ({joined.Describe()}).";
             }
-            catch
+            catch (Exception ex)
             {
-                // a mismatched clinical file just adds nothing; not fatal
+                // A file that cannot be read adds nothing; not fatal.
+                joinStatus = $" Could not attach the additional metadata CSV: {ex.Message}";
             }
         }
 
@@ -1286,12 +1291,17 @@ public partial class MainWindow
         UpdateDiffControls();
         DiffStatusText.Text =
             $"Loaded {ds.FeatureIds.Length} {level.ToString().ToLowerInvariant()} features x " +
-            $"{ds.SampleIds.Length} samples. Pick the arms to contrast; it runs as you choose.";
+            $"{ds.SampleIds.Length} samples. Pick the arms to contrast; it runs as you choose.{joinStatus}";
 
         // The same contrast at the new level is what switching level asked for, so it runs at once
         // rather than leaving the restored pickers over an empty plot.
         if (restored)
+        {
             await RunCurrentViewAsync();
+            // The run writes its own status, and how the join went still has to be read.
+            if (joinStatus.Length > 0 && ReferenceEquals(_diffDataset, ds))
+                DiffStatusText.Text += joinStatus;
+        }
     }
 
     /// <summary>
@@ -1648,8 +1658,7 @@ public partial class MainWindow
             if (result.KeyColumn is null || result.AddedColumns.Count == 0)
             {
                 DiffStatusText.Text =
-                    $"Additional metadata: no column matched the samples (best match rate {result.MatchRate:P0}). " +
-                    "Nothing was added.";
+                    $"Additional metadata: nothing was added, because {result.DescribeRefusal()}.";
                 return;
             }
 
@@ -1678,7 +1687,7 @@ public partial class MainWindow
             PopulateDiffGroupValues();
             DiffStatusText.Text =
                 $"Attached {result.AddedColumns.Count} metadata column(s) via key '{result.KeyColumn}' " +
-                $"(matched {result.MatchRate:P0} of samples): {string.Join(", ", result.AddedColumns)}.";
+                $"({result.Describe()}): {string.Join(", ", result.AddedColumns)}.";
         }
         catch (Exception ex)
         {

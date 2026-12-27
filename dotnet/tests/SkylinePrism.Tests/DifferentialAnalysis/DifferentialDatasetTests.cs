@@ -13,7 +13,7 @@ namespace SkylinePrism.Tests.DifferentialAnalysis;
 /// </summary>
 public class DifferentialDatasetTests
 {
-    private static string MiniOutput => Fixtures.Path2("mini", "e2e-sum", "output");
+    internal static string MiniOutput => Fixtures.Path2("mini", "e2e-sum", "output");
 
     private static void AssertRel(double expected, double actual, double rtol)
     {
@@ -126,16 +126,22 @@ public class DifferentialDatasetTests
             var result = d.AttachClinical(path);
 
             Assert.Equal("PatientName", result.KeyColumn);
-            Assert.Equal(1.0, result.MatchRate, 9); // every sample name is present in the CSV
             Assert.Contains("Diagnosis", result.AddedColumns);
             Assert.Equal(before + 1, d.MetadataColumns.Count);
             // Recorded, because a report on a clinical column needs the file to be reproduced.
             Assert.Equal(new[] { Path.GetFullPath(path) }, d.AttachedClinicalCsvs);
 
-            // Every sample got a non-null Diagnosis and both categories are represented. (Bare sample
-            // names collide across merged plates, so exact per-index values are not asserted.)
+            // Every sample got its own diagnosis, except where a name used on both plates was listed
+            // with two: neither can be told to be the right one, so it gets none and is reported.
             var diag = d.MetadataValues("Diagnosis");
-            Assert.All(diag, v => Assert.False(string.IsNullOrEmpty(v)));
+            var given = Enumerable.Range(0, sampleNames.Length)
+                .ToLookup(i => sampleNames[i], i => i % 2 == 0 ? "AD" : "Control");
+            var twice = sampleNames.Where(n => given[n].Distinct().Count() > 1).ToArray();
+            for (var i = 0; i < sampleNames.Length; i++)
+                Assert.Equal(twice.Contains(sampleNames[i]) ? null : given[sampleNames[i]].First(), diag[i]);
+            Assert.NotEmpty(twice);
+            Assert.Equal(twice, result.AmbiguousSamples.ToArray());
+            Assert.Equal((sampleNames.Length - twice.Length) / (double)sampleNames.Length, result.MatchRate, 12);
             Assert.Contains("AD", diag);
             Assert.Contains("Control", diag);
         }
@@ -196,6 +202,59 @@ public class DifferentialDatasetTests
         var aligned = DifferentialDataset.AlignSampleColumns(cols, meta, new[] { "sample", "sample_type" });
 
         Assert.Equal(new[] { "R2__@__X" }, aligned.Select(a => a.Col)); // R1 ambiguous, dropped
+    }
+
+    /// <summary>
+    /// Regression: a clinical CSV that lists only SOME samples must leave the rest without a value.
+    /// Every mini replicate is named "IRType-Plasma-...", so a token shared by all of them ("IRTYPE")
+    /// is a substring of every clinical key. The substring fallback used to take the FIRST clinical
+    /// row containing it, which handed every unlisted sample row one's group - on a real cohort that
+    /// put 50 pools, blanks and other diagnoses into the ALS arm ("ALS 68 vs HC 7" instead of
+    /// "ALS 18 vs HC 7") while reporting 100% of samples matched.
+    /// </summary>
+    [Fact]
+    public void AttachClinical_PartialTable_LeavesUnlistedSamplesWithoutAGroup()
+    {
+        var d = DifferentialDataset.Load(MiniOutput, FeatureLevel.Protein);
+        var names = d.MetadataValues("sample");
+        var listed = names.Distinct().Take(20).Select((n, i) => (Name: n!, Group: i % 2 == 0 ? "ALS" : "HC"))
+            .ToList();
+        var groupOf = listed.ToDictionary(l => l.Name, l => l.Group);
+
+        var path = Path.Combine(Path.GetTempPath(), $"prism-clin-{Guid.NewGuid():N}.csv");
+        try
+        {
+            File.WriteAllLines(path, new[] { "Replicate,condition" }
+                .Concat(listed.Select(l => $"{l.Name},{l.Group}")));
+
+            var result = d.AttachClinical(path);
+
+            Assert.Equal("Replicate", result.KeyColumn);
+            var condition = d.MetadataValues("condition");
+            for (var i = 0; i < names.Length; i++)
+                Assert.Equal(groupOf.TryGetValue(names[i]!, out var g) ? g : null, condition[i]);
+
+            // The match rate is the true one, and the unmatched samples are named and counted.
+            var matched = names.Count(n => groupOf.ContainsKey(n!));
+            Assert.True(matched < names.Length / 2, "premise: the table covers well under half the samples");
+            Assert.Equal(names.Length, result.SampleCount);
+            Assert.Equal(matched, result.MatchedSamples);
+            Assert.Equal(matched / (double)names.Length, result.MatchRate, 12);
+            Assert.Equal(names.Length - matched, result.UnmatchedSamples.Count);
+            Assert.Equal((20, 20), (result.ClinicalRowsMatched, result.ClinicalRowCount));
+            Assert.Contains($"matched {matched} of {names.Length} samples", result.Describe(),
+                StringComparison.Ordinal);
+
+            // And the contrast built on it holds exactly the listed samples, split as listed.
+            var arms = ContrastArms.Resolve(condition, new[] { "HC" }, new[] { "ALS" });
+            Assert.True(arms.Ok, arms.Error);
+            Assert.Equal(names.Count(n => groupOf.TryGetValue(n!, out var g) && g == "HC"), arms.A.Count);
+            Assert.Equal(names.Count(n => groupOf.TryGetValue(n!, out var g) && g == "ALS"), arms.B.Count);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]

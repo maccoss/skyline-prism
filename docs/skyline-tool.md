@@ -860,9 +860,14 @@ in the Skyline document. (It was labeled *Clinical CSV* up to dotnet-v26.30.0, a
 `--clinical`.) The identifier column is detected by value — the column whose entries best
 match the sample names, preferring a near one-to-one match so a low-cardinality column cannot win by
 coincidence — and every other column is added to the metadata, so it becomes available in **Group by**
-and **Adjust for** across the Differential and Markers panes. If nothing matches at least half the
-samples, nothing is added and the status line says so. The same join runs headless as
-`prism differential --additional-metadata <csv>`, and a quant report records which file it used.
+and **Adjust for** across the Differential and Markers panes. The table may list only some samples:
+the rest get no value, which leaves them out of any contrast on one of its columns, and the status line
+gives the true matched count and names the first few unmatched samples. A sample is matched by its whole
+name or by a whole ID within it, never by part of an ID, and one that fits more than one row is left
+unmatched. If no column matches at least half the samples or half of the table's rows, nothing is added
+and the status line says so. [The matching rules](differential-analysis.md) are described with the command
+line; the surest key is a column of the replicate names. The same join runs headless as `prism differential --additional-metadata <csv>`, and a quant report records which file it
+used.
 
 ---
 
