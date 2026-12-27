@@ -964,7 +964,11 @@ public partial class MainWindow : Window
             return;
         try
         {
-            var config = Provenance.LoadConfig(dlg.FileName);
+            var config = Provenance.LoadConfig(dlg.FileName, out _, m => Log("NOTE: " + m));
+            // As the command line does. A name no box holds would leave the box on its last choice, and the
+            // run would use that while the log said the file's settings were loaded.
+            config.ValidateNormalization();
+            config.CanonicalizeNormalizationMethods();
             ApplyConfigToUi(config);
             Log($"Loaded settings from provenance: {dlg.FileName}");
         }
