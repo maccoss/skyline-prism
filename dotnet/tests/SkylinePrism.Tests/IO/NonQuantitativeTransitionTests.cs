@@ -255,6 +255,23 @@ public sealed class NonQuantitativeTransitionTests : IDisposable
         Assert.Contains("Fragment Ion", ex.Message);
     }
 
+    /// <summary>
+    /// Without a charge, y7 at 1+ and at 2+ look like one transition, and flagging one would drop both.
+    /// </summary>
+    [Theory]
+    [InlineData("Precursor Charge")]
+    [InlineData("Product Charge")]
+    public void FlaggedReportWithoutAChargeColumn_IsRefused(string missing)
+    {
+        var present = missing == "Precursor Charge" ? "Product Charge" : "Precursor Charge";
+        var path = Path.Combine(_dir, "doc.csv");
+        File.WriteAllText(path,
+            $"Peptide Modified Sequence Unimod Ids,Fragment Ion,{present},Area,Replicate Name,Quantitative\n"
+            + "PEPTIDER,y7,1,5,S1,False\nPEPTIDER,y7,2,6,S1,True\n");
+        var ex = Assert.Throws<InvalidOperationException>(() => Merge(path));
+        Assert.Contains("no column " + missing, ex.Message);
+    }
+
     /// <summary>The charge columns are optional to a merge, and nothing here is switched off.</summary>
     [Fact]
     public void NothingFlagged_NeedsNoKeyColumns()

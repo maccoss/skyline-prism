@@ -63,6 +63,7 @@ form keeps the light.
 
 A peptide with no transition left is not quantified; the run log counts these. A report with no
 `Quantitative` column is used whole, with a `WARNING`, because nothing in it says what was switched off.
+When something is switched off, every report needs those four columns, and one without them stops the run.
 
 ### Output Parquet Schemas
 

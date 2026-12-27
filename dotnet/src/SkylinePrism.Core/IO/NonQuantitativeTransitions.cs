@@ -128,14 +128,15 @@ internal static class NonQuantitativeTransitions
         + $"WHERE nonquantitative_key IS NULL OR {MzSql(header)} < nonquantitative_mz - {MzTolerance}";
 
     /// <summary>
-    /// Refuse a report that says a transition is flagged but not which: without the peptide and the
-    /// fragment ion, the key would match far more than what was switched off.
+    /// Refuse a report that does not say which transition is flagged: without the peptide, the fragment
+    /// ion and both charges, the key would match more than what was switched off (y7 at 1+ and at 2+).
     /// </summary>
     internal static void RequireKeyColumns(
         string filePath, ICollection<string> header, ColumnOverrides? overrides)
     {
         var cols = SkylineColumns.Detect(header, overrides);
-        var missing = new[] { cols.Peptide, cols.Transition }.Where(c => !header.Contains(c)).ToList();
+        var missing = new[] { cols.Peptide, cols.Transition, cols.PrecursorCharge, cols.ProductCharge }
+            .Where(c => !header.Contains(c)).ToList();
         if (missing.Count > 0)
             throw new InvalidOperationException(
                 $"{Path.GetFileName(filePath)}: cannot tell which transitions are marked non-quantitative "
@@ -144,7 +145,8 @@ internal static class NonQuantitativeTransitions
 
     /// <summary>
     /// SQL for a transition's identity, comparable between reports whatever type each stored its columns
-    /// as. A charge column the report lacks is left blank.
+    /// as. A column the report lacks is left blank, which only a report with nothing flagged gets away
+    /// with (<see cref="RequireKeyColumns"/>).
     /// </summary>
     private static string KeySql(ICollection<string> header, ColumnOverrides? overrides)
     {
