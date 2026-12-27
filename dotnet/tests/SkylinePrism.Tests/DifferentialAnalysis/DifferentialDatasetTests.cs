@@ -126,16 +126,22 @@ public class DifferentialDatasetTests
             var result = d.AttachClinical(path);
 
             Assert.Equal("PatientName", result.KeyColumn);
-            Assert.Equal(1.0, result.MatchRate, 9); // every sample name is present in the CSV
             Assert.Contains("Diagnosis", result.AddedColumns);
             Assert.Equal(before + 1, d.MetadataColumns.Count);
             // Recorded, because a report on a clinical column needs the file to be reproduced.
             Assert.Equal(new[] { Path.GetFullPath(path) }, d.AttachedClinicalCsvs);
 
-            // Every sample got a non-null Diagnosis and both categories are represented. (Bare sample
-            // names collide across merged plates, so exact per-index values are not asserted.)
+            // Every sample got its own diagnosis, except where a name used on both plates was listed
+            // with two: neither can be told to be the right one, so it gets none and is reported.
             var diag = d.MetadataValues("Diagnosis");
-            Assert.All(diag, v => Assert.False(string.IsNullOrEmpty(v)));
+            var given = Enumerable.Range(0, sampleNames.Length)
+                .ToLookup(i => sampleNames[i], i => i % 2 == 0 ? "AD" : "Control");
+            var twice = sampleNames.Where(n => given[n].Distinct().Count() > 1).ToArray();
+            for (var i = 0; i < sampleNames.Length; i++)
+                Assert.Equal(twice.Contains(sampleNames[i]) ? null : given[sampleNames[i]].First(), diag[i]);
+            Assert.NotEmpty(twice);
+            Assert.Equal(twice, result.AmbiguousSamples);
+            Assert.Equal((sampleNames.Length - twice.Length) / (double)sampleNames.Length, result.MatchRate, 12);
             Assert.Contains("AD", diag);
             Assert.Contains("Control", diag);
         }

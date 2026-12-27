@@ -619,20 +619,24 @@ A table may list only the samples a contrast needs. A sample with no row gets no
 the table's columns, so a contrast on one leaves it out of both arms, and the join reports how many
 samples matched and names the first few that did not.
 
-A sample is matched to a row by its whole name (a data file extension such as `.raw` is ignored), or by
+A sample is matched to a row by its whole name (for a data file such as `D:\runs\S1.raw`, the folder and
+extension are ignored), or by
 a whole ID within the name: `ALS-1` matches `Plate1_ALS-1_rep1` but not `Plate1_ALS-12_rep1`, and where
-both `ALS-1` and `ALS-1-B` are in the table, the longer one is used. Three cases are left unmatched and
+both `ALS-1` and `ALS-1-B` are in the table, the longer one is used. These are left unmatched and
 reported, because a wrong match would silently give a sample another subject's diagnosis:
 
-- the name holds the IDs of two different rows, or an ID that several differing rows share;
-- the ID is a bare number that the names use for more than one thing, as with subject `1` when there is
-  both a `Plasma_1` and a `Pool_1`;
+- the name holds the IDs of two different rows, or a name or ID that several differing rows share;
+- a control (reference, QC or blank) and a study sample share the ID, as they do a plate or a well;
+- the ID is a bare number and the names have numbers in more than one place, as with `Plasma_1` and
+  `Pool_3`;
 - the ID is a bare word, such as `ALS` or `Pool`, that more than one sample has.
 
 The key column is found by value, and must match at least half the samples or half of the table's rows;
 matches on a bare number or word do not count toward the rows. Otherwise the table is refused rather than
 silently ignored, since the command almost certainly depends on one of its columns. The surest key is a
-column of the replicate names themselves.
+column of the replicate names themselves, and a column that matches by whole names is preferred. Check the
+column the join says it used: without controls in the run, a plate cannot be told from a subject with many
+visits.
 
 `--additional-metadata` can be given more than once; the tables are joined in the order given. It was called `--clinical` up to
 dotnet-v26.30.0, and that name still works - every quant report written before then records its

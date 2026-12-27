@@ -17,10 +17,11 @@ public class ClinicalKeyMatcherTests
 
     /// <summary>Joins, and returns the key cell of the row each sample got, or null.</summary>
     private static (ClinicalKeyMatch Match, Dictionary<string, string?> KeyOf) Join(
-        string[] header, IEnumerable<string[]> rows, IEnumerable<string> samples)
+        string[] header, IEnumerable<string[]> rows, IEnumerable<string> samples,
+        Func<string, bool>? isControl = null)
     {
         var (r, s) = (rows.ToArray(), samples.ToArray());
-        var match = ClinicalKeyMatcher.Infer(header, r, s);
+        var match = ClinicalKeyMatcher.Infer(header, r, s, isControl is null ? null : s.Select(isControl).ToArray());
         return (match, s.Select((name, i) => (name, i)).ToDictionary(
             x => x.name, x => match.Map.TryGetValue(x.i, out var row) ? r[row][match.KeyIndex] : null));
     }
@@ -103,12 +104,95 @@ public class ClinicalKeyMatcherTests
     }
 
     [Fact]
-    public void AValueHoldingTheWholeSampleName_Matches()
+    public void APathToADataFile_MatchesByTheFileName()
     {
         var (_, keyOf) = Join(new[] { "Path", "dx" },
-            Range(1, 12).Select(i => new[] { $@"D:\runs\S_{i}_tech.raw", "x" }), Range(1, 12).Select(i => $"S_{i}"));
+            Range(1, 12).Select(i => new[] { $@"D:\runs\S_{i}.raw", "x" }), Range(1, 12).Select(i => $"S_{i}"));
 
-        Assert.All(Range(1, 12), i => Assert.Equal($@"D:\runs\S_{i}_tech.raw", keyOf[$"S_{i}"]));
+        Assert.All(Range(1, 12), i => Assert.Equal($@"D:\runs\S_{i}.raw", keyOf[$"S_{i}"]));
+    }
+
+    /// <summary>An unlisted sample is not the longer ID that its name is the start of.</summary>
+    [Fact]
+    public void ANameInsideALongerId_IsNotThatId()
+    {
+        var (_, keyOf) = Join(new[] { "Subject", "dx" }, new[] { new[] { "ALS-1-B", "PD" } },
+            new[] { "ALS-1", "2026_ALS-1-B_r1" });
+
+        Assert.Null(keyOf["ALS-1"]);
+        Assert.Equal("ALS-1-B", keyOf["2026_ALS-1-B_r1"]);
+    }
+
+    /// <summary>A replicate name listed twice with different values has no one answer.</summary>
+    [Fact]
+    public void ANameOnDifferingRows_IsAmbiguous()
+    {
+        var samples = new[] { "S001", "S002", "S003" };
+        var (match, keyOf) = Join(new[] { "Replicate", "dx" },
+            new[] { new[] { "S001", "ALS" }, new[] { "S001", "HC" }, new[] { "S002", "HC" }, new[] { "S003", "PD" } },
+            samples);
+
+        Assert.Null(keyOf["S001"]);
+        Assert.Equal(new[] { "S001" }, Ambiguous(match, samples));
+        Assert.Equal(("S002", "S003"), (keyOf["S002"], keyOf["S003"]));
+    }
+
+    /// <summary>Run-order numbers never repeat, so no number is claimed twice; the text before them differs.</summary>
+    [Fact]
+    public void ARunningNumber_IsNotASubject()
+    {
+        var (match, _) = Join(new[] { "Subject", "dx" }, Range(1, 5).Select(i => new[] { $"{i}", "ALS" }),
+            new[] { "Plasma_1", "Plasma_2", "Pool_3", "Plasma_4", "Blank_5" });
+
+        Assert.Empty(match.Map);
+        Assert.Equal(5, match.Ambiguous.Count);
+    }
+
+    /// <summary>The 12 of a December date is in every name, so it is not subject 12.</summary>
+    [Fact]
+    public void ADateInEveryName_IsNotASubject()
+    {
+        var samples = Range(1, 75).Select(i => $"2026-12-05-Plasma-{i}").ToArray();
+        var (match, keyOf) = Join(new[] { "Subject", "dx" },
+            Range(1, 40).Where(i => i != 12).Append(12).Select(i => new[] { $"{i}", "ALS" }), samples);
+
+        Assert.All(Range(41, 75), i => Assert.Null(keyOf[$"2026-12-05-Plasma-{i}"]));
+        Assert.All(match.Map, m => Assert.EndsWith($"-{(m.Value < 11 ? m.Value + 1 : m.Value == 39 ? 12 : m.Value + 2)}",
+            samples[m.Key], StringComparison.Ordinal));
+        Assert.Equal(39, match.Map.Count); // subject 12's own sample holds only the date's 12 twice over
+    }
+
+    /// <summary>
+    /// A well reaches as many rows as the replicate names do, by also taking the samples at the same wells
+    /// of the other plates - and one mistyped replicate name must not hand it the join.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReplicateNames_BeatWells(bool mistyped)
+    {
+        var samples = Range(1, 3).SelectMany(p => Range(1, 25).Select(w => $"P{p}_A{w}_K{p * 100 + w}")).ToArray();
+        var (match, _) = Join(new[] { "Well", "Replicate", "dx" },
+            Range(1, 25).Select(w => new[] { $"A{w}", samples[w - 1] + (mistyped && w == 9 ? "x" : ""), "ALS" }), samples);
+
+        Assert.Equal(1, match.KeyIndex);
+        Assert.Equal(mistyped ? 24 : 25, match.Map.Count);
+        Assert.All(match.Map.Keys, i => Assert.StartsWith("P1_", samples[i], StringComparison.Ordinal));
+    }
+
+    /// <summary>With no subject in the names, a plate must not stand in for one: the controls are on it too.</summary>
+    [Fact]
+    public void AnIdControlsShareWithStudySamples_IsRefused()
+    {
+        var header = new[] { "SubjectID", "Plate", "dx" };
+        var rows = new[] { new[] { "P001", "Plate1", "ALS" }, new[] { "P002", "Plate2", "HC" } };
+        var samples = Range(1, 2).SelectMany(p => new[] { "W01", "W02", "Pool" }.Select(w => $"Run_Plate{p}_{w}")).ToArray();
+
+        var (match, _) = Join(header, rows, samples, s => s.EndsWith("Pool", StringComparison.Ordinal));
+
+        Assert.False(match.Accepted);
+        Assert.Empty(match.Map);
+        Assert.Equal(6, match.Ambiguous.Count);
     }
 
     [Fact]

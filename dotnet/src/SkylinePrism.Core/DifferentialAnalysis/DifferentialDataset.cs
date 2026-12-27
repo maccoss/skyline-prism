@@ -375,7 +375,11 @@ public sealed class DifferentialDataset
         for (var i = 0; i < n; i++)
             sampleNames[i] = names?[i] ?? SampleIds[i];
 
-        var match = ClinicalKeyMatcher.Infer(header, rows, sampleNames);
+        var isControl = _metaByColumn.TryGetValue("sample_type", out var types)
+            ? types.Select(t => ControlSampleTypes.IsControl(t)
+                || string.Equals(ReplicateMetadata.MapSampleType(t), "blank", StringComparison.Ordinal)).ToArray()
+            : null;
+        var match = ClinicalKeyMatcher.Infer(header, rows, sampleNames, isControl);
         var ambiguous = match.Ambiguous.Select(i => sampleNames[i]).ToList();
         if (!match.Accepted)
             return new ClinicalAttachResult(null, match.Rate, 0, Array.Empty<string>())

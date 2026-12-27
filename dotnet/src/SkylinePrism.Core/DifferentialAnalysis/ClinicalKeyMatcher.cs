@@ -41,6 +41,11 @@ internal sealed record ClinicalKeyMatch(
 /// diagnoses, none of them in the table, joined the ALS arm of a 75-injection cohort. Requiring the piece
 /// to be in only ONE row is not enough either: a table with a single row from Plate3 still gives that row
 /// to every unlisted sample of Plate3.</para>
+///
+/// <para>So an ID within a name counts only if nothing shows it to be something other than a subject:
+/// every sample has it (a project, a year), a control and a study sample share it (a plate, a well, a run
+/// number), or the names use bare numbers in more than one place. A plate-like column cannot be told from
+/// a subject with many visits when a cohort has no controls; the join reports the column it used.</para>
 /// </summary>
 /// <remarks>
 /// The explorer's <c>_match_clinical_column</c> and <c>infer_clinical_key</c> are the origin of this join.
@@ -49,27 +54,32 @@ internal static class ClinicalKeyMatcher
 {
     private static readonly Regex Pieces = new(@"[\p{L}\p{Nd}]+", RegexOptions.CultureInvariant);
 
-    private static readonly Regex FileExtension = new(
-        @"\.(RAW|MZML|MZXML|D|WIFF2?|LCD)$", RegexOptions.CultureInvariant);
+    private static readonly Regex DataFile = new(
+        @"^(?:.*[\\/])?(?<stem>[^\\/]+)\.(?:RAW|MZML|MZXML|D|WIFF2?|LCD)$", RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// The column that best identifies the samples: among those that cover enough to be joined on, or
-    /// among all when none does, the highest product of the fraction of samples matched and the fraction
-    /// of matches that went to distinct rows. The second factor keeps a column with few values, such as a
-    /// plate, from beating the sample's own ID.
+    /// The column that best identifies the samples. One that covers enough to be joined on comes first,
+    /// then one matched mostly by whole sample names, then the one whose matches went to the most rows,
+    /// and last the one with fewer samples to a row: a well holds a different sample on every plate, so
+    /// it reaches as many rows as the replicate names do, with the wrong samples among them.
     /// </summary>
+    /// <param name="header">The table's column names.</param>
+    /// <param name="rows">The table's rows.</param>
+    /// <param name="sampleNames">The replicate name of each sample.</param>
+    /// <param name="isControl">Which samples are reference, QC or blank injections; null when unknown.</param>
     internal static ClinicalKeyMatch Infer(
-        IReadOnlyList<string> header, IReadOnlyList<string[]> rows, IReadOnlyList<string> sampleNames)
+        IReadOnlyList<string> header, IReadOnlyList<string[]> rows, IReadOnlyList<string> sampleNames,
+        IReadOnlyList<bool>? isControl = null)
     {
         var rowCount = rows.Count(r => r.Any(cell => !string.IsNullOrWhiteSpace(cell)));
         var samples = sampleNames.Select(name => new SampleName(name)).ToArray();
 
         var best = new ClinicalKeyMatch(
             -1, 0.0, 0.0, rowCount, new Dictionary<int, int>(), Array.Empty<int>());
-        var bestScore = 0.0;
+        var bestRank = (Accepted: false, ByName: false, Rows: 0, Samples: 0);
         for (var c = 0; c < header.Count; c++)
         {
-            var (hits, ambiguous) = MatchColumn(rows, c, samples);
+            var (hits, ambiguous) = MatchColumn(rows, c, samples, isControl);
             if (hits.Count == 0)
             {
                 // Kept only to say why nothing was joined.
@@ -82,21 +92,25 @@ internal static class ClinicalKeyMatcher
             var specificRows = hits.Values.Where(h => h.Specific).Select(h => h.Row).Distinct().Count();
             var match = new ClinicalKeyMatch(
                 c, map.Count / (double)samples.Length, specificRows / (double)rowCount, rowCount, map, ambiguous);
-            var score = match.Rate * map.Values.Distinct().Count() / map.Count;
-            if (best.KeyIndex < 0 || (match.Accepted, score).CompareTo((best.Accepted, bestScore)) > 0)
+            var rank = (match.Accepted, ByName: 2 * hits.Values.Count(h => h.WholeName) >= hits.Count,
+                Rows: map.Values.Distinct().Count(), Samples: -map.Count);
+            if (best.KeyIndex < 0 || rank.CompareTo(bestRank) > 0)
             {
                 best = match;
-                bestScore = score;
+                bestRank = rank;
             }
         }
 
         return best;
     }
 
-    /// <summary>A sample's row. <c>Specific</c> when a coincidence is not a likely explanation.</summary>
-    private readonly record struct Hit(int Row, bool Specific);
+    /// <summary>
+    /// A sample's row. <c>Specific</c> when a coincidence is not a likely explanation: a whole name or an
+    /// ID, rather than a bare number or word.
+    /// </summary>
+    private readonly record struct Hit(int Row, bool Specific, bool WholeName);
 
-    /// <summary>A sample name upper-cased, without a data file's extension, and the pieces it is made of.</summary>
+    /// <summary>A normalized sample name and the pieces it is made of.</summary>
     private sealed class SampleName
     {
         public SampleName(string? name)
@@ -111,8 +125,13 @@ internal static class ClinicalKeyMatcher
         public (int Start, int End)[] Spans { get; }
     }
 
-    private static string Normalize(string? value) =>
-        FileExtension.Replace((value ?? string.Empty).Trim().ToUpperInvariant(), string.Empty);
+    /// <summary>Upper-cased; for a data file, its name without the folder and extension.</summary>
+    private static string Normalize(string? value)
+    {
+        var text = (value ?? string.Empty).Trim().ToUpperInvariant();
+        var file = DataFile.Match(text);
+        return file.Success ? file.Groups["stem"].Value : text;
+    }
 
     private static bool HasLetter(string s) => s.Any(char.IsLetter);
 
@@ -120,144 +139,114 @@ internal static class ClinicalKeyMatcher
 
     /// <summary>Match every sample to a row by the values of one column.</summary>
     private static (Dictionary<int, Hit> Hits, List<int> Ambiguous) MatchColumn(
-        IReadOnlyList<string[]> rows, int column, SampleName[] samples)
+        IReadOnlyList<string[]> rows, int column, SampleName[] samples, IReadOnlyList<bool>? isControl)
     {
-        var firstRow = new Dictionary<string, int>(StringComparer.Ordinal);
-        // The same values without punctuation at the ends, as they are looked for inside a name. Null
-        // when different rows hold the value: it then names neither.
-        var rowOfId = new Dictionary<string, int?>(StringComparer.Ordinal);
-        for (var r = 0; r < rows.Count; r++)
-        {
-            var value = column < rows[r].Length ? Normalize(rows[r][column]) : string.Empty;
-            if (value.Length == 0)
-                continue;
-            firstRow.TryAdd(value, r);
-            var pieces = Pieces.Matches(value);
-            if (pieces.Count == 0)
-                continue;
-            var id = value[pieces[0].Index..(pieces[^1].Index + pieces[^1].Length)];
-            if (!rowOfId.TryGetValue(id, out var seen))
-                rowOfId[id] = r;
-            else if (seen is { } other && !rows[other].SequenceEqual(rows[r]))
-                rowOfId[id] = null;
-        }
-
+        var (rowOfName, rowOfId) = RowsByValue(rows, column);
         var hits = new Dictionary<int, Hit>();
         var ambiguous = new SortedSet<int>();
 
         // The whole name. A name used on several plates is several samples of one row.
-        var rowsOfNames = new HashSet<int>();
+        var found = new List<(int Sample, IdInName Id)>();
         for (var i = 0; i < samples.Length; i++)
-            if (firstRow.TryGetValue(samples[i].Text, out var row))
-            {
-                hits[i] = new Hit(row, HasLetter(samples[i].Text));
-                rowsOfNames.Add(row);
-            }
-
-        // A whole ID within the name.
-        var weak = new List<(int Sample, int Row, string Id, string Before)>();
-        for (var i = 0; i < samples.Length; i++)
-        {
-            if (hits.ContainsKey(i))
-                continue;
-            var found = IdsWithin(samples[i], rowOfId);
-            if (found.Count == 0)
-            {
-                if (RowNaming(samples[i], rowOfId, out var several) is { } row && !rowsOfNames.Contains(row))
-                    hits[i] = new Hit(row, Specific: true);
-                else if (several)
-                    ambiguous.Add(i);
-            }
-            else if (found.Any(f => f.Row is null) || found.Select(f => f.Row).Distinct().Count() > 1)
-                ambiguous.Add(i);
-            else if (HasLetter(found[0].Id) && HasDigit(found[0].Id))
-                hits[i] = new Hit(found[0].Row!.Value, Specific: true);
+            if (!rowOfName.TryGetValue(samples[i].Text, out var row))
+                found.AddRange(IdsWithin(samples[i], rowOfId).Select(id => (i, id)));
+            else if (row is { } r)
+                hits[i] = new Hit(r, HasLetter(samples[i].Text), WholeName: true);
             else
-                weak.Add((i, found[0].Row!.Value, found[0].Id, samples[i].Text[..found[0].Start]));
+                ambiguous.Add(i);
+
+        // An ID that every sample has is the project or the year.
+        var samplesWith = found.GroupBy(f => f.Id.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(f => f.Sample).Distinct().Count(), StringComparer.Ordinal);
+        if (samples.Length > 1)
+            found.RemoveAll(f => samplesWith[f.Id.Id] == samples.Length);
+
+        // The names number one thing if every number found follows the same text. With Plasma_1 and
+        // Pool_3, or 2026-12-Plasma-7 in a table that has a subject 12, a number is no subject's ID.
+        // What follows a subject is not compared: it is usually the visit.
+        var numbersAreIds = found.Where(f => !HasLetter(f.Id.Id))
+            .Select(f => WithoutDigits(f.Id.Before)).Distinct(StringComparer.Ordinal).Count() <= 1;
+
+        var byId = new List<(int Sample, int Row, bool Specific)>();
+        foreach (var ids in found.GroupBy(f => f.Sample))
+        {
+            var id = ids.First().Id;
+            var letters = HasLetter(id.Id);
+            // A bare word is an ID only if one sample has it; "ALS", "Pool" and the like are in many.
+            var isId = letters ? HasDigit(id.Id) || samplesWith[id.Id] == 1 : numbersAreIds;
+            if (isId && id.Row is { } row && ids.All(f => f.Id.Row == row))
+                byId.Add((ids.Key, row, letters && HasDigit(id.Id)));
+            else
+                ambiguous.Add(ids.Key);
         }
 
-        // A bare number is an ID only if the names use it for one thing. With Plasma_1 and Pool_1 both
-        // there, "1" is not a subject, and neither is the 7 of a Pool_7 that has no Plasma_7 beside it.
-        // Only the text before the number is compared: what follows a subject is usually the visit.
-        var numbers = weak.Where(w => !HasLetter(w.Id)).ToList();
-        var numbersAreIds = numbers.GroupBy(w => w.Row)
-            .All(g => g.Select(w => WithoutDigits(w.Before)).Distinct(StringComparer.Ordinal).Count() == 1);
-        // A bare word is one only if a single sample has it; "ALS", "Pool" and the like are in many.
-        var samplesWithWord = weak.Where(w => HasLetter(w.Id)).GroupBy(w => w.Row)
-            .ToDictionary(g => g.Key, g => g.Select(w => samples[w.Sample].Text).Distinct(StringComparer.Ordinal).Count());
-        foreach (var w in weak)
-            if (HasLetter(w.Id) ? samplesWithWord[w.Row] == 1 : numbersAreIds)
-                hits[w.Sample] = new Hit(w.Row, Specific: false);
+        // A plate, a well or a run number: something controls and study samples have in common.
+        var notSubjects = isControl is not null
+            && byId.GroupBy(m => m.Row).Any(g => g.Select(m => isControl[m.Sample]).Distinct().Count() > 1);
+        foreach (var m in byId)
+            if (notSubjects)
+                ambiguous.Add(m.Sample);
             else
-                ambiguous.Add(w.Sample);
+                hits[m.Sample] = new Hit(m.Row, m.Specific, WholeName: false);
 
         return (hits, ambiguous.ToList());
     }
 
     /// <summary>
+    /// The row of each value of a column: as a whole name, and without punctuation at its ends, as it is
+    /// looked for inside a name. Null when rows that differ hold the value, which then names neither.
+    /// </summary>
+    private static (Dictionary<string, int?> OfName, Dictionary<string, int?> OfId) RowsByValue(
+        IReadOnlyList<string[]> rows, int column)
+    {
+        var ofName = new Dictionary<string, int?>(StringComparer.Ordinal);
+        var ofId = new Dictionary<string, int?>(StringComparer.Ordinal);
+        for (var r = 0; r < rows.Count; r++)
+        {
+            var value = column < rows[r].Length ? Normalize(rows[r][column]) : string.Empty;
+            if (value.Length == 0)
+                continue;
+            Add(ofName, value, r);
+            var pieces = Pieces.Matches(value);
+            if (pieces.Count > 0)
+                Add(ofId, value[pieces[0].Index..(pieces[^1].Index + pieces[^1].Length)], r);
+        }
+
+        return (ofName, ofId);
+
+        void Add(Dictionary<string, int?> index, string value, int row)
+        {
+            if (!index.TryGetValue(value, out var seen))
+                index[value] = row;
+            else if (seen is { } other && !rows[other].SequenceEqual(rows[row]))
+                index[value] = null;
+        }
+    }
+
+    /// <summary>An ID found in a sample name, what precedes it there, and its row (null when several).</summary>
+    private readonly record struct IdInName(string Id, string Before, int? Row);
+
+    /// <summary>
     /// The IDs written in a sample name as whole pieces of it, so that ALS-1 is not found in ALS-12. One
     /// inside a longer one is dropped: with both ALS-1 and ALS-1-B in the table, the longer is meant.
     /// </summary>
-    private static List<(int Start, int End, string Id, int? Row)> IdsWithin(
-        SampleName sample, Dictionary<string, int?> rowOfId)
+    private static List<IdInName> IdsWithin(SampleName sample, Dictionary<string, int?> rowOfId)
     {
-        var found = new List<(int Start, int End, string Id, int? Row)>();
+        var ids = new List<IdInName>();
+        var taken = new List<(int Start, int End)>();
         var spans = sample.Spans;
         for (var length = spans.Length; length >= 1; length--)
             for (var first = 0; first + length <= spans.Length; first++)
             {
                 var (start, end) = (spans[first].Start, spans[first + length - 1].End);
-                if (found.Any(f => f.Start <= start && end <= f.End))
+                if (taken.Any(t => t.Start <= start && end <= t.End)
+                    || !rowOfId.TryGetValue(sample.Text[start..end], out var row))
                     continue;
-                var id = sample.Text[start..end];
-                if (rowOfId.TryGetValue(id, out var row))
-                    found.Add((start, end, id, row));
+                taken.Add((start, end));
+                ids.Add(new IdInName(sample.Text[start..end], sample.Text[..start], row));
             }
 
-        return found;
-    }
-
-    /// <summary>
-    /// The one row whose value contains the whole sample name, as a file path or a longer label does.
-    /// Null when there is none, or when there are <paramref name="several"/>.
-    /// </summary>
-    private static int? RowNaming(SampleName sample, Dictionary<string, int?> rowOfId, out bool several)
-    {
-        several = false;
-        var name = sample.Text;
-        if (!HasLetter(name) || !HasDigit(name))
-            return null; // "Pool" inside "Plate1-Pool-3" names no sample
-
-        int? only = null;
-        foreach (var (id, row) in rowOfId)
-        {
-            if (!ContainsWhole(id, name))
-                continue;
-            if (row is null || only is not null)
-            {
-                several = true;
-                return null;
-            }
-
-            only = row;
-        }
-
-        return only;
-    }
-
-    /// <summary>Whether <paramref name="text"/> contains <paramref name="part"/> with no letter or digit against it.</summary>
-    private static bool ContainsWhole(string text, string part)
-    {
-        for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0;
-             at = text.IndexOf(part, at + 1, StringComparison.Ordinal))
-        {
-            var end = at + part.Length;
-            if ((at == 0 || !char.IsLetterOrDigit(text[at - 1]))
-                && (end == text.Length || !char.IsLetterOrDigit(text[end])))
-                return true;
-        }
-
-        return false;
+        return ids;
     }
 
     private static string WithoutDigits(string s) => string.Concat(s.Where(c => !char.IsDigit(c)));

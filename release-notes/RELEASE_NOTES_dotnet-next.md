@@ -51,8 +51,9 @@ as the GitHub Release description and fails if it is missing.
   `prism differential -a HC -b ALS` compared 68 "ALS" samples against 7 (the 50 unlisted pools,
   blanks and other diagnoses included) and reported 100% of samples matched; it now compares 18
   against 7. A sample is now matched only by its whole name or by a whole ID within it, so `ALS-12` no
-  longer takes the row of `ALS-1`, and one that could belong to more than one row is left unmatched.
-  Pools and blanks no longer match a subject by number (`Pool_1` and subject `1`).
+  longer takes the row of `ALS-1`, and one that could belong to more than one row is left unmatched,
+  including a replicate name that is on two rows with different values. An ID that a control and a study
+  sample share, such as a plate, a well or a run number, is not used as a sample's ID.
 - The join, in `prism differential --additional-metadata` and the Differential pane's Additional
   metadata input, now reports matched samples and table rows as counts and names the unmatched samples.
   A table is now also joined when its key column identifies at least half of the table's rows, even if
