@@ -165,7 +165,9 @@ files already written are left in place and rebuilt by the next run.</p>
     and QC samples before and after each step, in the QC report and the QC Plots view. If you ran
     the same reference material in every batch, <strong>Anchor ComBat on the Standard samples</strong> is
     there for two cases: batches that are not well balanced and blocked (different case/control ratios per
-    plate, for example), and results you want relative to that material. It is off by default.
+    plate, for example), and results you want relative to that material. It is off by default. When you use it, run two or more
+    reference replicates per batch if you can and check that the QC sample CV improves: with one per batch it
+    has made that CV worse on real data.
     Neither normalization nor batch correction is fitted to the QC samples in particular, so their CV
     is an honest check.</li>
   <li><strong>Batches</strong>: with two or more inputs, each input is a batch. With a single document,

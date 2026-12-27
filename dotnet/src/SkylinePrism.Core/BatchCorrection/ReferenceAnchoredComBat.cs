@@ -32,6 +32,37 @@ namespace SkylinePrism.Core.BatchCorrection;
 /// </summary>
 public static class ReferenceAnchoredComBat
 {
+    /// <summary>
+    /// The batches the references cannot fully anchor, one line for each kind, for the run log: those
+    /// with no reference sample, which the default policy corrects on their own average (the very
+    /// assumption anchoring is chosen to avoid), and those with one, which get no scale correction.
+    /// Empty when every batch has two or more.
+    /// </summary>
+    public static IReadOnlyList<string> DescribeThinBatches(
+        IReadOnlyList<string> batchLabels, IReadOnlyList<bool> referenceMask, string referenceType)
+    {
+        var counts = batchLabels
+            .Zip(referenceMask, (batch, isReference) => (batch, isReference))
+            .GroupBy(x => x.batch, x => x.isReference)
+            .Select(g => (Batch: g.Key, References: g.Count(r => r)))
+            .OrderBy(x => x.Batch, StringComparer.Ordinal)
+            .ToList();
+
+        string Named(int references) =>
+            string.Join(", ", counts.Where(c => c.References == references).Select(c => $"'{c.Batch}'"));
+
+        var lines = new List<string>();
+        if (Named(0) is { Length: > 0 } none)
+            lines.Add($"WARNING: ComBat: no '{referenceType}' sample in batch(es) {none}. They are NOT "
+                + "anchored: each is corrected on its own samples' average, which assumes it holds "
+                + "samples comparable to the other batches.");
+        if (Named(1) is { Length: > 0 } one)
+            lines.Add($"ComBat: only one '{referenceType}' sample in batch(es) {one}; the whole "
+                + "correction there rests on that injection, and only the level is corrected, not the "
+                + "spread. Check the QC sample CVs before and after correction.");
+        return lines;
+    }
+
     public static double[,] Run(
         double[,] data,
         IReadOnlyList<string> batchLabels,

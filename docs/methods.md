@@ -579,8 +579,8 @@ With balanced, blocked batches and no need for a common reference, standard ComB
 | References in the batch | What happens |
 |---|---|
 | ≥ 2 | Full location + scale correction, empirical-Bayes shrunk. |
-| exactly 1 | **Location only.** One reference is a level, not a spread, so there is nothing to estimate a scale from. |
-| 0, `no_reference_batch="fallback"` (default) | **Location only, from the batch's own average** — i.e. the grand-mean assumption, taken deliberately and only for that batch, and logged. A scale is *not* estimated here: that fit set's spread is biological, and rescaling by it would shrink real signal. |
+| exactly 1 | **Location only.** One reference is a level, not a spread, so there is nothing to estimate a scale from. The log names the batch. |
+| 0, `no_reference_batch="fallback"` (default) | **Location only, from the batch's own average** — i.e. the grand-mean assumption, taken deliberately and only for that batch, and the log names the batch in a warning. A scale is *not* estimated here: that fit set's spread is biological, and rescaling by it would shrink real signal. |
 | 0, `no_reference_batch="skip"` | Left exactly as it came in. It also gets no vote in the hold-out screening — a batch that is not being fitted cannot veto a feature. |
 | 0, `no_reference_batch="error"` | The run stops. |
 

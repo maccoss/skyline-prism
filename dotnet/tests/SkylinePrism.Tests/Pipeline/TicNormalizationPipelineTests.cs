@@ -382,6 +382,35 @@ public class TicNormalizationPipelineTests : IDisposable
         Assert.Contains(log, l => l.Contains("NOTE: ComBat removes every consistent difference", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A batch with no reference sample is not anchored, which is what the setting was chosen for, so the
+    /// log has to name it: one reference in the first document, none in the second.
+    /// </summary>
+    [Fact]
+    public void ReferenceAnchoredComBat_NamesTheBatchThatIsNotAnchored()
+    {
+        // S0's type is stated in both: one left Unknown takes the type of the same name elsewhere.
+        string WithFirstReplicate(string label, string type)
+        {
+            var path = Path.Combine(_dir, label + ".metadata.csv");
+            File.WriteAllLines(path, new[] { "Replicate,SampleType" }
+                .Concat(Enumerable.Range(0, Replicates)
+                    .Select(r => $"S{r},{(r == 0 ? type : "Unknown")}")));
+            return path;
+        }
+
+        var config = Config(combat: true, peptides: "median", proteins: "median");
+        config.BatchCorrection.ReferenceAnchored = true;
+        var (_, log) = Run(config,
+            new[] { WriteReport("Plate1", PlasmaTic), WriteReport("Plate2", PlasmaTic) },
+            new[] { WithFirstReplicate("Plate1", "Standard"), WithFirstReplicate("Plate2", "Quality Control") });
+
+        var none = Assert.Single(log, l => l.Contains("NOT anchored", StringComparison.Ordinal));
+        Assert.Contains("'Plate2'", none);
+        Assert.DoesNotContain("'Plate1'", none);
+        Assert.Contains("'Plate1'", Assert.Single(log, l => l.Contains("only one 'reference'", StringComparison.Ordinal)));
+    }
+
     private string WriteMetadata(string label, string matrix)
     {
         var path = Path.Combine(_dir, label + ".metadata.csv");

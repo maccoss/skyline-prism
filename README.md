@@ -55,7 +55,7 @@ PRISM ships two ways to run the same pipeline:
 - **Batch correction** — full empirical-Bayes ComBat, applied at the peptide and protein level; an
   opt-in reference-anchored variant estimates each batch's effect from a common reference material run
   in every batch. Use it when the batches are not well balanced and blocked, or when you want the
-  results relative to that material.
+  results relative to that material, and check the QC sample CVs when you do.
 - **Protein parsimony** — indistinguishable-protein grouping, subset elimination, and shared-peptide
   handling (`all_groups`, `unique_only`, `razor`); mapping from Skyline's protein column or an
   enzyme-aware FASTA search (a peptide is attached to a protein only when its termini are consistent

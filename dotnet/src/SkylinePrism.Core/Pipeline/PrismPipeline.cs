@@ -474,6 +474,9 @@ public sealed class PrismPipeline
             report(nRefSamples > 0
                 ? $"  ComBat: reference-anchored using {nRefSamples} '{refType}' sample(s)."
                 : $"  ComBat: reference-anchored requested but no '{refType}' samples found; using standard ComBat.");
+            if (nRefSamples > 0)
+                foreach (var line in ReferenceAnchoredComBat.DescribeThinBatches(batchLabels, refMask, refType))
+                    report("  " + line);
         }
 
         // After Stage 2a, so the cohort median is over the samples that are kept.
