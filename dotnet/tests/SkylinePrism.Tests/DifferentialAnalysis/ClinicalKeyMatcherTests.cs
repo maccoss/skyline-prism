@@ -21,7 +21,7 @@ public class ClinicalKeyMatcherTests
         Func<string, bool>? isControl = null)
     {
         var (r, s) = (rows.ToArray(), samples.ToArray());
-        var match = ClinicalKeyMatcher.Infer(header, r, s, isControl is null ? null : s.Select(isControl).ToArray());
+        var match = ClinicalKeyMatcher.Infer(header, r, s, isControl: isControl is null ? null : s.Select(isControl).ToArray());
         return (match, s.Select((name, i) => (name, i)).ToDictionary(
             x => x.name, x => match.Map.TryGetValue(x.i, out var row) ? r[row][match.KeyIndex] : null));
     }
@@ -178,6 +178,79 @@ public class ClinicalKeyMatcherTests
         Assert.Equal(1, match.KeyIndex);
         Assert.Equal(mistyped ? 24 : 25, match.Map.Count);
         Assert.All(match.Map.Keys, i => Assert.StartsWith("P1_", samples[i], StringComparison.Ordinal));
+    }
+
+    /// <summary>A row number matches the run order in the names; the subject's ID must win over it.</summary>
+    [Fact]
+    public void AnId_BeatsARowNumber()
+    {
+        var samples = Range(1, 15).Select(i => $"Plasma_{i}_K{500 + (i * 7 % 15) + 1}").ToArray();
+        var (match, keyOf) = Join(new[] { "No", "SubjectID", "dx" },
+            Range(1, 15).Select(i => new[] { $"{i}", $"K{500 + i}", "x" }), samples);
+
+        Assert.Equal(1, match.KeyIndex);
+        Assert.All(samples, s => Assert.EndsWith("_" + keyOf[s], s, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ALeadingRunNumber_IsNotASubject_WhenControlsHaveOne()
+    {
+        var (match, _) = Join(new[] { "Subject", "dx" }, Range(1, 5).Select(i => new[] { $"{i}", "ALS" }),
+            new[] { "1_Plasma", "2_Pool", "3_Blank", "4_Plasma", "5_Plasma" }, s => !s.EndsWith("Plasma", StringComparison.Ordinal));
+
+        Assert.Empty(match.Map);
+    }
+
+    /// <summary>A QC injection named after a listed replicate is not that replicate.</summary>
+    [Fact]
+    public void AControlNamedAfterAListedSample_IsLeftOut()
+    {
+        var samples = Range(1, 20).Select(i => $"S{i:000}").Append("S007_QC").ToArray();
+        var (match, keyOf) = Join(new[] { "Replicate", "dx" }, samples.Take(20).Select(s => new[] { s, "ALS" }),
+            samples, s => s.EndsWith("QC", StringComparison.Ordinal));
+
+        Assert.Equal("S007", keyOf["S007"]);
+        Assert.Null(keyOf["S007_QC"]);
+        Assert.Equal(new[] { "S007_QC" }, Ambiguous(match, samples));
+    }
+
+    /// <summary>Only the sample_id separates two plates that use one name for different subjects.</summary>
+    [Fact]
+    public void ASampleId_SeparatesNamesUsedOnTwoPlates()
+    {
+        var names = new[] { "S1", "S2", "S1", "S2" };
+        var ids = new[] { "S1__@__P1", "S2__@__P1", "S1__@__P2", "S2__@__P2" };
+        var rows = ids.Select((id, i) => new[] { id, names[i], $"dx{i}" }).ToArray();
+
+        var match = ClinicalKeyMatcher.Infer(new[] { "sample_id", "sample", "dx" }, rows, names, ids);
+
+        Assert.Equal(0, match.KeyIndex);
+        Assert.Equal(new[] { 0, 1, 2, 3 }, Range(0, 3).Select(i => match.Map[i]));
+    }
+
+    [Theory]
+    [InlineData("101-{0:000}")]
+    [InlineData("88{0:0000}")]
+    public void NumbersWrittenAsIds_IdentifyAPartialTable(string format)
+    {
+        string Id(int i) => string.Format(System.Globalization.CultureInfo.InvariantCulture, format, i);
+        var (match, keyOf) = Join(new[] { "Subject", "dx" }, Range(1, 25).Select(i => new[] { Id(i), "ALS" }),
+            Range(1, 75).Select(i => $"CSF_{Id(i)}_V1"));
+
+        Assert.True(match.Accepted);
+        Assert.Equal((25, 1.0), (match.Map.Count, match.RowCoverage));
+        Assert.Equal(Id(9), keyOf[$"CSF_{Id(9)}_V1"]);
+    }
+
+    [Fact]
+    public void RepeatedRows_CountOnce()
+    {
+        var (match, _) = Join(new[] { "Subject", "dx" },
+            Range(1, 18).SelectMany(i => Enumerable.Repeat(new[] { $"S{i:000}", "ALS" }, 3)),
+            Range(1, 75).Select(i => $"CSF_S{i:000}"));
+
+        Assert.True(match.Accepted);
+        Assert.Equal((18, 1.0), (match.RowCount, match.RowCoverage));
     }
 
     /// <summary>With no subject in the names, a plate must not stand in for one: the controls are on it too.</summary>

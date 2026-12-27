@@ -15,7 +15,7 @@ namespace SkylinePrism.Core.DifferentialAnalysis;
 /// Fraction of the table's rows matched by a full name or a specific ID. Rows matched only by a bare
 /// number or a bare word are not counted.
 /// </param>
-/// <param name="RowCount">Rows of the table, blank ones aside.</param>
+/// <param name="RowCount">Rows of the table, blank ones and exact repeats aside.</param>
 /// <param name="Map">Sample index to clinical row index, for the matched samples only.</param>
 /// <param name="Ambiguous">Samples that hold something from the column which picks out no single row.</param>
 internal sealed record ClinicalKeyMatch(
@@ -59,24 +59,27 @@ internal static class ClinicalKeyMatcher
 
     /// <summary>
     /// The column that best identifies the samples. One that covers enough to be joined on comes first,
-    /// then one matched mostly by whole sample names, then the one whose matches went to the most rows,
-    /// and last the one with fewer samples to a row: a well holds a different sample on every plate, so
+    /// then one matched mostly by whole sample names, then the one that reaches the most rows by a name or a
+    /// specific ID, then by any match, and last the one with fewer samples to a row: a well holds a different sample on every plate, so
     /// it reaches as many rows as the replicate names do, with the wrong samples among them.
     /// </summary>
     /// <param name="header">The table's column names.</param>
     /// <param name="rows">The table's rows.</param>
     /// <param name="sampleNames">The replicate name of each sample.</param>
+    /// <param name="sampleIds">Each sample's PRISM <c>sample_id</c>, the name and the document it is from. It
+    /// is looked for first, being the only key that tells two plates' samples of one name apart.</param>
     /// <param name="isControl">Which samples are reference, QC or blank injections; null when unknown.</param>
     internal static ClinicalKeyMatch Infer(
         IReadOnlyList<string> header, IReadOnlyList<string[]> rows, IReadOnlyList<string> sampleNames,
-        IReadOnlyList<bool>? isControl = null)
+        IReadOnlyList<string>? sampleIds = null, IReadOnlyList<bool>? isControl = null)
     {
-        var rowCount = rows.Count(r => r.Any(cell => !string.IsNullOrWhiteSpace(cell)));
-        var samples = sampleNames.Select(name => new SampleName(name)).ToArray();
+        var rowCount = rows.Where(r => r.Any(cell => !string.IsNullOrWhiteSpace(cell)))
+            .Select(r => string.Join('\u001f', r)).Distinct(StringComparer.Ordinal).Count();
+        var samples = sampleNames.Select((name, i) => new SampleName(name, sampleIds?[i])).ToArray();
 
         var best = new ClinicalKeyMatch(
             -1, 0.0, 0.0, rowCount, new Dictionary<int, int>(), Array.Empty<int>());
-        var bestRank = (Accepted: false, ByName: false, Rows: 0, Samples: 0);
+        var bestRank = (Accepted: false, ByName: false, SpecificRows: 0, Rows: 0, Samples: 0);
         for (var c = 0; c < header.Count; c++)
         {
             var (hits, ambiguous) = MatchColumn(rows, c, samples, isControl);
@@ -93,7 +96,7 @@ internal static class ClinicalKeyMatcher
             var match = new ClinicalKeyMatch(
                 c, map.Count / (double)samples.Length, specificRows / (double)rowCount, rowCount, map, ambiguous);
             var rank = (match.Accepted, ByName: 2 * hits.Values.Count(h => h.WholeName) >= hits.Count,
-                Rows: map.Values.Distinct().Count(), Samples: -map.Count);
+                SpecificRows: specificRows, Rows: map.Values.Distinct().Count(), Samples: -map.Count);
             if (best.KeyIndex < 0 || rank.CompareTo(bestRank) > 0)
             {
                 best = match;
@@ -113,13 +116,17 @@ internal static class ClinicalKeyMatcher
     /// <summary>A normalized sample name and the pieces it is made of.</summary>
     private sealed class SampleName
     {
-        public SampleName(string? name)
+        public SampleName(string? name, string? sampleId)
         {
+            SampleId = Normalize(sampleId);
             Text = Normalize(name);
             Spans = Pieces.Matches(Text).Select(m => (m.Index, End: m.Index + m.Length)).ToArray();
         }
 
         public string Text { get; }
+
+        /// <summary>The <c>sample_id</c>, or empty when not given.</summary>
+        public string SampleId { get; }
 
         /// <summary>The runs of letters and digits, as start and end.</summary>
         public (int Start, int End)[] Spans { get; }
@@ -133,9 +140,13 @@ internal static class ClinicalKeyMatcher
         return file.Success ? file.Groups["stem"].Value : text;
     }
 
-    private static bool HasLetter(string s) => s.Any(char.IsLetter);
-
     private static bool HasDigit(string s) => s.Any(char.IsDigit);
+
+    /// <summary>
+    /// A number and nothing else, which counts and dates are too. Not 101-001 or a barcode of five digits
+    /// or more: those are written as IDs.
+    /// </summary>
+    private static bool IsBareNumber(string s) => s.Length < 5 && s.All(char.IsDigit);
 
     /// <summary>Match every sample to a row by the values of one column.</summary>
     private static (Dictionary<int, Hit> Hits, List<int> Ambiguous) MatchColumn(
@@ -148,10 +159,11 @@ internal static class ClinicalKeyMatcher
         // The whole name. A name used on several plates is several samples of one row.
         var found = new List<(int Sample, IdInName Id)>();
         for (var i = 0; i < samples.Length; i++)
-            if (!rowOfName.TryGetValue(samples[i].Text, out var row))
+            if (!rowOfName.TryGetValue(samples[i].SampleId, out var row)
+                && !rowOfName.TryGetValue(samples[i].Text, out row))
                 found.AddRange(IdsWithin(samples[i], rowOfId).Select(id => (i, id)));
             else if (row is { } r)
-                hits[i] = new Hit(r, HasLetter(samples[i].Text), WholeName: true);
+                hits[i] = new Hit(r, !IsBareNumber(samples[i].Text), WholeName: true);
             else
                 ambiguous.Add(i);
 
@@ -164,27 +176,32 @@ internal static class ClinicalKeyMatcher
         // The names number one thing if every number found follows the same text. With Plasma_1 and
         // Pool_3, or 2026-12-Plasma-7 in a table that has a subject 12, a number is no subject's ID.
         // What follows a subject is not compared: it is usually the visit.
-        var numbersAreIds = found.Where(f => !HasLetter(f.Id.Id))
+        var numbersAreIds = found.Where(f => IsBareNumber(f.Id.Id))
             .Select(f => WithoutDigits(f.Id.Before)).Distinct(StringComparer.Ordinal).Count() <= 1;
 
         var byId = new List<(int Sample, int Row, bool Specific)>();
         foreach (var ids in found.GroupBy(f => f.Sample))
         {
             var id = ids.First().Id;
-            var letters = HasLetter(id.Id);
+            var specific = HasDigit(id.Id) && !IsBareNumber(id.Id);
             // A bare word is an ID only if one sample has it; "ALS", "Pool" and the like are in many.
-            var isId = letters ? HasDigit(id.Id) || samplesWith[id.Id] == 1 : numbersAreIds;
+            var isId = specific || (HasDigit(id.Id) ? numbersAreIds : samplesWith[id.Id] == 1);
             if (isId && id.Row is { } row && ids.All(f => f.Id.Row == row))
-                byId.Add((ids.Key, row, letters && HasDigit(id.Id)));
+                byId.Add((ids.Key, row, specific));
             else
                 ambiguous.Add(ids.Key);
         }
 
-        // A plate, a well or a run number: something controls and study samples have in common.
-        var notSubjects = isControl is not null
-            && byId.GroupBy(m => m.Row).Any(g => g.Select(m => isControl[m.Sample]).Distinct().Count() > 1);
+        // A plate, a well: something controls and study samples have in common, so none of the column's
+        // values can be trusted to be a subject. Each number is used once in a run order, so there it is
+        // enough that controls are numbered at all. A sample matched by its whole name stands either way.
+        bool Mixed(IEnumerable<int> matched) =>
+            isControl is not null && matched.Select(i => isControl[i]).Distinct().Count() > 1;
+        var byName = hits.ToLookup(h => h.Value.Row, h => h.Key);
+        var notSubjects = byId.GroupBy(m => m.Row).Any(g => Mixed(g.Select(m => m.Sample).Concat(byName[g.Key])));
+        var notNumbers = Mixed(byId.Where(m => !m.Specific).Select(m => m.Sample));
         foreach (var m in byId)
-            if (notSubjects)
+            if (notSubjects || (notNumbers && !m.Specific))
                 ambiguous.Add(m.Sample);
             else
                 hits[m.Sample] = new Hit(m.Row, m.Specific, WholeName: false);

@@ -620,23 +620,25 @@ the table's columns, so a contrast on one leaves it out of both arms, and the jo
 samples matched and names the first few that did not.
 
 A sample is matched to a row by its whole name (for a data file such as `D:\runs\S1.raw`, the folder and
-extension are ignored), or by
+extension are ignored) or its `sample_id` from the run's `sample_metadata.csv`, or by
 a whole ID within the name: `ALS-1` matches `Plate1_ALS-1_rep1` but not `Plate1_ALS-12_rep1`, and where
 both `ALS-1` and `ALS-1-B` are in the table, the longer one is used. These are left unmatched and
 reported, because a wrong match would silently give a sample another subject's diagnosis:
 
 - the name holds the IDs of two different rows, or a name or ID that several differing rows share;
-- a control (reference, QC or blank) and a study sample share the ID, as they do a plate or a well;
-- the ID is a bare number and the names have numbers in more than one place, as with `Plasma_1` and
-  `Pool_3`;
+- a control (reference, QC or blank) and a study sample share an ID, as they do a plate or a well. No ID
+  in that column is then used, only whole names;
+- the ID is a bare number of up to four digits, and the names have such numbers in more than one place
+  or on controls too, as with `Plasma_1` and `Pool_3`;
 - the ID is a bare word, such as `ALS` or `Pool`, that more than one sample has.
 
 The key column is found by value, and must match at least half the samples or half of the table's rows;
 matches on a bare number or word do not count toward the rows. Otherwise the table is refused rather than
 silently ignored, since the command almost certainly depends on one of its columns. The surest key is a
 column of the replicate names themselves, and a column that matches by whole names is preferred. Check the
-column the join says it used: without controls in the run, a plate cannot be told from a subject with many
-visits.
+column the join says it used: a plate or a well that no control shares cannot be told from a subject with
+several samples. And a replicate name used in more than one document is taken to be the same material, so
+where plates reuse names for different subjects, key the table on `sample_id`.
 
 `--additional-metadata` can be given more than once; the tables are joined in the order given. It was called `--clinical` up to
 dotnet-v26.30.0, and that name still works - every quant report written before then records its

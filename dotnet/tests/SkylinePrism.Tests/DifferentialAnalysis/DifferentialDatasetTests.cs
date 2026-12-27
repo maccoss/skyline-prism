@@ -140,7 +140,7 @@ public class DifferentialDatasetTests
             for (var i = 0; i < sampleNames.Length; i++)
                 Assert.Equal(twice.Contains(sampleNames[i]) ? null : given[sampleNames[i]].First(), diag[i]);
             Assert.NotEmpty(twice);
-            Assert.Equal(twice, result.AmbiguousSamples);
+            Assert.Equal(twice, result.AmbiguousSamples.ToArray());
             Assert.Equal((sampleNames.Length - twice.Length) / (double)sampleNames.Length, result.MatchRate, 12);
             Assert.Contains("AD", diag);
             Assert.Contains("Control", diag);

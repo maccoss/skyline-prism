@@ -97,7 +97,7 @@ public sealed record ClinicalAttachResult(
     /// </summary>
     public IReadOnlyList<string> AmbiguousSamples { get; init; } = Array.Empty<string>();
 
-    /// <summary>Rows of the table, blank ones aside.</summary>
+    /// <summary>Rows of the table, blank ones and exact repeats aside.</summary>
     public int ClinicalRowCount { get; init; }
 
     /// <summary>Clinical rows that at least one sample matched.</summary>
@@ -379,7 +379,7 @@ public sealed class DifferentialDataset
             ? types.Select(t => ControlSampleTypes.IsControl(t)
                 || string.Equals(ReplicateMetadata.MapSampleType(t), "blank", StringComparison.Ordinal)).ToArray()
             : null;
-        var match = ClinicalKeyMatcher.Infer(header, rows, sampleNames, isControl);
+        var match = ClinicalKeyMatcher.Infer(header, rows, sampleNames, SampleIds, isControl);
         var ambiguous = match.Ambiguous.Select(i => sampleNames[i]).ToList();
         if (!match.Accepted)
             return new ClinicalAttachResult(null, match.Rate, 0, Array.Empty<string>())
