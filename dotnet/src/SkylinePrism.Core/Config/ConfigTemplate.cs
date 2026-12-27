@@ -65,7 +65,11 @@ transition_rollup:
   #                                     # more than this many SDs of the cohort's measured fragment noise
   #                                     # (from the reference/QC pools); 0 = ratio test alone
 
-# Peptide normalization: "rt_lowess" (default), "median", "quantile", "vsn", or "none".
+# Peptide normalization: "rt_lowess" (default), "median", "tic", "quantile", "vsn", or "none".
+# "tic" scales each sample by its MS1 total ion current area (Skyline's Total Ion Current Area).
+# Use it when the samples are different matrices - total plasma vs. captured vesicles - where the
+# other methods, which assume most peptides do not change, remove the difference being measured.
+# Set protein_normalization below to "tic" as well: "median" there would take the difference back out.
 global_normalization:
   method: "rt_lowess"
   rt_lowess:              # tuning for method: rt_lowess
@@ -105,7 +109,6 @@ protein_rollup:
   #   min_peptide_length: 6
   #   max_peptide_length: 30
 
-# Protein normalization: "median" or "none".
 # Normalization against a set of marker proteins, applied AFTER the normalization above and to
 # BOTH the peptide and protein outputs. One per-sample score is estimated from how the markers move
 # together (PC1 of the z-scored marker block, computed at the protein level) and the part of every
@@ -120,6 +123,10 @@ protein_rollup:
 #   protein_list_file: null        # or a file of members, one per line - reproducible across machines
 #   method: pc1                    # pc1 (default) | mean
 
+# Protein normalization, applied to the proteins rolled up from the normalized peptides:
+# "median" (default), "tic", or "none". "tic" scales the proteins by MS1 TIC area whatever the
+# peptides used, applying only what peptide normalization has not (so nothing more after "tic").
+# It cannot follow "vsn", which is not on the log2 scale.
 protein_normalization:
   method: "median"
 
@@ -174,7 +181,8 @@ transition_rollup:
   method: "sum"             # sum | median_polish | library_assist
 
 global_normalization:
-  method: "rt_lowess"       # rt_lowess | median | quantile | vsn | none
+  method: "rt_lowess"       # rt_lowess | median | tic | quantile | vsn | none
+                            # tic: usually with protein_normalization: {method: "tic"} too
 
 batch_correction:
   enabled: true             # skipped when < 2 batches

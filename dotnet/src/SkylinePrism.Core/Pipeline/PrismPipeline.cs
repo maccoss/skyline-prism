@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using DuckDB.NET.Data;
+using SkylinePrism.Core.BatchCorrection;
 using SkylinePrism.Core.Config;
 using SkylinePrism.Core.IO;
 using SkylinePrism.Core.Library;
@@ -53,6 +54,8 @@ public sealed class PrismPipeline
         bool forceReprocess = false, CancellationToken cancellationToken = default,
         Action? beforeQcReport = null)
     {
+        config.ValidateNormalization();
+        config.CanonicalizeNormalizationMethods();
         Directory.CreateDirectory(outputDir);
         var reportRaw = log ?? (_ => { });
 
@@ -201,6 +204,22 @@ public sealed class PrismPipeline
             dataset, cols.Sample, config.Processing.MergeMemoryMb);
         report($"  Columns: peptide='{cols.Peptide}', sample='{cols.Sample}', abundance='{cols.Abundance}'.");
         report($"  Samples: {samples.Count}.");
+
+        // Read now, although it is not used until Stage 2b: a cohort that cannot be TIC-normalized should
+        // say so before the rollup, which can take most of an hour, and not after.
+        var peptideMethod = config.EffectiveGlobalNormalization();
+        var proteinMethod = config.EffectiveProteinNormalization();
+        SampleTicAreas? ticAreas = null;
+        if (config.UsesTicNormalization())
+        {
+            ticAreas = SampleTicAreas.Read(
+                dataset, cols.Sample, cols.TicArea ?? throw TicNormalization.NoColumn(), cols.Abundance);
+            // Stage 2a may still drop a sample, and one it drops needs no TIC area.
+            var mayExclude = config.SampleOutlierDetection.Enabled
+                && config.SampleOutlierDetection.Action == "exclude";
+            if (TicNormalization.CheckBeforeRollup(samples, ticAreas.Areas, mayExclude) is { } ticNote)
+                report("  " + ticNote);
+        }
 
         // Resolve per-sample batch and type: prefer the Replicates metadata (Batch annotation /
         // Skyline Sample Type), else fall back to the Source Document batch + name patterns.
@@ -457,6 +476,29 @@ public sealed class PrismPipeline
                 : $"  ComBat: reference-anchored requested but no '{refType}' samples found; using standard ComBat.");
         }
 
+        // After Stage 2a, so the cohort median is over the samples that are kept.
+        var ticPath = Path.Combine(outputDir, TicNormalization.FileName);
+        TicNormalization? tic = null;
+        if (ticAreas is not null)
+        {
+            tic = TicNormalization.Compute(samples, ticAreas.Areas);
+            report("  " + tic.Describe());
+            if (tic.DescribeScaledFills(ticAreas.NoSignalFraction) is { } fills)
+                report("  " + fills);
+            // Anchored on a reference material that every batch holds, ComBat corrects what the reference
+            // shows and leaves the rest, so a difference between the batches' samples survives.
+            var anchoredEverywhere = referenceAnchored && batches.All(b =>
+                Enumerable.Range(0, samples.Count).Any(i => refMask[i] && batchLabels[i] == b));
+            if ((peptideCombat || proteinCombat) && !anchoredEverywhere)
+                WarnIfBatchesLookConfounded(
+                    samples, batchLabels, resolvedType, tic, metadata,
+                    config.Data.BatchColumn ?? config.Metadata.BatchColumn, report);
+        }
+        else
+        {
+            RemoveStale(ticPath, report); // an earlier tic run's factors do not describe these results
+        }
+
         // Parsimony is computed HERE, before the peptide output is written, because that output carries
         // the protein groups each peptide belongs to (so the peptide and protein tables can be joined,
         // and a peptide can be navigated to in Skyline). Its banner and CSV stay at Stage 3 below, where
@@ -491,7 +533,7 @@ public sealed class PrismPipeline
         var sharedPeptides = peptideGroups.Count(kv => kv.Value.Count > 1);
 
         cancellationToken.ThrowIfCancellationRequested();
-        report($"Stage 2b: Peptide normalization ({config.GlobalNormalization.Method})"
+        report($"Stage 2b: Peptide normalization ({peptideMethod})"
             + (peptideCombat ? " + 2c: ComBat batch correction" : "") + "...");
         var internalPath = Path.Combine(outputDir, "peptides_log2_internal.parquet");
         var correctedPepPath = Path.Combine(outputDir, "corrected_peptides." + config.Output.Format);
@@ -530,7 +572,8 @@ public sealed class PrismPipeline
                 ? Path.Combine(outputDir, "corrected_peptides_residuals.parquet")
                 : null,
             CombatEnabled = peptideCombat,
-            NormMethod = config.GlobalNormalization.Method,
+            NormMethod = peptideMethod,
+            TicOffsets = tic?.Log2Offsets,
             InternalLog2Path = internalPath,
             CorrectedLinearPath = correctedPepPath,
             Report = report,
@@ -642,8 +685,34 @@ public sealed class PrismPipeline
             stageCache.Record(
                 StageDependencies.ProteinRollup, protRollupFp, proteinsRawPath, proteinCfg.ResidualsPath);
         }
-        report($"Stage 4b: Protein normalization ({config.ProteinNormalization.Method})"
+        report($"Stage 4b: Protein normalization ({proteinMethod})"
             + (proteinCombat ? " + 4c: ComBat" : "") + "...");
+        double[]? proteinTicOffsets = null;
+        if (tic is not null)
+        {
+            var onPeptides = peptideMethod switch
+            {
+                TicNormalization.Method => tic.Log2Offsets.ToArray(),
+                "none" => new double[samples.Count],
+                _ => TicNormalization.AppliedToPeptides(peptidesRollupPath, internalPath, cols.Peptide, samples),
+            };
+            if (proteinMethod == TicNormalization.Method)
+            {
+                proteinTicOffsets = tic.Remaining(onPeptides);
+                report(peptideMethod == TicNormalization.Method
+                    ? "  The peptides were already scaled by MS1 TIC, so the proteins are too; it is not applied twice."
+                    : $"  Scaling proteins by MS1 TIC, allowing for what peptide normalization ({peptideMethod}) "
+                      + "already applied to each sample.");
+            }
+            else if (proteinMethod != "none")
+            {
+                report($"  WARNING: the peptides are scaled by MS1 TIC, but protein normalization '{proteinMethod}' "
+                    + "puts every sample's proteins back on a common level, which removes the overall difference "
+                    + "between samples that TIC scaling keeps. Set protein_normalization.method to tic (or none) "
+                    + "to keep it in the proteins.");
+            }
+            tic.WriteCsv(ticPath, onPeptides, proteinTicOffsets, ticAreas!.NoSignalFraction);
+        }
 
         // Stage 4b/4c: protein normalization + ComBat -> corrected_proteins (LINEAR).
         var correctedProtPath = Path.Combine(outputDir, "corrected_proteins." + config.Output.Format);
@@ -691,7 +760,8 @@ public sealed class PrismPipeline
                 ? Path.Combine(outputDir, "corrected_proteins_residuals.parquet")
                 : null,
             CombatEnabled = proteinCombat,
-            NormMethod = config.ProteinNormalization.Method,
+            NormMethod = proteinMethod,
+            TicOffsets = proteinTicOffsets,
             InternalLog2Path = null,
             CorrectedLinearPath = correctedProtPath,
             Report = report,
@@ -780,7 +850,8 @@ public sealed class PrismPipeline
         Provenance.Write(
             Path.Combine(outputDir, "parameters.json"), config, inputs,
             new Provenance.Stats(samples.Count, nPeptides, nProteins, groups.Count),
-            DateTime.UtcNow.ToString("o"), archivedFasta, libraryNoise?.ToProvenance());
+            DateTime.UtcNow.ToString("o"), archivedFasta, libraryNoise?.ToProvenance(),
+            tic?.ToProvenance());
         var nRef = resolvedType.Values.Count(t => t == "reference");
         var nQc = resolvedType.Values.Count(t => t == "qc");
         var nExp = resolvedType.Values.Count(t => t == "experimental");
@@ -965,6 +1036,45 @@ public sealed class PrismPipeline
         }
     }
 
+    /// <summary>
+    /// Say so when the batches ComBat will equalize look like the groups being compared. A warning only:
+    /// the batch-correction settings stay as the user set them.
+    /// </summary>
+    private static void WarnIfBatchesLookConfounded(
+        IReadOnlyList<string> samples, IReadOnlyList<string> batchLabels,
+        IReadOnlyDictionary<string, string> resolvedType, TicNormalization tic,
+        ReplicateMetadata? metadata, string? batchColumn, Action<string> report)
+    {
+        var study = Enumerable.Range(0, samples.Count)
+            .Where(i => resolvedType.GetValueOrDefault(samples[i], "experimental") == "experimental")
+            .ToList();
+        // A column that names the batch or the plate follows the batches by definition.
+        bool NamesTheBatch(string column) =>
+            string.Equals(column, batchColumn, StringComparison.OrdinalIgnoreCase)
+            || column.Contains("batch", StringComparison.OrdinalIgnoreCase)
+            || column.Contains("plate", StringComparison.OrdinalIgnoreCase);
+        var annotations = (metadata?.ColumnNames ?? new List<string>())
+            .Where(c => !NamesTheBatch(c))
+            .Select(c => (c, (IReadOnlyList<string?>)study
+                .Select(i => metadata!.ValuesFor(samples[i], SampleIdToReplicate(samples[i]))?.GetValueOrDefault(c))
+                .ToList()))
+            .ToList();
+        var signs = BatchConfounding.Signs(
+            study.Select(i => batchLabels[i]).ToList(), study.Select(i => tic.TicAreas[i]).ToList(), annotations);
+        if (signs.Count == 0)
+        {
+            // Not silent: two matrices loaded to the same TIC, with nothing annotated, look like this too.
+            report("  NOTE: ComBat removes every consistent difference between batches. If the batches hold "
+                + "different kinds of sample, that includes the difference between those kinds.");
+            return;
+        }
+        report("  WARNING: the batches look like the groups being compared: " + string.Join("; and ", signs)
+            + ". ComBat removes every consistent difference between batches, so a real difference between "
+            + "those groups (one matrix against another, for example) would be removed with it. If they are "
+            + "different kinds of sample, turn batch_correction off, or give batch labels under which each "
+            + "batch holds samples of every kind. No setting was changed.");
+    }
+
     /// <summary>Remove an output only some settings write, so a later run cannot inherit it.</summary>
     private static void RemoveStale(string path, Action<string> report)
     {
@@ -1065,7 +1175,8 @@ public sealed class PrismPipeline
     /// or a pre-exported report kept in the output directory is only READ, and being open in Excel is
     /// no reason to stop a run that never writes it. Working intermediates (rollups, residuals, caches)
     /// are left out because nobody has them open; the corrected matrices follow
-    /// <c>output.format</c>, and the marker scores exist only when marker normalization is on. Keep this
+    /// <c>output.format</c>, and the marker scores and TIC factors exist only when marker normalization is
+    /// on or either level is normalized by TIC. Keep this
     /// in step with the writes in <see cref="Run"/> - each name here is one of them.
     /// </remarks>
     public static IReadOnlyList<string> UserOpenedOutputs(PrismConfig config)
@@ -1081,6 +1192,8 @@ public sealed class PrismPipeline
         };
         if (config.MarkerNormalization.Enabled)
             names.Add("marker_normalization.csv");
+        if (config.UsesTicNormalization())
+            names.Add(TicNormalization.FileName);
         return names;
     }
 

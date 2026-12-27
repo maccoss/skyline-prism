@@ -85,13 +85,16 @@ public class SharedFileTests
         Assert.Contains("sample_metadata.csv", defaults);
         Assert.Contains("corrected_proteins.parquet", defaults);
         Assert.DoesNotContain("marker_normalization.csv", defaults);
+        Assert.DoesNotContain("tic_normalization.csv", defaults);
 
         var csv = new PrismConfig();
         csv.Output.Format = "csv";
         csv.MarkerNormalization.Enabled = true;
+        csv.ProteinNormalization.Method = "tic";
         var asCsv = PrismPipeline.UserOpenedOutputs(csv);
         Assert.Contains("corrected_peptides.csv", asCsv);
         Assert.Contains("marker_normalization.csv", asCsv);
+        Assert.Contains("tic_normalization.csv", asCsv);
         Assert.DoesNotContain("corrected_peptides.parquet", asCsv);
     }
 

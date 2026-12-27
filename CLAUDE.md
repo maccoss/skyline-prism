@@ -244,7 +244,8 @@ skyline-prism/
 │   │   │   ├── Rollup/              # TukeyMedianPolish, TransitionRollup, ProteinRollup,
 │   │   │   │                        #   Sum/TopN/Consensus rollups
 │   │   │   ├── BatchCorrection/     # ComBat, ComBatCore, ReferenceAnchoredComBat, StreamingComBat
-│   │   │   ├── Normalization/       # Normalizer (median/rt_lowess/quantile/vsn), OutlierDetector
+│   │   │   ├── Normalization/       # Normalizer (median/rt_lowess/quantile/vsn), TicNormalization,
+│   │   │   │                        #   OutlierDetector
 │   │   │   ├── Parsimony/           # ParsimonyEngine, FastaParser, ProteinGroup
 │   │   │   ├── Library/             # SpectralLibrary (.blib), LibraryRollup (noise-gated ratio +
 │   │   │   │                        #   median fits), FragmentNoise, LibraryAssistPrecision
@@ -302,6 +303,24 @@ a LOWESS curve of those ratios against `mean_rt` on a grid, interpolate, and sub
 **Implementation**: `Core/Normalization/Normalizer.cs` → `RtLowessNormalize()`, with the smoother in
 `Core/Numerics/Lowess.cs`. Tuned by `global_normalization.rt_lowess.{frac,n_grid_points}`; set
 `global_normalization.method: median` for a plain per-sample median shift.
+
+### MS1 TIC Normalization (`tic`)
+
+Each sample is shifted by log2(its MS1 TIC area / the cohort median), from the report's `TicArea`. For
+cohorts of different matrices (total plasma vs. captured vesicles), where every peptide-derived method
+removes the difference being measured. It is Skyline's own "Total Ion Current" normalization, and the
+golden (`dotnet/tests/fixtures/tic_normalization/`) is Skyline's export.
+
+> [!CAUTION]
+> **A sample is scaled by its TIC once, however many levels say `tic`.** Median can run on the peptides
+> and again on the proteins because it is recomputed each time; the TIC area is a fixed property of the
+> run, and subtracting it twice over-corrects by the whole difference (8-fold becomes 8-fold the other
+> way). The protein step applies `TicNormalization.Remaining`: the scaling less what peptide
+> normalization, of whatever method, already did. And this is a relative scale between samples, not a
+> denominator for a fraction of signal - the rule against dividing a peak area by a summed TIC stands.
+
+**Implementation**: `Core/Normalization/TicNormalization.cs`, `Core/IO/SampleTicAreas.cs`; the warning
+when batches look like the matrices is `Core/BatchCorrection/BatchConfounding.cs`.
 
 ### ComBat Batch Correction
 
@@ -525,11 +544,11 @@ Users generate templates via:
 
 Key sections:
 - `transition_rollup`: Transition→peptide rollup (method: sum, median_polish, topn, consensus, library_assist)
-- `global_normalization`: Peptide normalization (method: rt_lowess (default), median, quantile, vsn, none)
+- `global_normalization`: Peptide normalization (method: rt_lowess (default), median, tic, quantile, vsn, none)
 - `sample_outlier_detection`: Detect low-signal samples (method: iqr or fold_median, action: report or exclude)
 - `batch_correction`: ComBat settings (enabled, peptide_level, protein_level, reference_anchored, auto_revert)
 - `protein_rollup`: Peptide→protein rollup (method: median_polish, sum, topn, maxlfq, ibaq)
-- `protein_normalization`: Protein-level normalization (method: median)
+- `protein_normalization`: Protein-level normalization (method: median (default), tic, none)
 - `parsimony`: Shared peptide handling (all_groups, unique_only, razor) + enzyme / enzyme_specificity
 - `qc_report`: QC report generation (enabled, save_plots, peak_quality)
 

@@ -1263,6 +1263,33 @@ public class CliIntegrationTests
     }
 
     /// <summary>
+    /// How a normalization method is spelled is not a setting. The run records the name of the method
+    /// that ran, so the config has to be compared by that name too, or every re-run warns that results
+    /// it goes on to reuse will be replaced.
+    /// </summary>
+    [Fact]
+    public void Run_RepeatedWithAMethodSpelledDifferently_IsSilent()
+    {
+        var outDir = TempDir();
+        try
+        {
+            var spelled = Path.Combine(outDir, "spelled.yaml");
+            File.WriteAllText(spelled, File.ReadAllText(Config)
+                .Replace("method: \"median\"", "method: \" Median \"", StringComparison.Ordinal));
+            for (var run = 0; run < 2; run++)
+            {
+                var (code, output) = Invoke("run", "-i", Input1, Input2, "-o", outDir, "-c", spelled);
+                Assert.Equal(0, code);
+                Assert.DoesNotContain("already holds results", output, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Cleanup(outDir);
+        }
+    }
+
+    /// <summary>
     /// <c>--from-provenance</c> with <c>-c</c> changes the settings the YAML names and keeps every
     /// other one from the earlier run.
     /// </summary>

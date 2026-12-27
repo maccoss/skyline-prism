@@ -21,6 +21,10 @@ public sealed record SyntheticCohort
     public const string KeyColumn = "peptide";
     public const string RtColumn = "mean_rt";
 
+    /// <summary>Plausible TIC offsets (LOG2) for tic normalization, a different one for every sample.</summary>
+    public static double[] TicOffsets(int nSamples) =>
+        Enumerable.Range(0, nSamples).Select(i => 1.5 * Math.Sin(i + 1)).ToArray();
+
     public required string InputPath { get; init; }
     public required string[] Samples { get; init; }
     public required string[] BatchLabels { get; init; }

@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using SkylinePrism.Core.Config;
 using Xunit;
@@ -43,6 +44,74 @@ public class ConfigValidationTests
         Assert.Contains("data.bogus_column", unknown);
         Assert.DoesNotContain("data", unknown);              // the section is recognized now
         Assert.DoesNotContain("data.abundance_column", unknown);
+    }
+
+    [Theory]
+    [InlineData("rt_lowess", "rt_lowess")]
+    [InlineData("median", "median")]
+    [InlineData("tic", "tic")]
+    [InlineData(" TIC ", "tic")]
+    [InlineData("quantile", "quantile")]
+    [InlineData("vsn", "vsn")]
+    [InlineData("none", "none")]
+    [InlineData("", "rt_lowess")] // left blank: the documented default
+    public void GlobalNormalization_AcceptsEveryMethod(string written, string effective)
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = written;
+        c.Validate();
+        Assert.Equal(effective, c.EffectiveGlobalNormalization());
+    }
+
+    /// <summary>These used to run as median without a word.</summary>
+    [Theory]
+    [InlineData("tic_area")]
+    [InlineData("total_ion_current")]
+    [InlineData("medain")]
+    public void GlobalNormalization_RejectsAnUnknownMethod(string method)
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = method;
+        var ex = Assert.Throws<NotSupportedException>(c.Validate);
+        Assert.Contains(method, ex.Message);
+        Assert.Contains("tic", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("median", "median")]
+    [InlineData("Tic", "tic")]
+    [InlineData("quantile", "quantile")]
+    [InlineData("vsn", "vsn")]
+    [InlineData("none", "none")]
+    [InlineData("", "median")]
+    public void ProteinNormalization_AcceptsEveryMethod(string written, string effective)
+    {
+        var c = new PrismConfig();
+        c.ProteinNormalization.Method = written;
+        c.Validate();
+        Assert.Equal(effective, c.EffectiveProteinNormalization());
+    }
+
+    /// <summary>VSN output is arcsinh, not log2, so a TIC offset cannot be applied to what follows it.</summary>
+    [Fact]
+    public void ProteinTic_AfterVsnPeptides_IsRefused()
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = "vsn";
+        c.ProteinNormalization.Method = "tic";
+        Assert.Contains("arcsinh", Assert.Throws<NotSupportedException>(c.Validate).Message);
+    }
+
+    /// <summary>rt_lowess among them: a protein has no retention time, and it ran median instead.</summary>
+    [Theory]
+    [InlineData("tic_area")]
+    [InlineData("rt_lowess")]
+    public void ProteinNormalization_RejectsAnUnknownMethod(string method)
+    {
+        var c = new PrismConfig();
+        c.ProteinNormalization.Method = method;
+        var ex = Assert.Throws<NotSupportedException>(c.Validate);
+        Assert.Contains("protein_normalization.method '" + method, ex.Message);
     }
 
     [Fact]

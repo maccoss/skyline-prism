@@ -46,7 +46,8 @@ PRISM ships two ways to run the same pipeline:
   removing one only when its excess is beyond the cohort's measured fragment noise, and checks each
   peptide's precision against the signal it kept.
 - **RT-aware normalization** — retention-time LOWESS normalization (default), plus median, quantile,
-  VSN, or none.
+  VSN, or none. MS1 TIC normalization, at the peptide and protein level, is for comparing different
+  matrices, such as total plasma and vesicles captured from it.
 - **Batch correction** — full empirical-Bayes ComBat, applied at the peptide and protein level; an
   opt-in reference-anchored variant estimates each batch's effect from inter-experiment reference
   samples across batches.
@@ -251,11 +252,11 @@ experiment cannot otherwise separate. See
 
 ```yaml
 transition_rollup:    # sum (default) | median_polish | topn | consensus | library_assist
-global_normalization: # rt_lowess (default) | median | quantile | vsn | none
+global_normalization: # rt_lowess (default) | median | tic | quantile | vsn | none
 batch_correction:     # ComBat; peptide/protein levels; reference_anchored: true|false
 parsimony:            # fasta_path; shared_peptide_handling; enzyme (default trypsin) + enzyme_specificity
 protein_rollup:       # median_polish (default) | sum | topn | maxlfq | ibaq
-protein_normalization:# median
+protein_normalization:# median (default) | tic | none
 marker_normalization: # off by default; PC1 of a named protein list, applied to both outputs
 qc_report:            # HTML report + plots, including peak quality per run in acquisition order
 ```
@@ -278,6 +279,7 @@ keys that file sets and keep the rest from the earlier run.
 | `protein_groups.csv` | — | Protein group / parsimony assignments |
 | `sample_metadata.csv` | — | Resolved sample types and batches |
 | `marker_normalization.csv` | — | Per-sample marker score and loadings (only with `marker_normalization`) |
+| `tic_normalization.csv` | — | Per-sample MS1 TIC area and scaling (only with method `tic`) |
 | `parameters.json` | — | Full run configuration (provenance) |
 | `qc_report.html` + `qc_plots/` | — | QC report and diagnostic plots |
 

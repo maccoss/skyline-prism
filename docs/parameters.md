@@ -53,11 +53,21 @@ such as `parsimony.fasta_path: null` for no database.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `method` | `rt_lowess`³ | `rt_lowess`, `median`, `quantile`, `vsn`, `none` |
+| `method` | `rt_lowess`³ | `rt_lowess`, `median`, `tic`, `quantile`, `vsn`, `none`. Any other name stops the run |
 | `rt_lowess.frac` | `0.3` | LOWESS local-regression window fraction |
 | `rt_lowess.n_grid_points` | `100` | RT grid points evaluated before interpolation |
 
 ³ The built-in default with no config block is **`rt_lowess`**, which is also what the generated templates emit.
+
+`tic` scales each sample by its MS1 total ion current area, from the report's `Total Ion Current Area`
+(`TicArea`) column, relative to the cohort median. Use it to compare different matrices, such as total
+plasma and vesicles captured from the same plasma, where the other methods remove the difference being
+measured. Set `protein_normalization.method` to `tic` as well, and see
+[methods.md](methods.md#ms1-tic-normalization) for what it assumes and how it interacts with ComBat. The
+run stops before the rollup, naming the samples, if any has no TIC area (Skyline has none for a file
+without MS1 scans) or more than one. With `sample_outlier_detection.action: exclude`, a few samples without
+one are only noted at that point, since exclusion may drop them; the run stops after the rollup if it does
+not. The factors are written to `tic_normalization.csv`.
 
 ---
 
@@ -143,7 +153,12 @@ marker variance is a warning: the markers are not moving together and the score 
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `method` | `median` | `median` or `none` |
+| `method` | `median` | `median`, `tic`, `quantile`, `vsn` or `none`. Any other name stops the run |
+
+Applied to the proteins rolled up from the normalized peptides, whichever method those used. `tic` puts
+the proteins on the MS1 TIC scale by applying only what peptide normalization has not, so a sample is never
+scaled by its TIC twice; it cannot follow `vsn` peptides, which are not on the log2 scale. `median` after `tic` peptides removes from the proteins the overall difference
+between samples that `tic` keeps; it runs, with a warning in the log.
 
 ---
 

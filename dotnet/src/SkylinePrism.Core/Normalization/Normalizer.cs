@@ -11,6 +11,25 @@ namespace SkylinePrism.Core.Normalization;
 public static class Normalizer
 {
     /// <summary>
+    /// MS1 TIC normalization: subtract each sample's <see cref="TicNormalization.Log2Offsets"/> from its
+    /// column. Operates on LOG2; the offsets come from the instrument's TIC, not from this matrix.
+    /// </summary>
+    public static double[,] TicNormalize(double[,] log2Matrix, IReadOnlyList<double> log2Offsets)
+    {
+        var nRows = log2Matrix.GetLength(0);
+        var nCols = log2Matrix.GetLength(1);
+        if (log2Offsets.Count != nCols)
+            throw new ArgumentException(
+                $"{log2Offsets.Count} TIC offsets for {nCols} samples.", nameof(log2Offsets));
+
+        var result = new double[nRows, nCols];
+        for (var j = 0; j < nCols; j++)
+            for (var i = 0; i < nRows; i++)
+                result[i, j] = log2Matrix[i, j] - log2Offsets[j]; // NaN - x = NaN
+        return result;
+    }
+
+    /// <summary>
     /// Median normalization (cli.py ~1908): for each sample column subtract
     /// (median(col) - median(all sample medians)). Equalizes every sample's median to the
     /// global median. Operates on LOG2. pandas median skips NaN.

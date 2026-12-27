@@ -15,6 +15,12 @@ test assembly (see `SkylinePrism.Tests.csproj`) and resolved via `AppContext.Bas
 > delete the fixture. To regenerate them anyway, check out the `v26.4.4` tag, which still has the
 > Python package.
 
+`tic_normalization/` is not one of those: it is Skyline's own TIC normalization of a ProteoWizard test
+document, exported by `SkylineCmd` through the checked-in `generate.py`, and pins
+`global_normalization.method: tic` at 1e-13 relative (closed-form arithmetic through log2 and back).
+`protein_tic.json` beside it is a first-principles construction (`generate_protein.py`, algebra in its
+header) for the protein step after differently normalized peptides, which no other implementation has.
+
 ## Adding a golden for a new algorithm
 
 **Required for any change that computes a quantity a user will read** - see "New algorithms must be
@@ -73,7 +79,8 @@ production actually takes (`read_parquet`, and `DESCRIBE` for the header) had no
 | `Area` | DuckDB infers - **Int64** for these slices, whose areas are all whole numbers | **Double** |
 
 `SkylineColumns.FindColumn` normalizes case, spaces and underscores, which covers every one of
-these except `TicArea` - and nothing in Core reads TIC or `Coeluting` (the fixtures carry a
+these except `TicArea`, which `SkylineColumns.TicArea` looks up by both names (`tic` normalization reads
+it; ten runs of `mini_plate1` have none, as Skyline exported them). Nothing in Core reads `Coeluting` (the fixtures carry a
 `Coeluting` column, but the bundled `Skyline-PRISM` report has never exported one). The type
 differences are real though: the rollup sees integer columns on the CSV path and floating-point ones on the
 parquet path, which is exactly what the parity test pins down.

@@ -123,6 +123,37 @@ public class ConfigWriterTests
         Assert.DoesNotContain("consensus_regularization", yaml);
     }
 
+    /// <summary>Once canonical, as every run is, the method that runs is named and keeps its tuning.</summary>
+    [Fact]
+    public void BlankOrPaddedMethod_IsWrittenAsTheMethodThatRuns()
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = "";
+        c.GlobalNormalization.RtLowess.Frac = 0.2;
+        c.ProteinNormalization.Method = " Median ";
+        c.CanonicalizeNormalizationMethods();
+        var yaml = ConfigWriter.ToYaml(c);
+        Assert.Contains("method: rt_lowess", yaml);
+        Assert.Contains("frac: 0.2", yaml);
+        Assert.Equal("median", PrismConfig.Parse(yaml).ProteinNormalization.Method);
+    }
+
+    [Fact]
+    public void Tic_IsWrittenAtBothLevels_AndReloads()
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = "rt_lowess";
+        c.ProteinNormalization.Method = "tic";
+
+        var reloaded = PrismConfig.Parse(ConfigWriter.ToYaml(c));
+
+        reloaded.Validate();
+        Assert.Equal("rt_lowess", reloaded.EffectiveGlobalNormalization());
+        Assert.Equal("tic", reloaded.EffectiveProteinNormalization());
+        Assert.True(reloaded.UsesTicNormalization());
+        Assert.False(new PrismConfig().UsesTicNormalization());
+    }
+
     [Fact]
     public void Consensus_EmitsOnlyItsOwnTuningKey()
     {

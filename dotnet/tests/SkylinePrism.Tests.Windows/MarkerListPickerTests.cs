@@ -82,6 +82,21 @@ public class MarkerListPickerTests
         Assert.DoesNotContain("ProteinListSet.Load()", helper);
     }
 
+    /// <summary>
+    /// Opening a parameters.json settles its normalization names before the boxes are set: a box ignores a
+    /// name it does not hold and keeps its last choice, which the run would then use.
+    /// </summary>
+    [Fact]
+    public void OpeningProvenance_SettlesTheMethodNamesBeforeSettingTheBoxes()
+    {
+        var handler = Between(CodeBehind, "private void OnOpenProvenance", "\n    }");
+
+        var validate = handler.IndexOf("config.ValidateNormalization()", StringComparison.Ordinal);
+        var canonicalize = handler.IndexOf("config.CanonicalizeNormalizationMethods()", StringComparison.Ordinal);
+        var apply = handler.IndexOf("ApplyConfigToUi(config)", StringComparison.Ordinal);
+        Assert.True(validate >= 0 && validate < canonicalize && canonicalize < apply);
+    }
+
     private static string Between(string source, string start, string end)
     {
         var from = source.IndexOf(start, StringComparison.Ordinal);
