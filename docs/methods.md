@@ -443,7 +443,9 @@ published method (Huber et al. 2002), which fits an offset and a scale to each s
 A config naming `vsn` now stops the run. Results made with it still open, with a warning in the differential
 analysis, the Markers pane, and any QC or quant report made from now on; a report the earlier version wrote
 has no warning until it is made again (`prism qc -d <dir>`). Run that data again with another method. Opening
-such a run's `parameters.json` in the tool selects `median` in place of `vsn`, and says so.
+such a run's `parameters.json` in the tool selects `median` in place of `vsn`, and says so. The retired Python
+releases (`v26.*`) had the same fault, and their results get no warning: they recorded their settings in
+`metadata.json`, which these views do not read.
 
 ### Quantile Normalization
 
