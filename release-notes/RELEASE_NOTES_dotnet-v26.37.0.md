@@ -4,8 +4,10 @@
 vesicles captured from it.** Transitions marked non-quantitative in Skyline are now left out, and `vsn`
 normalization is removed because it compressed fold changes.
 
-**Two things to check when you upgrade:** results change for documents that have non-quantitative
-transitions, and anything normalized with `vsn` should be run again.
+**Three things to check when you upgrade:** results change for documents that have non-quantitative
+transitions; anything normalized with `vsn` should be run again; and so should any differential or Markers
+result that used an additional-metadata table not listing every sample, or not keyed on the replicate names,
+because samples could be put in the wrong group.
 
 ## New Features
 
@@ -46,6 +48,23 @@ transitions, and anything normalized with `vsn` should be run again.
   and nothing failed. PRISM does not ship that version; the check is there so a future one cannot do
   this quietly. It costs about 2 ms per 38,000 peptides, measured on a 6.3-million-row partition
   whose read takes 2.4 s.
+- An additional-metadata table (formerly "clinical CSV") listing only some samples no longer puts
+  the unlisted samples into a contrast arm. The join's substring fallback took the first row
+  containing a matching token, and replicate names from one acquisition share tokens (a date, a
+  project) that every key in such a table also contains - so each unlisted sample took the first
+  row's values. On a 75-injection cohort with a table of 7 controls and 18 ALS cases,
+  `prism differential -a HC -b ALS` compared 68 "ALS" samples against 7 (the 50 unlisted pools,
+  blanks and other diagnoses included) and reported 100% of samples matched; it now compares 18
+  against 7. A sample is now matched only by its whole name or by a whole ID within it, so `ALS-12` no
+  longer takes the row of `ALS-1`, and one that could belong to more than one row is left unmatched,
+  including a replicate name that is on two rows with different values. An ID that a control and a study
+  sample share, such as a plate or a run number, is not used as a sample's ID.
+- The join, in `prism differential --additional-metadata` and the Differential pane's Additional
+  metadata input, now reports matched samples and table rows as counts and names the unmatched samples.
+  A table is now also joined when its key column identifies at least half of the table's rows, even if
+  that covers under half the samples; the old rule (half the samples) refused such partial tables. Any
+  Differential or Markers result run with a table that did not list every sample, or that was keyed on
+  something other than the replicate names, may have been affected; re-run it.
 - Transitions marked non-quantitative in Skyline are now left out, as Skyline leaves them out of its own
   peptide areas. Before, PRISM did not export the `Quantitative` column and used every transition, so
   an interfered transition you had switched off was still added in. A transition switched off in any
@@ -56,6 +75,8 @@ transitions, and anything normalized with `vsn` should be run again.
   documents that have such transitions.** The Skyline tool exports again by itself; a report you
   exported earlier has no `Quantitative` column, still runs as before, and now logs a `WARNING` that
   its switched-off transitions cannot be recognized - export it again to have them honored.
+- YamlDotNet, which reads PRISM's config files, was updated to 18.1.2 for a security fix
+  (GHSA-r5w3-c3gf-w53h): a small crafted YAML file could end the program with a stack overflow.
 
 ## Breaking Changes
 

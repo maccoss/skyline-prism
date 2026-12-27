@@ -929,7 +929,7 @@ public class CliIntegrationTests
                 "-g", "Diagnosis", "-a", "Control", "-b", "AD");
 
             Assert.NotEqual(0, code);
-            Assert.Contains("--additional-metadata: no column of unrelated.csv matched the samples", output,
+            Assert.Contains("--additional-metadata unrelated.csv: no column identifies the samples", output,
                 StringComparison.Ordinal);
             Assert.False(File.Exists(Path.Combine(outDir, "differential.csv")));
         }
