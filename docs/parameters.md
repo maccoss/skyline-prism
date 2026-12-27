@@ -77,7 +77,7 @@ not. The factors are written to `tic_normalization.csv`.
 |-----|---------|-------------|
 | `enabled` | `true` | Master switch (skipped automatically with < 2 batches) |
 | `method` | `combat` | Only `combat` is implemented. Other values **abort** in C#. |
-| `reference_anchored` | `false` | Estimate batch effects from reference samples across batches. **Measured worse than standard ComBat on a real 4-batch cohort with one reference per batch** (held-out QC CV 20.3% -> 25.7%). Prefer standard ComBat until that is understood, and set `auto_revert: true`, which caught and reverted it |
+| `reference_anchored` | `false` | Estimate batch effects from the reference samples instead of from all samples. **Use it when the batches are not well balanced and blocked, or when you want the results relative to a common reference material.** Needs that material in every batch. Compare the QC CV with a run without it: it **measured worse than standard ComBat on a real 4-batch cohort with one reference per batch** (held-out QC CV 20.3% -> 25.7%). `auto_revert: true` caught and reverted it |
 | `reference_type` | `reference` | Sample type used as the inter-batch reference |
 | `auto_revert` | `false` | Safety net: if ComBat worsens the control (QC, else reference) median CV by >10%, keep the uncorrected data |
 | `peptide_level` | `true` | Apply ComBat at the peptide level. Corrects the peptide output only - the protein arm branches before this, so it is never applied to proteins |
@@ -114,7 +114,7 @@ makes total signal equal by construction.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `enabled` | `false` | Off unless asked for — it changes every reported abundance |
-| `protein_list` | — | Name of the marker list: one of your saved lists, or a shipped panel (`EV markers`, `Glomerulus`). `Tubular contamination` also ships, but it is a readout for the Dynamic Range plot — normalizing to it would remove the contamination it exists to reveal |
+| `protein_list` | — | Name of the marker list: one of your saved lists, or a shipped panel (`EV markers (core)`, `Glomerulus`). `Tubular contamination` also ships, but it is a readout for the Dynamic Range plot — normalizing to it would remove the contamination it exists to reveal |
 | `protein_list_file` | — | A file of members instead (one identifier per line, or a CSV's first column). Wins over `protein_list`, and is the reproducible form — a name depends on the machine's saved lists, a path does not |
 | `method` | `pc1` | `pc1` (first principal component of the z-scored markers) or `mean` |
 

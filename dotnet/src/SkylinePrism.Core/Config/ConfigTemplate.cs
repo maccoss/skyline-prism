@@ -90,7 +90,8 @@ batch_correction:
   peptide_level: true
   protein_level: true
   method: "combat"
-  reference_anchored: false   # estimate batch effects from reference samples across batches
+  reference_anchored: false   # true: estimate batch effects from a reference material run in every batch. For
+                              # batches not well balanced and blocked, or results relative to that material
   reference_type: "reference" # sample type used as the inter-batch reference
   auto_revert: false          # if ComBat worsens control (QC/reference) CV by >10%, keep uncorrected data
 
@@ -119,12 +120,12 @@ protein_rollup:
 # flagged, with near-flat values by construction - exclude them from any result you read.
 # marker_normalization:
 #   enabled: true
-#   protein_list: "EV markers"     # a saved list, or the shipped EV panel (18 canonical EV proteins)
+#   protein_list: "EV markers (core)"  # a saved list, or a shipped panel (this one: 18 canonical EV proteins)
 #   protein_list_file: null        # or a file of members, one per line - reproducible across machines
 #   method: pc1                    # pc1 (default) | mean
 
 # Protein normalization, applied to the proteins rolled up from the normalized peptides:
-# "median" (default), "tic", or "none". "tic" scales the proteins by MS1 TIC area whatever the
+# "median" (default), "tic", "quantile", or "none". "tic" scales the proteins by MS1 TIC area whatever the
 # peptides used, applying only what peptide normalization has not (so nothing more after "tic").
 protein_normalization:
   method: "median"

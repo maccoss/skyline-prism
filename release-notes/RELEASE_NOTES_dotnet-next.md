@@ -22,6 +22,13 @@ as the GitHub Release description and fails if it is missing.
     changed.
   - The log names low-TIC samples in which many transitions had no signal. Those are filled with a low
     value before the rollup and scaled with the rest, so an absent peptide can look present there.
+- The tool's Documentation page on skyline.ms has a new section, "Choosing a normalization": which method
+  suits which samples, and what to check when comparing different kinds of sample.
+- The tool and the docs now say when to use reference-anchored ComBat: when the batches are not well balanced
+  and blocked, or when results are wanted relative to a common reference material. It needs that material in
+  every batch. The correction itself has not changed.
+- With `batch_correction.reference_anchored`, the run log now names each batch that has no reference sample
+  (it is not anchored, and may not be comparable with the others) or only one. The tool's tooltip already said it did.
 
 ## Bug Fixes
 

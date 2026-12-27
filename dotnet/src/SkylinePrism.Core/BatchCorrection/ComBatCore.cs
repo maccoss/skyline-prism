@@ -164,7 +164,9 @@ internal sealed class ComBatPlan
             {
                 // No anchor: fall back to the batch's own centre. Its spread is biological, so this
                 // is a location correction only - the "assume comparable biology" assumption that
-                // reference anchoring exists to avoid, taken deliberately and only for this batch.
+                // reference anchoring exists to avoid, taken deliberately and only for this batch. It
+                // is stronger here than in standard ComBat: the other batches are placed by their
+                // reference material, so this batch's average is taken to be that material's level.
                 fit[i] = batches[i];
                 locationOnly[i] = true;
             }

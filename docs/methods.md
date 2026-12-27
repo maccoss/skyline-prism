@@ -351,7 +351,7 @@ per peptide and pool it is in `library_assist_precision.csv`.
 
 Corrects for systematic differences in sample loading.
 
-### RT-Lowess (Recommended)
+### RT-Lowess (Default)
 
 Retention time-dependent normalization using locally weighted scatterplot smoothing (LOWESS). Corrects for RT-dependent systematic effects such as ion suppression gradients.
 
@@ -550,7 +550,12 @@ Stage 2b/2c never holds the feature × sample matrix in memory. Normalization fa
 
 ### Reference-anchored ComBat (single-point calibration with empirical-Bayes shrinkage)
 
-Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool by ticking **"Anchor ComBat on the Standard samples"** on the Settings tab. This is PRISM's recommended correction when inter-experiment **reference samples** (identical material run in every batch) are available. It combines single-point external reference calibration (Pino et al., 2020) with ComBat's empirical-Bayes shrinkage.
+Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool by ticking **"Anchor ComBat on the Standard samples"** on the Settings tab. It is off by default, and needs inter-experiment **reference samples**: identical material run in every batch. **Use it when**
+
+- **the batches are not well balanced and blocked** - different case/control ratios per plate, say. Standard ComBat assumes every batch holds comparable samples, and removes real signal where they do not; or
+- **you want the results relative to a common reference material.**
+
+With balanced, blocked batches and no need for a common reference, standard ComBat is the default choice. The anchored form combines single-point external reference calibration (Pino et al., 2020) with ComBat's empirical-Bayes shrinkage.
 
 **Which samples are the references.** The samples whose PRISM sample type equals `batch_correction.reference_type` (default `reference`), which is what Skyline's **`Standard`** Sample Type maps to. So in practice: mark your inter-batch reference injections as `Standard` in Skyline and PRISM will anchor on them, with no metadata editing needed.
 
@@ -565,15 +570,17 @@ Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool
 
 **Standardization scale.** The standardization variance is the pooled within-batch reference-replicate variance (the technical variance), mirroring standard ComBat's use of the within-batch pooled variance. This makes $\delta$ average $\approx 1$ across batches so dividing by $\sqrt{\delta}$ harmonizes technical dispersion rather than rescaling biology.
 
-**Output.** Calibrated absolute log2 abundance on the input scale, applied to all samples (experimental, QC, and reference). The result is **not** a ratio to the reference; it is each sample's own abundance with the reference-derived technical offset (and, where estimable, dispersion) removed.
+**Output.** Calibrated absolute log2 abundance on the input scale, applied to all samples (experimental, QC, and reference). The result is **not** a ratio to the reference; it is each sample's own abundance with the reference-derived technical offset (and, where estimable, dispersion) removed. "Relative to the reference" means that the reference material sets the common level the batches are aligned to.
+
+**Check it on the QC samples.** The calibration is only as good as the reference injections. On a real 4-batch cohort with balanced batches and about one reference in each, the held-out QC CV got worse (20.3% to 25.7%, before and after ComBat alone). The before and after CVs in the QC report and the log do not show this, because their "before" is before normalization too: compare two runs, with and without anchoring (`prism compare`). `batch_correction.auto_revert: true` keeps the uncorrected data when the control CV worsens by more than 10%.
 
 **Batches with few or no references.** The fit set decides what can be estimated, and the shortfall is handled per batch rather than by failing the run:
 
 | References in the batch | What happens |
 |---|---|
 | ≥ 2 | Full location + scale correction, empirical-Bayes shrunk. |
-| exactly 1 | **Location only.** One reference is a level, not a spread, so there is nothing to estimate a scale from. |
-| 0, `no_reference_batch="fallback"` (default) | **Location only, from the batch's own average** — i.e. the grand-mean assumption, taken deliberately and only for that batch, and logged. A scale is *not* estimated here: that fit set's spread is biological, and rescaling by it would shrink real signal. |
+| exactly 1 | **Location only.** One reference is a level, not a spread, so there is nothing to estimate a scale from. The log names the batch. |
+| 0, `no_reference_batch="fallback"` (default) | **Location only, from the batch's own average**, which is put at the level the other batches' reference material is put at. The batch is not anchored, and wherever its samples differ from the reference material it is offset from the other batches by about that difference, even if the batches are balanced. Taken deliberately and only for that batch, and the log names the batch in a warning. A scale is *not* estimated here: that fit set's spread is biological, and rescaling by it would shrink real signal. |
 | 0, `no_reference_batch="skip"` | Left exactly as it came in. It also gets no vote in the hold-out screening — a batch that is not being fitted cannot veto a feature. |
 | 0, `no_reference_batch="error"` | The run stops. |
 
@@ -819,7 +826,7 @@ is computed at the **protein** level then applied to **both** the peptide and th
 
 ### Why PC1 rather than the mean of the markers
 
-Markers do not have to move as one block. On the cohort the shipped `EV markers` panel comes from, PC1
+Markers do not have to move as one block. On the cohort the shipped `EV markers (core)` panel comes from, PC1
 explains **70.4%** of marker variance and **4 of the 18** markers (`SDCBP`, `ANXA2`, `ANXA6`, `CD81`)
 load with the *opposite* sign to the other 14. A mean therefore partially cancels and blunts the
 estimate. PC1 weights each marker by its contribution and handles the sign structure, and it transfers

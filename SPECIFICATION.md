@@ -12,7 +12,7 @@ PRISM is designed to work with data exported from [Skyline](https://skyline.ms),
 
 1. **Robust protein quantification via Tukey median polish**: Use Tukey median polish for both transition→peptide and peptide→protein rollups, minimizing the influence of outliers without explicit filtering.
 
-2. **Reference-anchored ComBat batch correction** (opt-in): Estimate each batch's technical effect from the inter-experiment reference samples only (single-point external reference calibration, Pino et al. 2020), stabilized with ComBat's empirical-Bayes shrinkage so poorly-measured analytes borrow strength from the batch-wide consensus. The default remains standard grand-mean ComBat; reference and intra-experiment QC sample CVs are reported before/after for validation.
+2. **Reference-anchored ComBat batch correction** (opt-in, for batches that are not well balanced and blocked, or for results relative to a common reference material): Estimate each batch's technical effect from the inter-experiment reference samples only (single-point external reference calibration, Pino et al. 2020), stabilized with ComBat's empirical-Bayes shrinkage so poorly-measured analytes borrow strength from the batch-wide consensus. The default remains standard grand-mean ComBat; reference and intra-experiment QC sample CVs are reported before/after for validation.
 
 3. **Validation with held-out control**: Use the intra-experiment QC to validate that corrections improved data quality without overfitting.
 
@@ -102,7 +102,7 @@ Export a **transition-level report** from Skyline (not pivoted by replicate). On
 | Quantitative | quantitative | Skyline's flag for a transition to quantify with. Those switched off are left out at the merge, in every document of the run |
 | Isotope Dot Product | idotp | MS1 isotope pattern quality (precursor level) |
 | File Name | file_name | Source file name |
-| Total Ion Current Area | tic_area | Total ion current for TIC normalization |
+| Total Ion Current Area | tic_area | MS1 total ion current area of the run. Required on every sample when a normalization method is `tic` |
 | Acquired Time | acquired_time | Result file acquisition timestamp (for batch estimation) |
 
 #### Skyline Report Configuration
@@ -1750,6 +1750,11 @@ def flag_outlier_peptides(residuals, threshold=3):
 
 ## Configuration Parameters
 
+> [!NOTE]
+> This block is the original design and is kept for its rationale. Several of its keys and defaults are not
+> what PRISM reads today. Use [docs/parameters.md](docs/parameters.md) for the current keys and
+> defaults, and `prism config-template` for a config to start from.
+
 ```yaml
 # prism_config.yaml
 
@@ -1809,8 +1814,10 @@ rt_correction:
   per_batch: true   # fit separate models per batch
   
 global_normalization:
-  method: "median"  # options: median, quantile, none
-  # Default: log2 + median.
+  method: "rt_lowess"  # options: rt_lowess (default), median, tic, quantile, none
+
+protein_normalization:
+  method: "median"  # options: median (default), tic, quantile, none
 
 batch_correction:
   enabled: true
@@ -1887,7 +1894,7 @@ over-smoothed by batch correction.
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │      STEP 2: GLOBAL NORMALIZATION + RT CORRECTION (optional)   │
-│  - Log2 transform with median centering                        │
+│  - RT-LOWESS (default), median, MS1 TIC, quantile or none      │
 │  - RT-aware spline correction (DISABLED by default)            │
 │    * If enabled: learns from reference, validates on QC      │
 └─────────────────────────────────────────────────────────────────┘
@@ -2129,7 +2136,7 @@ This section documents important design decisions made during PRISM development.
 
 4. **Peptide-level correction first**: All normalization (RT correction, batch correction) is applied at the peptide level before protein rollup. This addresses biases where they occur.
 
-5. **Log2 + median centering as default**: Simple and effective.
+5. **RT-LOWESS as the peptide default, median for proteins**: Both assume that most peptides do not change between samples. For cohorts that mix matrices, where that fails, `tic` scales each sample by its MS1 total ion current area at both levels.
 
 6. **Per-batch RT models**: Intra-batch variance is expected to be less than inter-batch variance, so separate RT models are fitted per batch.
 
@@ -2145,7 +2152,10 @@ This section documents important design decisions made during PRISM development.
 
 ## Implementation Status
 
-This section documents the current implementation status of PRISM features as of January 2025.
+> [!NOTE]
+> This section is a record of the retired Python engine as of January 2025, including its file names, test
+> coverage and known issues. It does not describe the C# tools; see [docs/methods.md](docs/methods.md) and
+> [CLAUDE.md](CLAUDE.md) for those.
 
 ### [WORKING] Fully Implemented and Tested
 

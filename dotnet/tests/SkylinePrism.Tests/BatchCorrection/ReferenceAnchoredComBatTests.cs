@@ -47,6 +47,28 @@ public class ReferenceAnchoredComBatTests
     }
 
     [Fact]
+    public void DescribeThinBatches_NamesTheBatchesWithNoReferenceAndWithOne()
+    {
+        var batch = new[] { "P1", "P1", "P1", "P2", "P2", "P3", "P3", "P4" };
+        var refMask = new[] { true, true, false, true, false, false, false, false };
+
+        var lines = ReferenceAnchoredComBat.DescribeThinBatches(batch, refMask, "reference");
+
+        Assert.Equal(2, lines.Count);
+        Assert.StartsWith("WARNING:", lines[0]);
+        Assert.Contains("'P3', 'P4'", lines[0]);
+        Assert.Contains("'P2'", lines[1]);
+        Assert.DoesNotContain("'P1'", string.Concat(lines)); // two references: fully anchored
+    }
+
+    [Fact]
+    public void DescribeThinBatches_IsEmptyWhenEveryBatchHasTwo()
+    {
+        Assert.Empty(ReferenceAnchoredComBat.DescribeThinBatches(
+            new[] { "A", "A", "B", "B" }, new[] { true, true, true, true }, "reference"));
+    }
+
+    [Fact]
     public void SingleBatch_ReturnsUnchanged()
     {
         var data = new double[,] { { 1, 2, 3 }, { 4, 5, 6 } };
