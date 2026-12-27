@@ -40,6 +40,30 @@ Optional quality columns:
 | `Precursor Charge` | Precursor ion charge state |
 | `Product Charge` | Fragment ion charge state |
 | `Batch` | Batch identifier for batch correction |
+| `Quantitative` | Whether the transition is to be used (`True`/`False`, set in Skyline) |
+
+### Non-quantitative transitions
+
+Skyline leaves a transition whose `Quantitative` flag is off out of its peptide areas. PRISM leaves it
+out too, at the merge, so no later step - rollup, protein grouping, QC, ion accounting - uses it. Usually
+the user switched it off, because of interference. Skyline also switches it off itself for some
+transitions, for example fragments an EncyclopeDIA library does not list as quantitative. The run log
+says how many were left out, and warns when a tenth of the input or more is flagged.
+
+**A transition switched off in any document of a run is left out of all of them.** Leaving it out of one
+plate only would make that plate's peptides a sum of different fragments, and the rollup would fill the
+gap with a low value - a plate difference created by the flag. A transition is matched across documents
+by modified peptide, precursor charge, fragment ion and product charge. The log also counts the ones
+flagged in only some documents: if each plate's document has its own EncyclopeDIA library, these can be
+many, and one library for all plates avoids it.
+
+Switching off the light form of a transition leaves out its heavier forms too, because PRISM does not
+tell label forms apart and would otherwise report the standard in its place. Switching off the heavy
+form keeps the light.
+
+A peptide with no transition left is not quantified; the run log counts these. A report with no
+`Quantitative` column is used whole, with a `WARNING`, because nothing in it says what was switched off.
+When something is switched off, every report needs those four columns, and one without them stops the run.
 
 ### Output Parquet Schemas
 

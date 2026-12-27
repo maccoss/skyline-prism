@@ -1107,6 +1107,12 @@ field guide in **[uw-maccosslab/claude-plugin-skyline-external-tool](https://git
 > counts. `prism ion-accounting` measures the same quantity from the instrument files in single-digit
 > minutes per file and merges claims before counting.
 
+> [!NOTE]
+> **Skyline's `Quantitative` flag is honored at the merge, once** (`NonQuantitativeTransitions`), never
+> in an individual reader: `merged_data/` holds no switched-off transition, so nothing that reads it can
+> forget the rule. A transition switched off in ANY document is dropped from EVERY document - dropping
+> only the flagged rows would have the rollup impute it on one plate and measure it on the next.
+
 ### Inputs: multiple documents, open or closed (`PrismInput`)
 
 The tool takes a LIST of inputs — one per batch/plate — merged into a single cohort. `PrismInput.Prepare`

@@ -373,10 +373,8 @@ public sealed record ExistingResults(
                 var mergedPath = Path.Combine(outputDir, "merged_data");
                 var merged = SourceFingerprint.TryRead(mergedPath + ".cache.json");
                 // The same choice the pipeline makes, or this would predict a re-merge the run is not
-                // going to do - see SourceFingerprint.Preferred.
-                var source = SourceFingerprint.Preferred(
-                    merged?.Fingerprint, inputs, outputDir,
-                    "|" + StageDependencies.Values(StageDependencies.Merge, config));
+                // going to do - see MergeStamp.
+                var (source, _) = MergeStamp.For(merged?.Fingerprint, inputs, outputDir, config);
                 var mergeFp = StageCache.Fingerprint(
                     StageDependencies.Merge, config, extraInputs: new[] { source });
 

@@ -14,6 +14,19 @@ namespace SkylinePrism.Tests.Windows;
 /// </summary>
 public class HeadlessExportTests
 {
+    /// <summary>
+    /// Without this column the merge cannot tell which transitions the user switched off in Skyline, and
+    /// quantifies them all with only a warning.
+    /// </summary>
+    [Fact]
+    public void BundledReport_ExportsTheQuantitativeFlag()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Reports", PrismReport.FileName);
+        var columns = System.Xml.Linq.XDocument.Load(path).Descendants("column")
+            .Select(c => (string?)c.Attribute("name"));
+        Assert.Contains("Quantitative", columns);
+    }
+
     [Fact]
     public void BuildArgs_OpensTheDocumentAndExportsInvariantCsv()
     {

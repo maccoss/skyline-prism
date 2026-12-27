@@ -120,9 +120,7 @@ public sealed class PrismPipeline
         // Relative to the output directory where it can be, so the same cohort on a share stamps the
         // same from any machine - but keeping whatever form this directory already recorded while it
         // still holds, because this stamp is the upstream of every stage fingerprint below it.
-        var fingerprint = SourceFingerprint.Preferred(
-            cached?.Fingerprint, inputs, outputDir,
-            "|" + StageDependencies.Values(StageDependencies.Merge, config));
+        var (fingerprint, withoutFlag) = MergeStamp.For(cached?.Fingerprint, inputs, outputDir, config);
 
         DuckDbMerge.MergeResult merge;
         var reuseMerge = cached is not null && cached.Fingerprint == fingerprint && MergedDataset.Exists(mergedPath);
@@ -153,7 +151,8 @@ public sealed class PrismPipeline
             // CacheEntry.SortColumn keeps its old name to stay readable by sidecars written before the
             // merge stopped sorting; what it holds is the PEPTIDE column (the partition key). Nothing
             // about a cached merge is sorted.
-            merge = new DuckDbMerge.MergeResult(mergedPath, cached.SortColumn, cached.TotalRows);
+            merge = new DuckDbMerge.MergeResult(
+                mergedPath, cached.SortColumn, cached.TotalRows, NonQuantitative: cached.NonQuantitative);
             report($"  Reusing cached merge ({merge.TotalRows:N0} rows; inputs unchanged - "
                 + "pass --force-reprocess to rebuild).");
         }
@@ -162,9 +161,10 @@ public sealed class PrismPipeline
             merge = DuckDbMerge.Merge(
                 inputs, mergedPath, replicateColumn: config.Data.SampleColumn,
                 memoryBudgetMb: config.Processing.MergeMemoryMb,
-                cancellationToken: cancellationToken);
-            SourceFingerprint.Write(cachePath,
-                new SourceFingerprint.CacheEntry(fingerprint, merge.TotalRows, merge.PeptideColumn));
+                cancellationToken: cancellationToken,
+                columnOverrides: config.Data.ToOverrides());
+            SourceFingerprint.Write(cachePath, new SourceFingerprint.CacheEntry(
+                fingerprint, merge.TotalRows, merge.PeptideColumn, merge.NonQuantitative));
             report($"  Merged {inputs.Count} report(s) -> {merge.TotalRows:N0} transition rows "
                 + $"across {merge.Partitions} peptide partition(s).");
             // Worth naming: it is the first thing to look at when a stage is slow or fills a disk,
@@ -179,6 +179,17 @@ public sealed class PrismPipeline
                     ? " (from processing.merge_memory_mb)."
                     : " (auto; set processing.merge_memory_mb to override)."));
         }
+
+        if (merge.NonQuantitative is not null)
+            report("  " + merge.NonQuantitative.Describe());
+        if (merge.NonQuantitative?.Warning() is { } flagWarning)
+            report("  " + flagWarning);
+        if (withoutFlag.Count > 0)
+            report("  WARNING: no Quantitative column in "
+                + string.Join(", ", withoutFlag.Take(5).Select(Path.GetFileName))
+                + (withoutFlag.Count > 5 ? $" and {withoutFlag.Count - 5} more" : "")
+                + ", so transitions marked non-quantitative there cannot be recognized and are "
+                + "quantified. Export the report again with PRISM's current report definition.");
 
         // Schema-only read: never materialize the (potentially huge, 200-report) merged table
         // just to detect column names.
