@@ -96,6 +96,7 @@ public class QcReportProvenanceTests : IDisposable
         var section = doc["processing_parameters"]!["global_normalization"]!;
         section["method"] = recorded;
         section["rt_lowess"]!["frac"] = 0.2;
+        doc["pipeline_version"] = "26.36.0";
         File.WriteAllText(ProvenancePath, doc.ToJsonString());
         try
         {

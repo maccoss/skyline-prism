@@ -280,30 +280,41 @@ public sealed class PrismConfig
     }
 
     /// <summary>
-    /// Replace the two method names a finished run RECORDED by the ones that ran. Releases up to
-    /// dotnet-v26.36.0 matched a name exactly and ran median for anything else, a blank or
-    /// <c>RT_LOWESS</c> included, so reading their record by today's rules would report, and re-run, a
-    /// normalization that never happened. Later releases record a canonical name, which this keeps.
+    /// Replace the two method names a run up to dotnet-v26.36.0 RECORDED by the ones that ran. Those releases
+    /// matched a name exactly and ran median for anything else, a blank or <c>RT_LOWESS</c> included, so
+    /// reading their record by today's rules would report, and re-run, a normalization that never happened.
     /// </summary>
+    /// <param name="version">
+    /// The run's <c>pipeline_version</c>. A later release records the method that ran, so in its file any
+    /// other name is somebody's edit, and is left for <see cref="Validate"/> to accept or refuse.
+    /// </param>
     /// <param name="ticRecorded">
     /// Whether the run recorded its TIC areas, as every run that normalized by TIC does. Without them a
     /// recorded <c>tic</c> is from a release that did not have the method, and ran median.
     /// </param>
-    internal void ResolveRecordedNormalizationMethods(bool ticRecorded)
+    /// <param name="note">Told of each name that is read as another.</param>
+    internal void ResolveRecordedNormalizationMethods(string? version, bool ticRecorded, Action<string>? note)
     {
-        GlobalNormalization.Method = GlobalNormalization.Method switch
-        {
-            "rt_lowess" or "quantile" or "vsn" or "none" => GlobalNormalization.Method,
-            "tic" when ticRecorded => "tic",
-            _ => "median",
-        };
+        // A section written as null binds as null, over the default.
+        GlobalNormalization ??= new GlobalNormalizationSection();
+        ProteinNormalization ??= new ProteinNormalizationSection();
+        if (System.Version.TryParse(version, out var v) && (v.Major, v.Minor).CompareTo((26, 36)) > 0)
+            return;
+
+        GlobalNormalization.Method = Ran("global_normalization", GlobalNormalization.Method,
+            GlobalNormalization.Method is "median" or "rt_lowess" or "quantile" or "vsn" or "none");
         // No rt_lowess: proteins have no retention time, so it ran median for them.
-        ProteinNormalization.Method = ProteinNormalization.Method switch
+        ProteinNormalization.Method = Ran("protein_normalization", ProteinNormalization.Method,
+            ProteinNormalization.Method is "median" or "quantile" or "vsn" or "none");
+
+        string Ran(string section, string recorded, bool known)
         {
-            "quantile" or "vsn" or "none" => ProteinNormalization.Method,
-            "tic" when ticRecorded => "tic",
-            _ => "median",
-        };
+            if (known || (recorded == "tic" && ticRecorded))
+                return recorded;
+            note?.Invoke($"{section}.method '{recorded}' was recorded by PRISM {version ?? "(version not recorded)"}, "
+                + "which ran median for it, so it is read as median.");
+            return "median";
+        }
     }
 
     /// <summary>

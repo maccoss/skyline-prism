@@ -83,13 +83,17 @@ public static partial class Program
         IReadOnlyList<string>? overridden = null;
         if (provenancePath is not null)
         {
-            config = Provenance.LoadConfig(provenancePath, out var redirectedFasta);
+            config = Provenance.LoadConfig(
+                provenancePath, out var redirectedFasta, m => Notice($"NOTE: {m}"));
             // -c on top of a provenance changes the keys it names and keeps the rest of the earlier
             // run's settings. It was once dropped here without a word, re-running the old settings.
             if (configPath is not null)
                 overridden = config.ApplyOverrides(configPath, w => Notice($"WARNING: {w}"));
             else
+            {
                 config.Validate();
+                config.CanonicalizeNormalizationMethods();
+            }
             // A substituted database must never be silent: it changes protein grouping and iBAQ counts.
             // One the -c replaced was not substituted, so it is not reported as though it had been.
             foreach (var key in redirectedFasta.Except(overridden ?? Array.Empty<string>()))

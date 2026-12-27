@@ -98,12 +98,14 @@ public static class Provenance
     /// <summary>
     /// As <see cref="LoadConfig(string)"/>, also reporting any FASTA that was resolved to the copy the
     /// run archived because the original path no longer exists. The caller should say so: substituting
-    /// a database silently is exactly the failure this archive exists to prevent.
+    /// a database silently is exactly the failure this archive exists to prevent. <paramref name="note"/>
+    /// is told, for the same reason, of a normalization method read as the one that ran.
     /// </summary>
-    public static PrismConfig LoadConfig(string metadataJsonPath, out IReadOnlyList<string> redirectedFasta)
+    public static PrismConfig LoadConfig(
+        string metadataJsonPath, out IReadOnlyList<string> redirectedFasta, Action<string>? note = null)
     {
         var json = File.ReadAllText(metadataJsonPath);
-        var config = ConfigFromJson(json, metadataJsonPath);
+        var config = ConfigFromJson(json, metadataJsonPath, note);
         using var doc = JsonDocument.Parse(json);
 
         redirectedFasta = Array.Empty<string>();
@@ -132,14 +134,17 @@ public static class Provenance
     /// against the very config that produced it - and the comparison would fail exactly when the
     /// archive had done its job.
     /// </remarks>
-    public static PrismConfig ConfigFromJson(string json, string describePath)
+    public static PrismConfig ConfigFromJson(string json, string describePath, Action<string>? note = null)
     {
         using var doc = JsonDocument.Parse(json);
         if (!doc.RootElement.TryGetProperty("processing_parameters", out var pp))
             throw new InvalidOperationException(
                 $"'{describePath}' has no 'processing_parameters' (not a PRISM provenance file).");
         var config = JsonSerializer.Deserialize<PrismConfig>(pp.GetRawText(), Options()) ?? new PrismConfig();
-        config.ResolveRecordedNormalizationMethods(doc.RootElement.TryGetProperty("tic_normalization", out _));
+        config.ResolveRecordedNormalizationMethods(
+            doc.RootElement.TryGetProperty("pipeline_version", out var version)
+                && version.ValueKind == JsonValueKind.String ? version.GetString() : null,
+            doc.RootElement.TryGetProperty("tic_normalization", out _), note);
         return config;
     }
 
