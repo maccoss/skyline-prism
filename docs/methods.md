@@ -351,7 +351,7 @@ per peptide and pool it is in `library_assist_precision.csv`.
 
 Corrects for systematic differences in sample loading.
 
-### RT-Lowess (Recommended)
+### RT-Lowess (Default)
 
 Retention time-dependent normalization using locally weighted scatterplot smoothing (LOWESS). Corrects for RT-dependent systematic effects such as ion suppression gradients.
 
@@ -550,7 +550,7 @@ Stage 2b/2c never holds the feature × sample matrix in memory. Normalization fa
 
 ### Reference-anchored ComBat (single-point calibration with empirical-Bayes shrinkage)
 
-Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool by ticking **"Anchor ComBat on the Standard samples"** on the Settings tab. This is PRISM's recommended correction when inter-experiment **reference samples** (identical material run in every batch) are available. It combines single-point external reference calibration (Pino et al., 2020) with ComBat's empirical-Bayes shrinkage.
+Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool by ticking **"Anchor ComBat on the Standard samples"** on the Settings tab. It needs inter-experiment **reference samples** (identical material run in every batch). It is off by default, and standard ComBat is preferred for now: on a real 4-batch cohort with about one reference per batch, the anchored form made the held-out QC CV worse (see `reference_anchored` in [parameters.md](parameters.md)). It combines single-point external reference calibration (Pino et al., 2020) with ComBat's empirical-Bayes shrinkage.
 
 **Which samples are the references.** The samples whose PRISM sample type equals `batch_correction.reference_type` (default `reference`), which is what Skyline's **`Standard`** Sample Type maps to. So in practice: mark your inter-batch reference injections as `Standard` in Skyline and PRISM will anchor on them, with no metadata editing needed.
 
@@ -819,7 +819,7 @@ is computed at the **protein** level then applied to **both** the peptide and th
 
 ### Why PC1 rather than the mean of the markers
 
-Markers do not have to move as one block. On the cohort the shipped `EV markers` panel comes from, PC1
+Markers do not have to move as one block. On the cohort the shipped `EV markers (core)` panel comes from, PC1
 explains **70.4%** of marker variance and **4 of the 18** markers (`SDCBP`, `ANXA2`, `ANXA6`, `CD81`)
 load with the *opposite* sign to the other 14. A mean therefore partially cancels and blunts the
 estimate. PC1 weights each marker by its contribution and handles the sign structure, and it transfers

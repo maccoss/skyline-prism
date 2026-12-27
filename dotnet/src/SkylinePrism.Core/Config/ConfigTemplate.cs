@@ -119,12 +119,12 @@ protein_rollup:
 # flagged, with near-flat values by construction - exclude them from any result you read.
 # marker_normalization:
 #   enabled: true
-#   protein_list: "EV markers"     # a saved list, or the shipped EV panel (18 canonical EV proteins)
+#   protein_list: "EV markers (core)"  # a saved list, or a shipped panel (this one: 18 canonical EV proteins)
 #   protein_list_file: null        # or a file of members, one per line - reproducible across machines
 #   method: pc1                    # pc1 (default) | mean
 
 # Protein normalization, applied to the proteins rolled up from the normalized peptides:
-# "median" (default), "tic", or "none". "tic" scales the proteins by MS1 TIC area whatever the
+# "median" (default), "tic", "quantile", or "none". "tic" scales the proteins by MS1 TIC area whatever the
 # peptides used, applying only what peptide normalization has not (so nothing more after "tic").
 protein_normalization:
   method: "median"

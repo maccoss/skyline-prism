@@ -1,4 +1,4 @@
-﻿﻿# Differential analysis
+# Differential analysis
 
 The Skyline tool's **Differential** pane runs a limma empirical-Bayes moderated-t contrast on a
 PRISM output directory: protein or peptide level, two groups from any metadata column, including one joined from a separate table,

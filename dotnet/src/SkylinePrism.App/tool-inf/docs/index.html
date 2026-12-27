@@ -54,6 +54,7 @@
     <li><a href="#install">Requirements and installation</a></li>
     <li><a href="#start">Your first run</a></li>
     <li><a href="#samples">Sample types and batches</a></li>
+    <li><a href="#normalization">Choosing a normalization</a></li>
     <li><a href="#results">Reading the results</a></li>
     <li><a href="#outputs">Output files</a></li>
     <li><a href="#sharing">Reports and Panorama</a></li>
@@ -73,7 +74,9 @@ whether each correction helped.</p>
     consensus, or library-assisted), then peptides to proteins (Tukey median polish by default; also
     sum, top-N, maxLFQ, or iBAQ).</li>
   <li><strong>Normalization</strong>: retention-time-aware LOWESS by default, which corrects
-    retention-time-dependent differences between runs (also median, quantile, or none).</li>
+    retention-time-dependent differences between runs (also median, quantile, or none). MS1 total ion
+    current (TIC) normalization is there for comparing different kinds of sample, such as plasma and the
+    vesicles captured from it: see <a href="#normalization">Choosing a normalization</a>.</li>
   <li><strong>Batch correction</strong>: empirical-Bayes ComBat. Peptides and proteins are each corrected
     once, at their own level; the protein results are built from the normalized peptides before any
     batch correction, so they are never corrected twice.</li>
@@ -133,8 +136,8 @@ PRISM does not say which are marked; the run log warns about it, and exporting a
 <p>The Settings tab lists the pipeline stages in the order they run. The defaults suit most studies.
 <strong>Protein FASTA</strong> is optional: with one, a peptide is assigned to a protein only where the
 document's digestion enzyme could have produced it; without one, PRISM uses Skyline's protein
-assignments. <strong>Show command line</strong> prints the equivalent <code>prism run</code> command
-for the current settings.</p>
+assignments. <strong>Show Command Line</strong>, at the bottom of the window, gives the equivalent
+<code>prism run</code> command for the current settings.</p>
 <figure>
   <img src="images/02-settings.png" alt="The Settings tab listing the pipeline stages in order">
   <figcaption>Settings: the pipeline stages, from transition rollup through ion accounting.</figcaption>
@@ -167,6 +170,40 @@ files already written are left in place and rebuilt by the next run.</p>
     PRISM uses the replicates' <code>Batch Name</code> (or a <code>Batch</code> annotation) if there is
     one. With only one batch, batch correction is skipped.</li>
 </ul>
+
+<h2 id="normalization">Choosing a normalization</h2>
+<p>The Settings tab has two normalization boxes: one for the peptides, and one for the proteins rolled up
+from them. The defaults, <code>rt_lowess</code> for peptides and <code>median</code> for proteins, assume
+that most peptides do not change between samples. That holds within one kind of sample.</p>
+<table>
+  <tr><th>Your samples</th><th>Peptide normalization</th><th>Protein normalization</th></tr>
+  <tr><td>One kind of sample: all plasma, or all the same tissue</td><td><code>rt_lowess</code>
+    (default)</td><td><code>median</code> (default)</td></tr>
+  <tr><td>Different kinds compared with each other: total plasma against vesicles captured from it</td>
+    <td><code>tic</code></td><td><code>tic</code></td></tr>
+</table>
+<p><code>tic</code> scales each sample by its MS1 total ion current area, as Skyline's own Total Ion
+Current normalization does. It takes the loading from the instrument rather than from the peptides, so it
+does not remove the difference between the kinds of sample. It assumes instead that equal MS1 signal means
+equal material, so avoid it when much of the signal is not sample, such as polymer or detergent.</p>
+<ul>
+  <li><strong>Set both boxes.</strong> <code>median</code> proteins after <code>tic</code> peptides take
+    the difference back out; the tool says so beside the box. With <code>tic</code> in both, each sample
+    is still scaled only once.</li>
+  <li><strong>Check batch correction.</strong> If each kind of sample is its own document, the documents
+    are the batches, and ComBat would remove the difference between them. Turn it off for that comparison.
+    The run log warns when the batches look like the groups being compared.</li>
+  <li><strong>Every replicate needs MS1 scans.</strong> The run stops early, naming the samples, if any
+    has no TIC area.</li>
+  <li><strong>Be careful with absent peptides.</strong> A sample scaled up several-fold has its noise
+    scaled up too, so a peptide that is not there can look present. The log names the samples to check,
+    and <code>tic_normalization.csv</code> gives the numbers for each one.</li>
+</ul>
+<div class="note"><strong>Results made with <code>vsn</code>:</strong> versions up to 26.36 also offered
+<code>vsn</code>. It compressed fold changes, so that a true 2-fold change read as 1.6-fold at most, and it
+has been removed. Earlier <code>vsn</code> results still open, with a warning on the Differential and
+Markers views, but the data should be run again with another method. A report written by an earlier version
+has no warning until it is made again.</div>
 
 <h2 id="results">Reading the results</h2>
 <p>When a run finishes, the <strong>Visualization</strong> views are listed down the left of the window.
@@ -241,6 +278,8 @@ and reports what fraction of it the document's peptides quantify and explain.</p
     each</td></tr>
   <tr><td><code>sample_metadata.csv</code></td><td>The sample type and batch PRISM used for each
     sample</td></tr>
+  <tr><td><code>tic_normalization.csv</code></td><td>Each sample's MS1 TIC area and the scaling applied
+    (only with <code>tic</code> normalization)</td></tr>
   <tr><td><code>qc_report.html</code></td><td>The QC report, self-contained, with every diagnostic
     plot</td></tr>
   <tr><td><code>parameters.json</code></td><td>Every setting the run used, for reproducing it</td></tr>
@@ -267,7 +306,7 @@ attached. Everything works on documents and exported reports except the parts th
 document.</p>
 <p>The same pipeline is also available as <code>prism</code>, a command-line tool for Windows, Linux and
 macOS, from the <a href="https://github.com/maccoss/skyline-prism/releases">releases page</a>.
-<strong>Show command line</strong> on the Settings tab gives the exact command for your current
+<strong>Show Command Line</strong>, at the bottom of the window, gives the exact command for your current
 settings, which is the supported way to move an analysis to a server or another machine.</p>
 
 <h2 id="more">More documentation and help</h2>

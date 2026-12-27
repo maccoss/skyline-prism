@@ -47,7 +47,11 @@ PRISM ships two ways to run the same pipeline:
   peptide's precision against the signal it kept.
 - **RT-aware normalization** — retention-time LOWESS normalization (default), plus median, quantile,
   or none. MS1 TIC normalization, at the peptide and protein level, is for comparing different
-  matrices, such as total plasma and vesicles captured from it.
+  matrices, such as total plasma and vesicles captured from it
+  ([when to use it](docs/methods.md#ms1-tic-normalization)).
+- **Skyline's Quantitative flag** — a transition marked non-quantitative in Skyline is left out, as
+  Skyline leaves it out of its own peptide areas. One marked in any document of a run is left out of
+  all of them.
 - **Batch correction** — full empirical-Bayes ComBat, applied at the peptide and protein level; an
   opt-in reference-anchored variant estimates each batch's effect from inter-experiment reference
   samples across batches.
@@ -256,13 +260,23 @@ global_normalization: # rt_lowess (default) | median | tic | quantile | none
 batch_correction:     # ComBat; peptide/protein levels; reference_anchored: true|false
 parsimony:            # fasta_path; shared_peptide_handling; enzyme (default trypsin) + enzyme_specificity
 protein_rollup:       # median_polish (default) | sum | topn | maxlfq | ibaq
-protein_normalization:# median (default) | tic | none
+protein_normalization:# median (default) | tic | quantile | none
 marker_normalization: # off by default; PC1 of a named protein list, applied to both outputs
 qc_report:            # HTML report + plots, including peak quality per run in acquisition order
 ```
 
 See **[docs/parameters.md](docs/parameters.md)** for the full parameter reference — every key, what
 it does, and its default.
+
+To compare different matrices, set both `global_normalization.method` and
+`protein_normalization.method` to `tic`. If each matrix is its own Skyline document, also set
+`batch_correction.enabled: false`: documents are the batches, so ComBat would remove the difference
+between the matrices.
+
+> [!WARNING]
+> `vsn` normalization, offered up to dotnet-v26.36, has been removed because it compressed fold
+> changes: a true 2-fold change read as 1.6-fold at most. Run results made with it again with another
+> method. See [docs/methods.md](docs/methods.md#variance-stabilizing-normalization-removed).
 
 A run records its full configuration to `parameters.json`; `prism run --from-provenance
 out/parameters.json` reproduces an earlier run's settings. Add `-c overrides.yaml` to change only the

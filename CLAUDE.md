@@ -297,8 +297,9 @@ The median operation automatically downweights outliers without explicit filteri
 ### RT-LOWESS Normalization (the default)
 
 Removes RT-dependent systematic variation (ion suppression, gradient drift) on top of the overall
-loading difference. Per sample: take the log-ratio of each peptide to the cohort reference profile, fit
-a LOWESS curve of those ratios against `mean_rt` on a grid, interpolate, and subtract.
+loading difference. Per sample: fit a LOWESS curve of log2 abundance against `mean_rt`, evaluated on a
+grid. The median of those curves across samples is the global curve; each peptide is shifted by the global
+curve less its sample's curve, interpolated at the peptide's RT.
 
 **Implementation**: `Core/Normalization/Normalizer.cs` → `RtLowessNormalize()`, with the smoother in
 `Core/Numerics/Lowess.cs`. Tuned by `global_normalization.rt_lowess.{frac,n_grid_points}`; set
@@ -548,7 +549,7 @@ Key sections:
 - `sample_outlier_detection`: Detect low-signal samples (method: iqr or fold_median, action: report or exclude)
 - `batch_correction`: ComBat settings (enabled, peptide_level, protein_level, reference_anchored, auto_revert)
 - `protein_rollup`: Peptide→protein rollup (method: median_polish, sum, topn, maxlfq, ibaq)
-- `protein_normalization`: Protein-level normalization (method: median (default), tic, none)
+- `protein_normalization`: Protein-level normalization (method: median (default), tic, quantile, none)
 - `parsimony`: Shared peptide handling (all_groups, unique_only, razor) + enzyme / enzyme_specificity
 - `qc_report`: QC report generation (enabled, save_plots, peak_quality)
 

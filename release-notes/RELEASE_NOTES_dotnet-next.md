@@ -22,6 +22,8 @@ as the GitHub Release description and fails if it is missing.
     changed.
   - The log names low-TIC samples in which many transitions had no signal. Those are filled with a low
     value before the rollup and scaled with the rest, so an absent peptide can look present there.
+- The tool's Documentation page on skyline.ms has a new section, "Choosing a normalization": which method
+  suits which samples, and what to check when comparing different kinds of sample.
 
 ## Bug Fixes
 

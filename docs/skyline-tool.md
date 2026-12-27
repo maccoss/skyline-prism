@@ -1,4 +1,4 @@
-﻿﻿# The Skyline external tool
+# The Skyline external tool
 
 PRISM ships as a Skyline external tool: a Windows window that runs the pipeline on one or more Skyline
 documents and then shows interactive plots of the result. Installation is in the
@@ -13,8 +13,8 @@ It also runs **standalone** — double-click the installed `SkylinePrism.exe` an
 with no Skyline attached. Everything below works except the parts that talk to a document (exporting from
 an open document, and the two-way selection on the Dynamic Range plot).
 
-> Anything the tool can do, the `prism` CLI can do too. **Show command line** on the Settings tab prints
-> the exact `prism run` invocation for the current settings, which is the supported way to move a
+> Anything the tool can do, the `prism` CLI can do too. **Show Command Line** (bottom of the window)
+> gives the exact `prism run` invocation for the current settings, which is the supported way to move a
 > configuration to a headless or Linux machine.
 
 ## Tabs
@@ -36,7 +36,7 @@ and **Browse...** is disabled, since the run is writing into it.
 | Tab | What it is for |
 |-----|----------------|
 | **Inputs** | The documents/reports to process, one per batch, each with a batch label |
-| **Settings** | Pipeline options; **Show command line** |
+| **Settings** | Pipeline options, in the order the stages run |
 | **Log** | The full run log — the first place to look when something is slower or emptier than expected |
 
 ![The Inputs tab with three Skyline documents, one per plate](../images/gui/01-inputs.png)
@@ -47,6 +47,37 @@ document's report once it has been exported.*
 ![The Settings tab listing the pipeline stages in order](../images/gui/02-settings.png)
 
 *Settings: the pipeline stages in the order they run, from transition rollup through ion accounting.*
+
+**Peptide normalization** and **Protein normalization** are separate boxes, and the second is applied to
+the proteins rolled up from the normalized peptides:
+
+| Box | Choices | Default |
+|-----|---------|---------|
+| **2. Peptide normalization** | `rt_lowess`, `median`, `tic`, `quantile`, `none` | `rt_lowess` |
+| **6. Protein normalization** | `median`, `tic`, `quantile`, `none` | `median` |
+
+The defaults assume that most peptides do not change between samples, which holds within one kind of
+sample. **To compare different kinds** - total plasma against vesicles captured from it - choose `tic` in
+both boxes. It scales each sample by its MS1 total ion current area, which the PRISM report already
+exports. Three things to know:
+
+- With `tic` peptides, `median` or `quantile` proteins take the difference back out. The tool says so
+  beside the box and leaves the choice to you.
+- If each kind of sample is its own document, untick both ComBat boxes. Documents are the batches, so ComBat
+  would remove the difference between them. The Log warns when the batches look like the groups being compared.
+- The run stops before the rollup, naming the samples, if any has no TIC area (Skyline has none for a file
+  without MS1 scans).
+
+See [methods.md](methods.md#ms1-tic-normalization) for what `tic` assumes and
+[output_files.md](output_files.md#tic_normalizationcsv) for the factors a run records.
+
+`vsn` is no longer offered, because it compressed fold changes. **Open provenance...** on a run that used it
+selects `median` in its place and says so.
+
+Transitions marked non-quantitative in Skyline are left out of every run, and one marked in any document is
+left out of all of them; the Log says how many. A report exported by dotnet-v26.36 or earlier does not carry
+the flag, so its marked transitions are still used and the Log warns: export it again to have them left out.
+See [methods.md](methods.md#non-quantitative-transitions).
 
 ![The Log tab at the end of a run](../images/gui/03-log.png)
 
@@ -753,6 +784,10 @@ contrast:
 > not have. The QC pane now groups by that report *plus* the run's own `sample_metadata.csv` (so `batch`
 > is always available) *plus* any additional metadata CSV attached below, and lets you pick which component pair to
 > plot, so there is one PCA and it can do what both could.
+
+A `WARNING:` line above the plot, here and in the Markers pane, means the run was normalized with `vsn`,
+which PRISM has since removed: its fold changes are compressed, so run the data again with another method
+([methods.md](methods.md#variance-stabilizing-normalization-removed)).
 
 Read every view against the same caveats: the corrected matrix is dense, so an "undetected" peptide is
 imputed baseline rather than missing and a fold change can reflect baseline noise (the Detection view is

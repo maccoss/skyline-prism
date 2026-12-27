@@ -649,8 +649,10 @@ Notes:
 
 **Sample types**:
 
-- `reference`: Inter-experiment reference samples (pooled QC). Used for fitting normalization models.
-- `qc`: Intra-experiment QC samples. Used for validation (held-out from fitting).
+- `reference`: Inter-experiment reference samples (Skyline's `Standard`). Their CV is reported before and
+  after each correction, and `batch_correction.reference_anchored` anchors ComBat on them.
+- `qc`: Intra-experiment QC samples (Skyline's `Quality Control`). Their CV is the check on each correction.
+  Normalization and standard ComBat are fitted to all samples, not to these in particular.
 - `experimental`: Study samples (default if not matching reference/qc patterns).
 
 ---
