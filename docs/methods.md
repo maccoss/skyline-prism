@@ -440,9 +440,10 @@ change as 1.6-fold), one between signals below the sample median as much less, a
 Undoing the arcsinh gives exactly median normalization, so there was nothing to keep. It also was not the
 published method (Huber et al. 2002), which fits an offset and a scale to each sample.
 
-A config naming `vsn` now stops the run. Results made with it still open, with a warning in the QC and quant
-reports, the differential analysis and the Markers pane; run that data again with another method. Opening
-such a run's `parameters.json` in the tool loads its other settings with `median` selected, and says so.
+A config naming `vsn` now stops the run. Results made with it still open, with a warning in the differential
+analysis, the Markers pane, and any QC or quant report made from now on; a report the earlier version wrote
+has no warning until it is made again (`prism qc -d <dir>`). Run that data again with another method. Opening
+such a run's `parameters.json` in the tool selects `median` in place of `vsn`, and says so.
 
 ### Quantile Normalization
 

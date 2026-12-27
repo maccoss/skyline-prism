@@ -381,8 +381,8 @@ public sealed class PrismConfig
         }
         return replaced.Count == 0 ? null
             : $"That run used vsn for its {string.Join(" and ", replaced)} normalization. vsn has been removed "
-              + "because it compressed fold changes, so median is selected instead. Check that it is what you "
-              + "want before you run; the other settings are as that run had them.";
+              + "because it compressed fold changes, so median is selected instead. Check it and the other "
+              + "settings before you run.";
     }
 
     /// <summary>

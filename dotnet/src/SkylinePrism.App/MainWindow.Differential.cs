@@ -271,7 +271,6 @@ public partial class MainWindow
         _diffLoaded = false;
         _diffLoadedDir = null;
         _diffDataset = null;
-        ShowRunWarning(DiffRunWarningText, null);
         // A new directory is a new run with its own controls, so the prior-source default applies
         // again. Without this, opening a run WITHOUT controls and then one WITH them would leave
         // the second fitting its prior on design groups with nothing said.
@@ -285,12 +284,11 @@ public partial class MainWindow
 
     /// <summary>
     /// Show what a reader of the loaded run has to know (<see cref="DifferentialDataset.RunWarning"/>) above
-    /// the pane's plot. Its own line, not the status line, which the next contrast overwrites.
+    /// the pane's plot. Its own line, not the status line, which the next contrast overwrites. Changed only
+    /// where the plot is cleared or replaced: invalidating the pane leaves the old plot up, still in need of it.
     /// </summary>
-    private static void ShowRunWarning(System.Windows.Controls.TextBlock? box, DifferentialDataset? ds)
+    private static void ShowRunWarning(System.Windows.Controls.TextBlock box, DifferentialDataset? ds)
     {
-        if (box is null)
-            return; // called before the XAML has loaded
         box.Text = ds?.RunWarning is { } warning ? "WARNING: " + warning : "";
         box.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -1149,6 +1147,7 @@ public partial class MainWindow
         {
             InvalidateDifferential();
             ClearDiffOutput();
+            ShowRunWarning(DiffRunWarningText, null);
             ClearDiffPickers();
             // Applied now, not at the first click: until something ran it the Trend entries looked
             // available, and then grayed the moment anything was clicked.
