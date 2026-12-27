@@ -13,6 +13,12 @@
     <column name="FragmentIon" />
     <column name="ProductCharge" />
     <column name="ProductMz" />
+    <!--
+      The user's own switch for a bad transition. The merge leaves out every transition it is off for
+      (NonQuantitativeTransitions), as Skyline does in its own peptide areas. It is a property of the
+      transition, not of its results, so it costs the export nothing to compute.
+    -->
+    <column name="Quantitative" />
     <column name="Results!*.Value.Area" />
     <!--
       Background is exported but nothing in PRISM reads it. It was added so the MS2 signal accounting

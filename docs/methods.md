@@ -40,6 +40,23 @@ Optional quality columns:
 | `Precursor Charge` | Precursor ion charge state |
 | `Product Charge` | Fragment ion charge state |
 | `Batch` | Batch identifier for batch correction |
+| `Quantitative` | Whether the transition is to be used (`True`/`False`, set in Skyline) |
+
+### Non-quantitative transitions
+
+A transition whose `Quantitative` flag is switched off in Skyline is one the user judged bad, and
+Skyline leaves it out of its peptide areas. PRISM leaves it out too, at the merge, so no later step -
+rollup, protein grouping, QC, ion accounting - uses it. The column is the user's explicit choice only;
+Skyline never switches it off by itself because of the acquisition method.
+
+**A transition switched off in any document of a run is left out of all of them.** Leaving it out of one
+plate only would make that plate's peptides a sum of different fragments, and the rollup would fill the
+gap with a low value - a plate difference created by the flag. A transition is matched across documents
+by modified peptide, precursor charge and m/z (to the nearest whole number, which separates heavy from
+light), fragment ion and product charge.
+
+A peptide with no transition left is not quantified; the run log counts these. A report with no
+`Quantitative` column is used whole, with a `WARNING`, because nothing in it says what was switched off.
 
 ### Output Parquet Schemas
 

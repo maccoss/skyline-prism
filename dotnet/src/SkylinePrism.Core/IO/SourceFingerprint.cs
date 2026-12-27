@@ -21,7 +21,12 @@ public static class SourceFingerprint
     /// earlier releases still deserialize rather than forcing a needless re-merge of a cohort that has
     /// not changed. Rename it only together with a cache-version bump.
     /// </param>
-    public sealed record CacheEntry(string Fingerprint, long TotalRows, string SortColumn);
+    /// <param name="NonQuantitative">
+    /// What Skyline's Quantitative flag left out, so a run that reuses the merge can still say so. Null
+    /// when no report carried the flag, and in a sidecar written before PRISM read it.
+    /// </param>
+    public sealed record CacheEntry(
+        string Fingerprint, long TotalRows, string SortColumn, NonQuantitativeSummary? NonQuantitative = null);
 
     /// <param name="relativeTo">
     /// The output directory, when the caller has one. An input that lives under it is stamped by its

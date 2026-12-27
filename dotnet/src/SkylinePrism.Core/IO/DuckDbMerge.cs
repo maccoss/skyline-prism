@@ -79,9 +79,12 @@ public static class DuckDbMerge
     /// peptide must land in the same bucket for the rollup to see them together.
     /// </param>
     /// <param name="Partitions">Number of buckets written; 1 on a cohort small enough not to need more.</param>
+    /// <param name="NonQuantitative">
+    /// What Skyline's Quantitative flag left out, or null when no report carries the flag.
+    /// </param>
     public sealed record MergeResult(
         string OutputPath, string PeptideColumn, long TotalRows, string TempDirectory = "",
-        int MemoryBudgetMb = 0, int Partitions = 1)
+        int MemoryBudgetMb = 0, int Partitions = 1, NonQuantitativeSummary? NonQuantitative = null)
     {
         /// <summary>The merged data, ready to scan whole or one partition at a time.</summary>
         public MergedDataset Dataset() => MergedDataset.Open(OutputPath);
@@ -191,6 +194,10 @@ public static class DuckDbMerge
     /// invariants that matter most - a peptide never split across partitions, blocks still whole across
     /// a partition boundary - are vacuous unless several can be forced. 0 = derive normally.
     /// </param>
+    /// <param name="columnOverrides">
+    /// The <c>data.*</c> column names, so a flagged transition is identified by the same columns the
+    /// rollup reads. See <see cref="NonQuantitativeTransitions"/>.
+    /// </param>
     public static MergeResult Merge(
         IReadOnlyList<string> reportPaths,
         string outputPath,
@@ -199,7 +206,8 @@ public static class DuckDbMerge
         int memoryBudgetMb = 0,
         string? replicateColumn = null,
         CancellationToken cancellationToken = default,
-        int partitionsOverride = 0)
+        int partitionsOverride = 0,
+        ColumnOverrides? columnOverrides = null)
     {
         if (reportPaths.Count == 0)
             throw new ArgumentException("No report paths provided.", nameof(reportPaths));
@@ -224,8 +232,12 @@ public static class DuckDbMerge
                 "Could not find a peptide column. Looked for: "
                 + string.Join(", ", PeptideColumnNames));
 
-        // Validate data columns match across files (synth metadata cols allowed to differ).
-        var firstDataCols = firstHeader.Where(c => !SynthMetadataCols.Contains(c)).ToHashSet();
+        // Validate data columns match across files (synth metadata cols allowed to differ, and so is the
+        // Quantitative flag: a report exported before PRISM asked for it still merges with one after).
+        var flagColumns = fileHeaders.Select(NonQuantitativeTransitions.FlagColumn).ToList();
+        var anyFlag = flagColumns.Any(c => c is not null);
+        var firstDataCols = firstHeader
+            .Where(c => !SynthMetadataCols.Contains(c) && c != flagColumns[0]).ToHashSet();
         for (var i = 1; i < reportPaths.Count; i++)
         {
             var hdrData = fileHeaders[i].Where(c => !SynthMetadataCols.Contains(c)).ToHashSet();
@@ -235,14 +247,6 @@ public static class DuckDbMerge
                     $"{Path.GetFileName(reportPaths[i])} is missing columns present in "
                     + $"{Path.GetFileName(reportPaths[0])}: {string.Join(", ", missing.Take(10))}");
         }
-
-        // Build the per-file SELECTs and UNION ALL.
-        var unionParts = new List<string>();
-        for (var i = 0; i < reportPaths.Count; i++)
-        {
-            unionParts.Add(BuildFileSelect(reportPaths[i], batchNames[i], fileHeaders[i], replicateColumn));
-        }
-        var unionQuery = string.Join(" UNION ALL ", unionParts);
 
         var tempDir = ResolveTempDirectory(outputPath);
         Directory.CreateDirectory(tempDir);
@@ -262,6 +266,7 @@ public static class DuckDbMerge
 
         long totalRows;
         int partitions;
+        NonQuantitativeSummary? nonQuantitative = null;
         // Set only once the COPY and its row count have both succeeded, so the cleanup below can tell
         // a finished merge from a half-written one. Publish runs AFTER the try, not inside it: the
         // DuckDB connection is disposed on the way out, and renaming a directory whose parquet files
@@ -278,6 +283,15 @@ public static class DuckDbMerge
                 : MergedDataset.PartitionCountFor(
                     EstimateTotalRows(conn, reportPaths, fileHeaders), memoryBudgetMb);
             DuckDbTuning.ApplyPartitionedWrite(conn, partitions);
+
+            var flagged = anyFlag
+                ? FindNonQuantitative(conn, cancellationToken, reportPaths, fileHeaders, columnOverrides)
+                : 0;
+
+            // Build the per-file SELECTs and UNION ALL.
+            var unionQuery = string.Join(" UNION ALL ", reportPaths.Select((path, i) => BuildFileSelect(
+                path, batchNames[i], fileHeaders[i], replicateColumn,
+                withFlag: anyFlag, dropFlagged: flagged > 0, columnOverrides)));
 
             // Hash on the peptide column so all of a peptide's rows share a bucket - that is what lets
             // the rollup process one partition at a time. COALESCE because a NULL peptide would
@@ -299,6 +313,11 @@ public static class DuckDbMerge
                     PARTITION_BY ({MergedDataset.BucketColumn})
                 )");
 
+            if (flagged > 0 && !MergedDataset.Exists(staging))
+                throw new InvalidOperationException(
+                    "Every transition in the input is marked non-quantitative in Skyline, so there is "
+                    + "nothing to quantify. Check the Quantitative column in Skyline's Document Grid.");
+
             // Cheap: parquet row counts come from the file footers, so this reads metadata rather
             // than scanning the data back.
             using var cmd = conn.CreateCommand();
@@ -306,6 +325,12 @@ public static class DuckDbMerge
                 $"SELECT COUNT(*) FROM read_parquet('{SqlEscape(MergedDataset.Open(staging).ScanTarget)}', "
                 + "hive_partitioning=false)";
             totalRows = Convert.ToInt64(cmd.ExecuteScalar());
+
+            if (anyFlag)
+                nonQuantitative = new NonQuantitativeSummary(flagged, flagged == 0 ? 0 : Count(conn,
+                    $"SELECT COUNT(DISTINCT pep) FROM {NonQuantitativeTransitions.Table} WHERE pep NOT IN ("
+                    + $"SELECT COALESCE(CAST(\"{SkylineColumns.Detect(firstHeader, columnOverrides).Peptide}\" AS VARCHAR), '') "
+                    + $"FROM read_parquet('{SqlEscape(MergedDataset.Open(staging).ScanTarget)}', hive_partitioning=false))"));
             merged = true;
         }
         finally
@@ -351,7 +376,71 @@ public static class DuckDbMerge
         Publish(staging, fullOutput);
 
         return new MergeResult(
-            fullOutput, peptideColumn, totalRows, tempDir, memoryBudgetMb, partitions);
+            fullOutput, peptideColumn, totalRows, tempDir, memoryBudgetMb, partitions, nonQuantitative);
+    }
+
+    /// <summary>
+    /// Which reports carry Skyline's <c>Quantitative</c> flag and which do not, from their headers. A
+    /// flagged transition in one that does not cannot be recognized.
+    /// </summary>
+    /// <remarks>
+    /// A report that cannot be read is in neither list. This runs on every pipeline run, including one that
+    /// reuses the merge and never opens the reports, so it must not be what stops it; when the merge does
+    /// need the report, the merge fails on it with its own message.
+    /// </remarks>
+    public static (IReadOnlyList<string> With, IReadOnlyList<string> Without) QuantitativeFlagIn(
+        IReadOnlyList<string> reportPaths)
+    {
+        var with = new List<string>();
+        var without = new List<string>();
+        foreach (var path in reportPaths)
+        {
+            List<string> header;
+            try { header = ReadHeader(path); }
+            catch (Exception ex) when (ex is DuckDBException or IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+            (NonQuantitativeTransitions.FlagColumn(header) is null ? without : with).Add(path);
+        }
+        return (with, without);
+    }
+
+    /// <summary>
+    /// Collect the transitions any report marks non-quantitative into
+    /// <see cref="NonQuantitativeTransitions.Table"/>, and return how many there are. One extra pass over
+    /// the reports, before the merge's own: whether a row is kept depends on every OTHER document too. On
+    /// parquet it reads the six key columns; a text report is parsed twice.
+    /// </summary>
+    private static long FindNonQuantitative(
+        DuckDBConnection conn, CancellationToken cancellationToken, IReadOnlyList<string> reportPaths,
+        IReadOnlyList<List<string>> headers, ColumnOverrides? columnOverrides)
+    {
+        var parts = reportPaths
+            .Select((path, i) => (path, header: headers[i]))
+            .Where(f => NonQuantitativeTransitions.FlagColumn(f.header) is not null)
+            .Select(f => NonQuantitativeTransitions.FlaggedSelect(
+                f.path, SourceSql(f.path), f.header, columnOverrides));
+        // TEMP, because every ":memory:" connection in the process is one database (see DuckDbTuning):
+        // a plain table would be visible to, and collide with, a merge running beside this one.
+        Exec(conn, cancellationToken,
+            $"CREATE TEMP TABLE {NonQuantitativeTransitions.Table} AS {string.Join(" UNION ", parts)}");
+
+        using var bad = conn.CreateCommand();
+        bad.CommandText = $"SELECT raw FROM {NonQuantitativeTransitions.Table} "
+                        + "WHERE TRY_CAST(raw AS BOOLEAN) IS NULL LIMIT 1";
+        if (bad.ExecuteScalar() is string value)
+            throw new InvalidOperationException(
+                $"The Quantitative column holds '{value}', which is neither True nor False, so PRISM cannot "
+                + "tell whether that transition should be used. Export the report with invariant formatting.");
+        return Count(conn, $"SELECT COUNT(DISTINCT key) FROM {NonQuantitativeTransitions.Table}");
+    }
+
+    private static long Count(DuckDBConnection conn, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        return Convert.ToInt64(cmd.ExecuteScalar());
     }
 
     /// <summary>Suffix of the directory a merge is built in before it is renamed into place.</summary>
@@ -518,12 +607,10 @@ public static class DuckDbMerge
     private const int RowGroupSize = 122880;
 
     private static string BuildFileSelect(
-        string filePath, string batchName, IReadOnlyList<string> header, string? replicateColumn = null)
+        string filePath, string batchName, List<string> header, string? replicateColumn,
+        bool withFlag, bool dropFlagged, ColumnOverrides? columnOverrides)
     {
-        var suffix = Path.GetExtension(filePath).ToLowerInvariant();
-        var isParquet = suffix == ".parquet";
         var stem = Path.GetFileNameWithoutExtension(filePath);
-        var pathStr = SqlEscape(Path.GetFullPath(filePath));
         var batchEsc = batchName.Replace("'", "''");
         var stemEsc = stem.Replace("'", "''");
 
@@ -531,7 +618,7 @@ public static class DuckDbMerge
         // insensitively, then the standard names. This is the INPUT column used to synthesize the
         // batch-disambiguated "Sample ID"; the output sample column is always that synthesized Sample ID.
         var fileReplicateCol =
-            (replicateColumn is not null ? SkylineColumns.FindColumn(header.ToList(), replicateColumn) : null)
+            (replicateColumn is not null ? SkylineColumns.FindColumn(header, replicateColumn) : null)
             ?? ReplicateColumnNames.FirstOrDefault(header.Contains)
             ?? throw new InvalidOperationException(
                 $"Could not find replicate column in {Path.GetFileName(filePath)}.");
@@ -544,15 +631,31 @@ public static class DuckDbMerge
         if (!header.Contains("Sample ID"))
             addCols.Add($"\"{fileReplicateCol}\" || '__@__' || '{batchEsc}' AS \"Sample ID\"");
 
-        var selectClause = addCols.Count > 0
-            ? "SELECT *, " + string.Join(", ", addCols)
-            : "SELECT *";
+        // Last, and rebuilt rather than passed through, so that UNION ALL - which matches columns by
+        // position - lines up a report that has the flag with one that does not. Null means "not said".
+        var flag = NonQuantitativeTransitions.FlagColumn(header);
+        if (withFlag)
+            addCols.Add((flag is null ? "CAST(NULL AS BOOLEAN)" : $"TRY_CAST(CAST(\"{flag}\" AS VARCHAR) AS BOOLEAN)")
+                + " AS \"Quantitative\"");
 
-        if (isParquet)
-            return $"{selectClause} FROM read_parquet('{pathStr}')";
+        var star = flag is null ? "*" : $"* EXCLUDE (\"{flag}\")";
+        var select = $"SELECT {string.Join(", ", addCols.Prepend(star))} FROM {SourceSql(filePath)}";
+        return dropFlagged
+            ? $"{select} WHERE {NonQuantitativeTransitions.KeySql(filePath, header, columnOverrides)} "
+              + $"NOT IN (SELECT key FROM {NonQuantitativeTransitions.Table})"
+            : select;
+    }
+
+    /// <summary>The table function that reads one report, by its extension.</summary>
+    private static string SourceSql(string filePath)
+    {
+        var suffix = Path.GetExtension(filePath).ToLowerInvariant();
+        var pathStr = SqlEscape(Path.GetFullPath(filePath));
+        if (suffix == ".parquet")
+            return $"read_parquet('{pathStr}')";
 
         var sqlDelim = suffix is ".tsv" or ".txt" ? "\\t" : ",";
-        return $"{selectClause} FROM read_csv('{pathStr}', "
+        return $"read_csv('{pathStr}', "
              + $"header=true, delim='{sqlDelim}', ignore_errors=true, all_varchar=false)";
     }
 

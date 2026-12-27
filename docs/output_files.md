@@ -359,6 +359,11 @@ nothing to check against, and it is read as it is.
 | `Batch` | string | Batch assignment |
 | `Source Document` | string | Source CSV file name (used for batch assignment) |
 | `Sample ID` | string | Unique sample identifier |
+| `Quantitative` | bool | Always true, or null for a report exported without the column; absent when no report had it |
+
+Transitions marked non-quantitative in Skyline are **not in this table**. The merge leaves them out, so
+nothing computed from it uses them; see [Non-quantitative
+transitions](methods.md#non-quantitative-transitions).
 
 ---
 
