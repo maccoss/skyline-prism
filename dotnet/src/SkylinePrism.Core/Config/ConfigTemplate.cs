@@ -90,7 +90,8 @@ batch_correction:
   peptide_level: true
   protein_level: true
   method: "combat"
-  reference_anchored: false   # estimate batch effects from reference samples across batches
+  reference_anchored: false   # true: estimate batch effects from a reference material run in every batch. For
+                              # batches not well balanced and blocked, or results relative to that material
   reference_type: "reference" # sample type used as the inter-batch reference
   auto_revert: false          # if ComBat worsens control (QC/reference) CV by >10%, keep uncorrected data
 

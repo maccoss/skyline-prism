@@ -53,8 +53,9 @@ PRISM ships two ways to run the same pipeline:
   Skyline leaves it out of its own peptide areas. One marked in any document of a run is left out of
   all of them.
 - **Batch correction** — full empirical-Bayes ComBat, applied at the peptide and protein level; an
-  opt-in reference-anchored variant estimates each batch's effect from inter-experiment reference
-  samples across batches.
+  opt-in reference-anchored variant estimates each batch's effect from a common reference material run
+  in every batch. Use it when the batches are not well balanced and blocked, or when you want the
+  results relative to that material.
 - **Protein parsimony** — indistinguishable-protein grouping, subset elimination, and shared-peptide
   handling (`all_groups`, `unique_only`, `razor`); mapping from Skyline's protein column or an
   enzyme-aware FASTA search (a peptide is attached to a protein only when its termini are consistent
@@ -238,8 +239,9 @@ The two arms split after peptide normalization and **before** any batch correcti
 ComBat-corrected exactly once, at the level it reports: the protein arm starts from the normalized
 peptides, not the corrected ones. Normalization (RT-LOWESS by default) is fitted across all samples.
 The reference and QC samples are what PRISM evaluates each step on - their CVs before and after appear
-in the QC report - and the reference samples can also anchor the batch correction
-(`batch_correction.reference_anchored`, off by default). Neither normalization nor ComBat is fitted to
+in the QC report. The reference samples can also anchor the batch correction
+(`batch_correction.reference_anchored`, off by default), for batches that are not well balanced and
+blocked or for results relative to that material. Neither normalization nor ComBat is fitted to
 the QC samples in particular, so their CV is an independent check - except that with
 `batch_correction.auto_revert` on, it also decides whether the batch correction is kept.
 

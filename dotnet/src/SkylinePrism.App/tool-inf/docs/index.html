@@ -162,8 +162,10 @@ files already written are left in place and rebuilt by the next run.</p>
     Replicates without one fall back to name patterns such as <code>Pool</code>, <code>Ref</code> and
     <code>QC</code>.</li>
   <li><strong>Controls are how you judge a correction.</strong> PRISM reports the CV of the reference
-    and QC samples before and after each step, in the QC report and the QC Plots view. Reference samples
-    (for example an inter-experiment pool) can also anchor the batch correction, as an opt-in setting.
+    and QC samples before and after each step, in the QC report and the QC Plots view. If you ran
+    the same reference material in every batch, <strong>Anchor ComBat on the Standard samples</strong> is
+    there for two cases: batches that are not well balanced and blocked (different case/control ratios per
+    plate, for example), and results you want relative to that material. It is off by default.
     Neither normalization nor batch correction is fitted to the QC samples in particular, so their CV
     is an honest check.</li>
   <li><strong>Batches</strong>: with two or more inputs, each input is a batch. With a single document,
@@ -203,7 +205,8 @@ equal material, so avoid it when much of the signal is not sample, such as polym
 <code>vsn</code>. It compressed fold changes, so that a true 2-fold change read as 1.6-fold at most, and it
 has been removed. Earlier <code>vsn</code> results still open, with a warning on the Differential and
 Markers views, but the data should be run again with another method. A report written by an earlier version
-has no warning until it is made again.</div>
+has no warning until it is made again, and results from the retired Python releases (26.4.4 and earlier) get
+no warning at all, so check the method those used yourself.</div>
 
 <h2 id="results">Reading the results</h2>
 <p>When a run finishes, the <strong>Visualization</strong> views are listed down the left of the window.

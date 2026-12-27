@@ -74,6 +74,11 @@ See [methods.md](methods.md#ms1-tic-normalization) for what `tic` assumes and
 `vsn` is no longer offered, because it compressed fold changes. **Open provenance...** on a run that used it
 selects `median` in its place and says so.
 
+**Anchor ComBat on the Standard samples** needs the same reference material in every batch. Tick it when the
+batches are not well balanced and blocked (different case/control ratios per plate, say), or when you want
+the results relative to that material. See
+[methods.md](methods.md#reference-anchored-combat-single-point-calibration-with-empirical-bayes-shrinkage).
+
 Transitions marked non-quantitative in Skyline are left out of every run, and one marked in any document is
 left out of all of them; the Log says how many. A report exported by dotnet-v26.36 or earlier does not carry
 the flag, so its marked transitions are still used and the Log warns: export it again to have them left out.
@@ -787,7 +792,8 @@ contrast:
 
 A `WARNING:` line above the plot, here and in the Markers pane, means the run was normalized with `vsn`,
 which PRISM has since removed: its fold changes are compressed, so run the data again with another method
-([methods.md](methods.md#variance-stabilizing-normalization-removed)).
+([methods.md](methods.md#variance-stabilizing-normalization-removed)). Results of the retired Python
+releases (v26.4.4 and earlier) get no such line even if they used `vsn`, so check those yourself.
 
 Read every view against the same caveats: the corrected matrix is dense, so an "undetected" peptide is
 imputed baseline rather than missing and a fold change can reflect baseline noise (the Detection view is

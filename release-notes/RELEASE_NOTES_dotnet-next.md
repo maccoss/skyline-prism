@@ -24,6 +24,9 @@ as the GitHub Release description and fails if it is missing.
     value before the rollup and scaled with the rest, so an absent peptide can look present there.
 - The tool's Documentation page on skyline.ms has a new section, "Choosing a normalization": which method
   suits which samples, and what to check when comparing different kinds of sample.
+- The tool and the docs now say when to use reference-anchored ComBat: when the batches are not well balanced
+  and blocked, or when results are wanted relative to a common reference material. It needs that material in
+  every batch. The correction itself has not changed.
 
 ## Bug Fixes
 

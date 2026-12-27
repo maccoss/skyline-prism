@@ -550,7 +550,12 @@ Stage 2b/2c never holds the feature × sample matrix in memory. Normalization fa
 
 ### Reference-anchored ComBat (single-point calibration with empirical-Bayes shrinkage)
 
-Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool by ticking **"Anchor ComBat on the Standard samples"** on the Settings tab. It needs inter-experiment **reference samples** (identical material run in every batch). It is off by default, and standard ComBat is preferred for now: on a real 4-batch cohort with about one reference per batch, the anchored form made the held-out QC CV worse (see `reference_anchored` in [parameters.md](parameters.md)). It combines single-point external reference calibration (Pino et al., 2020) with ComBat's empirical-Bayes shrinkage.
+Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool by ticking **"Anchor ComBat on the Standard samples"** on the Settings tab. It is off by default, and needs inter-experiment **reference samples**: identical material run in every batch. **Use it when**
+
+- **the batches are not well balanced and blocked** - different case/control ratios per plate, say. Standard ComBat assumes every batch holds comparable samples, and removes real signal where they do not; or
+- **you want the results relative to a common reference material.**
+
+With balanced, blocked batches and no need for a common reference, standard ComBat is the default choice. The anchored form combines single-point external reference calibration (Pino et al., 2020) with ComBat's empirical-Bayes shrinkage.
 
 **Which samples are the references.** The samples whose PRISM sample type equals `batch_correction.reference_type` (default `reference`), which is what Skyline's **`Standard`** Sample Type maps to. So in practice: mark your inter-batch reference injections as `Standard` in Skyline and PRISM will anchor on them, with no metadata editing needed.
 
@@ -565,7 +570,9 @@ Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool
 
 **Standardization scale.** The standardization variance is the pooled within-batch reference-replicate variance (the technical variance), mirroring standard ComBat's use of the within-batch pooled variance. This makes $\delta$ average $\approx 1$ across batches so dividing by $\sqrt{\delta}$ harmonizes technical dispersion rather than rescaling biology.
 
-**Output.** Calibrated absolute log2 abundance on the input scale, applied to all samples (experimental, QC, and reference). The result is **not** a ratio to the reference; it is each sample's own abundance with the reference-derived technical offset (and, where estimable, dispersion) removed.
+**Output.** Calibrated absolute log2 abundance on the input scale, applied to all samples (experimental, QC, and reference). The result is **not** a ratio to the reference; it is each sample's own abundance with the reference-derived technical offset (and, where estimable, dispersion) removed. "Relative to the reference" means that the reference material sets the common level the batches are aligned to.
+
+**Check it on the QC samples.** The calibration is only as good as the reference injections. On a real 4-batch cohort with balanced batches and about one reference in each, the held-out QC CV got worse (20.3% to 25.7%). `batch_correction.auto_revert: true` keeps the uncorrected data when the control CV worsens by more than 10%.
 
 **Batches with few or no references.** The fit set decides what can be estimated, and the shortfall is handled per batch rather than by failing the run:
 

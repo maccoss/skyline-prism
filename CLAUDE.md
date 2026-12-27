@@ -29,7 +29,7 @@ It is the single source of truth for agent guidance (it supersedes the former `A
 
 - **Transition-level input required**: PRISM expects transition-level data from Skyline (not peptide or protein summaries)
 - **Rollup defaults differ by stage**: transition→peptide defaults to **`sum`**, peptide→protein to **Tukey median polish**. Median polish is available at both levels and is the robust choice where a row can be an outlier - an interfered transition, a badly-behaved peptide - but summing transitions is what the transition→peptide stage does unless asked otherwise. Peptide normalization defaults to **`rt_lowess`**.
-- **Reference-anchored ComBat batch correction**: Uses inter-experiment reference samples for QC evaluation, with automatic fallback if correction degrades quality
+- **ComBat batch correction**: standard (grand-mean) by default. The reference-anchored variant is opt-in, needs a common reference material in every batch, and has two uses: batches that are not well balanced and blocked, and results relative to that material. `auto_revert` (off by default) backs out either one if the control CV worsens
 - **Dual-control validation**: Uses intra-experiment QC samples to validate corrections without overfitting
 - **Sample outlier detection**: Automatic detection of samples with abnormally low signal (one-sided, on LINEAR scale). Can report or exclude outliers.
 - **Two-arm pipeline**: the arms split after peptide normalization and BEFORE any batch correction, so each output is ComBat-corrected exactly once, at its own reporting level (peptide or protein)
@@ -1199,8 +1199,9 @@ This section tracks what's currently working, what needs attention, and what's n
 
 ### [ISSUE] Known Issues / Needs Attention
 
-**Reference-anchored ComBat degrades held-out QC on a real cohort - unexplained, do not
-recommend it until this is understood.**
+**Reference-anchored ComBat degrades held-out QC on a real cohort - unexplained.** That cohort's biology
+was balanced across batches, so it was not a case the anchored form is for (batches not well balanced and
+blocked, or results relative to a common reference); how it does there has not been measured.
 
 Measured on AD-Clean-SMTG (4 batches; 62 experimental, 5 `TRPR` reference, 5 `HADT` held-out QC,
 biology balanced across batches):
@@ -1221,8 +1222,8 @@ scenarios, so if it is a defect it predates the port.
 
 To investigate: whether the degradation tracks the reference count per batch (compare against a cohort
 with >= 2 references per batch), and whether `no_reference_batch` policy or the location-only path
-behaves differently. Until then, prefer standard ComBat, and set `auto_revert: true` - it is what
-caught both reversions above.
+behaves differently. Until then, use standard ComBat for balanced batches, and set
+`auto_revert: true` with the anchored form - it is what caught both reversions above.
 
 **`auto_revert` is implemented and works** (`BatchCorrectionEvaluator`, `batch_correction.auto_revert`,
 default `false`). It reverts when the control CV worsens by >10%, and separately logs a NOTE when
