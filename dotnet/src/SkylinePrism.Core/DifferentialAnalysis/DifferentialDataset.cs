@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using SkylinePrism.Core.Config;
 using SkylinePrism.Core.IO;
 using SkylinePrism.Core.Pipeline;
 
@@ -133,6 +134,12 @@ public sealed class DifferentialDataset
     /// code (<see cref="Enrichment.Enrichment.ResolveOrganism(string?, IEnumerable{string?}, string?, out string)"/>).
     /// </summary>
     public string? FastaPath { get; init; }
+
+    /// <summary>
+    /// What a reader of this matrix has to know about how the run made it
+    /// (<see cref="PrismConfig.VsnWarning"/>), or null.
+    /// </summary>
+    public string? RunWarning { get; init; }
 
     /// <summary>
     /// Each feature's leading UniProt accession(s) (<c>A0A8C7ATY9</c>), parallel to
@@ -552,30 +559,36 @@ public sealed class DifferentialDataset
 
         var featureUniProtAccessions = featureUniProtIds
             .Select((u, i) => UniProtAccessions(u, featureAccessions[i])).ToArray();
+        var runConfig = RunConfig(outputDir);
         return new DifferentialDataset(level, exprLog2, featureIds, featureLabels, featureGenes,
             featureGroups, featureAccessions, featureProteinNames, featureUniProtAccessions, peptideCounts,
             sampleCols, idColumn, labelColumn, metaColumns, metaByColumn)
         {
-            FastaPath = RunFasta(outputDir),
+            FastaPath = RunFasta(runConfig),
+            RunWarning = runConfig?.VsnWarning(proteins: level == FeatureLevel.Protein),
         };
     }
 
     /// <summary>
-    /// The FASTA <paramref name="outputDir"/>'s <c>parameters.json</c> names - the search database
-    /// (<c>parsimony.fasta_path</c>), else iBAQ's - or null. Never throws: a directory with no
-    /// parameters.json, or one that cannot be read, still loads; enrichment then has only the entry
-    /// names to go on.
+    /// The FASTA the run's config names - the search database (<c>parsimony.fasta_path</c>), else iBAQ's -
+    /// or null; enrichment then has only the entry names to go on.
     /// </summary>
-    private static string? RunFasta(string outputDir)
+    private static string? RunFasta(PrismConfig? config)
+    {
+        var fasta = config?.Parsimony?.FastaPath ?? config?.ProteinRollup?.Ibaq?.FastaPath;
+        return !string.IsNullOrWhiteSpace(fasta) && File.Exists(fasta) ? fasta : null;
+    }
+
+    /// <summary>
+    /// The config <paramref name="outputDir"/>'s <c>parameters.json</c> records, or null. Never throws: a
+    /// directory with no parameters.json, or one that cannot be read, still loads.
+    /// </summary>
+    private static PrismConfig? RunConfig(string outputDir)
     {
         try
         {
             var path = Path.Combine(outputDir, "parameters.json");
-            if (!File.Exists(path))
-                return null;
-            var config = Provenance.LoadConfig(path);
-            var fasta = config.Parsimony.FastaPath ?? config.ProteinRollup.Ibaq.FastaPath;
-            return !string.IsNullOrWhiteSpace(fasta) && File.Exists(fasta) ? fasta : null;
+            return File.Exists(path) ? Provenance.LoadConfig(path) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                                        or System.Text.Json.JsonException or InvalidOperationException

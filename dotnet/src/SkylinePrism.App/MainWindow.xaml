@@ -221,7 +221,6 @@
                                         <ComboBoxItem>median</ComboBoxItem>
                                         <ComboBoxItem>tic</ComboBoxItem>
                                         <ComboBoxItem>quantile</ComboBoxItem>
-                                        <ComboBoxItem>vsn</ComboBoxItem>
                                         <ComboBoxItem>none</ComboBoxItem>
                                     </ComboBox>
                                 </StackPanel>
@@ -299,7 +298,6 @@
                                         <ComboBoxItem>median</ComboBoxItem>
                                         <ComboBoxItem>tic</ComboBoxItem>
                                         <ComboBoxItem>quantile</ComboBoxItem>
-                                        <ComboBoxItem>vsn</ComboBoxItem>
                                         <ComboBoxItem>none</ComboBoxItem>
                                     </ComboBox>
                                     <TextBlock x:Name="ProteinNormHint" VerticalAlignment="Center" Margin="10,0,0,0"

@@ -324,26 +324,51 @@ public sealed class PrismConfig
     /// </summary>
     public void ValidateNormalization()
     {
+        foreach (var (section, method) in new[]
+                 {
+                     ("global_normalization", EffectiveGlobalNormalization()),
+                     ("protein_normalization", EffectiveProteinNormalization()),
+                 })
+            if (method == RemovedVsn)
+                throw new NotSupportedException(
+                    $"{section}.method 'vsn' has been removed: it compressed fold changes, because its arcsinh "
+                    + "output was read as log2. Use median, which estimates loading the same way, or another "
+                    + "method (see docs/methods.md).");
         // Checked because anything unrecognized used to run as median, which a misspelt "tic" must not:
         // the two differ most on exactly the cohorts tic is chosen for.
-        var validGn = new[] { "rt_lowess", "median", "tic", "quantile", "vsn", "none" };
+        var validGn = new[] { "rt_lowess", "median", "tic", "quantile", "none" };
         if (Array.IndexOf(validGn, EffectiveGlobalNormalization()) < 0)
             throw new NotSupportedException(
                 $"global_normalization.method '{GlobalNormalization.Method}' is not recognized. "
                 + $"Valid: {string.Join(", ", validGn)}.");
         // No rt_lowess: a protein has no retention time, and asking for it ran median instead.
-        var validPn = new[] { "median", "tic", "quantile", "vsn", "none" };
+        var validPn = new[] { "median", "tic", "quantile", "none" };
         if (Array.IndexOf(validPn, EffectiveProteinNormalization()) < 0)
             throw new NotSupportedException(
                 $"protein_normalization.method '{ProteinNormalization.Method}' is not recognized. "
                 + $"Valid: {string.Join(", ", validPn)}.");
-        // VSN leaves the peptides on an arcsinh scale. The proteins rolled up from them are on it too, so
-        // a log2 TIC offset cannot be subtracted, nor the part already applied be read off as one.
-        if (EffectiveGlobalNormalization() == "vsn" && EffectiveProteinNormalization() == "tic")
-            throw new NotSupportedException(
-                "protein_normalization.method 'tic' cannot follow global_normalization.method 'vsn': VSN puts "
-                + "the values on an arcsinh scale, where a TIC factor has no meaning. Use tic, median, "
-                + "rt_lowess, quantile or none for the peptides, or another method for the proteins.");
+    }
+
+    /// <summary>The method removed after dotnet-v26.36; earlier runs still record it.</summary>
+    private const string RemovedVsn = "vsn";
+
+    /// <summary>
+    /// What to tell a reader of a finished run whose abundances went through <c>vsn</c>, or null. Its output
+    /// was <c>asinh(x / sample median)</c>, in natural-log units, and the linear outputs are 2 to that power,
+    /// so a ratio r of strong signals reads as r^ln(2) and one of weak signals as still less.
+    /// </summary>
+    /// <param name="proteins">
+    /// Whether the proteins are being read as well as the peptides: protein-level vsn left the peptides alone.
+    /// </param>
+    public string? VsnWarning(bool proteins = true)
+    {
+        var level = EffectiveGlobalNormalization() == RemovedVsn ? "peptides"
+            : proteins && EffectiveProteinNormalization() == RemovedVsn ? "proteins" : null;
+        return level is null ? null
+            : $"This run normalized its {level} with vsn, which PRISM has since removed. Fold changes and CVs "
+              + $"{(level == "peptides" ? "of its peptides and proteins" : "of its proteins")} are compressed: a "
+              + "true 2-fold change reads as 1.6-fold at most, and less for weak signals. Run the data again with "
+              + "another normalization method.";
     }
 
     /// <summary>

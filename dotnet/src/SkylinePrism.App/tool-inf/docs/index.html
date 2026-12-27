@@ -73,7 +73,7 @@ whether each correction helped.</p>
     consensus, or library-assisted), then peptides to proteins (Tukey median polish by default; also
     sum, top-N, maxLFQ, or iBAQ).</li>
   <li><strong>Normalization</strong>: retention-time-aware LOWESS by default, which corrects
-    retention-time-dependent differences between runs (also median, quantile, VSN, or none).</li>
+    retention-time-dependent differences between runs (also median, quantile, or none).</li>
   <li><strong>Batch correction</strong>: empirical-Bayes ComBat. Peptides and proteins are each corrected
     once, at their own level; the protein results are built from the normalized peptides before any
     batch correction, so they are never corrected twice.</li>

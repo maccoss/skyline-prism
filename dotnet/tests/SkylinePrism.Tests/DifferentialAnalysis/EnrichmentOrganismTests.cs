@@ -113,6 +113,30 @@ public class EnrichmentOrganismTests
         }
     }
 
+    /// <summary>The warning is on the dataset, so the pane and the CLI both show it.</summary>
+    [Fact]
+    public void DatasetLoad_WarnsOfARunNormalizedWithVsn()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"prism-vsn-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            foreach (var f in new[] { "corrected_proteins.parquet", "sample_metadata.csv" })
+                File.Copy(Path.Combine(MiniOutput, f), Path.Combine(dir, f));
+            Assert.Null(DifferentialDataset.Load(dir, FeatureLevel.Protein).RunWarning);
+
+            var config = new PrismConfig();
+            config.ProteinNormalization.Method = "vsn";
+            Provenance.Write(Path.Combine(dir, "parameters.json"), config, Array.Empty<string>(),
+                new Provenance.Stats(0, 0, 0, 0), "2026-12-03T00:00:00Z");
+            Assert.Contains("vsn", DifferentialDataset.Load(dir, FeatureLevel.Protein).RunWarning);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     /// <summary>
     /// The dataset finds the FASTA the run recorded in parameters.json, so the pane, the quant report
     /// and the CLI all fall back to the same headers.

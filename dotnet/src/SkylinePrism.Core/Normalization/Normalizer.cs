@@ -248,37 +248,6 @@ public static class Normalizer
         return result;
     }
 
-    /// <summary>
-    /// VSN (variance-stabilizing normalization) via arcsinh (cli.py Stage 2b): per sample,
-    /// arcsinh(linear / median(linear)). Input LOG2 -> linear internally; OUTPUT IS ON THE
-    /// ARCSINH SCALE, not log2 (negative values are expected). Parameter optimization is off by
-    /// default in the pipeline and is not ported.
-    /// </summary>
-    public static double[,] VsnNormalize(double[,] log2Matrix)
-    {
-        var nRows = log2Matrix.GetLength(0);
-        var nCols = log2Matrix.GetLength(1);
-        var result = new double[nRows, nCols];
-        for (var j = 0; j < nCols; j++)
-        {
-            var pos = new List<double>(nRows);
-            for (var i = 0; i < nRows; i++)
-            {
-                var v = log2Matrix[i, j];
-                if (!double.IsNaN(v))
-                    pos.Add(Math.Pow(2, v)); // 2^x is always > 0
-            }
-            var median = pos.Count > 0 ? Stats.NanMedian(pos.ToArray()) : 0.0;
-            var a = median > 0 ? 1.0 / median : 1.0;
-            for (var i = 0; i < nRows; i++)
-            {
-                var v = log2Matrix[i, j];
-                result[i, j] = double.IsNaN(v) ? double.NaN : Math.Asinh(a * Math.Pow(2, v));
-            }
-        }
-        return result;
-    }
-
     private static readonly Comparison<double> NanLast = (a, b) =>
     {
         if (double.IsNaN(a))

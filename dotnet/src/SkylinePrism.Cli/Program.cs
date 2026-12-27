@@ -284,6 +284,8 @@ public static partial class Program
         };
 
         var dataset = DifferentialDataset.Load(dir, level);
+        if (dataset.RunWarning is { } runWarning)
+            Console.Error.WriteLine("WARNING: " + runWarning);
         // Before anything validates a column name, so --group-by, --adjust-for and the rest can name
         // a joined column, as they can in the pane once an additional metadata CSV is attached there.
         AttachAdditionalMetadataFrom(opts, dataset);

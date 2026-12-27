@@ -1208,6 +1208,8 @@ public partial class MainWindow
                         out var source);
                     return (loaded, guess, source);
                 });
+            if (ds.RunWarning is { } runWarning)
+                Log("WARNING: " + runWarning);
         }
         catch (Exception ex)
         {

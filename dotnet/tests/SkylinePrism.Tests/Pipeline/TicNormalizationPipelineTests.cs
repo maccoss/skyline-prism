@@ -355,7 +355,7 @@ public class TicNormalizationPipelineTests : IDisposable
 
     /// <summary>The tool never calls Validate, so the pipeline has to refuse this itself.</summary>
     [Fact]
-    public void ProteinTic_AfterVsn_IsRefusedByThePipeline() =>
+    public void ARemovedMethod_IsRefusedByThePipeline() =>
         Assert.Throws<NotSupportedException>(
             () => Run(Config(peptides: "vsn"), new[] { WriteReport("Plasma", PlasmaTic) }));
 

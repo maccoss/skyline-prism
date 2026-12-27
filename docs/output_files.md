@@ -479,7 +479,7 @@ output reflects whatever version you ran (the example below is illustrative).
       "use_ms1": false
     },
     "global_normalization": {
-      "method": "rt_lowess | median | tic | quantile | vsn | none"
+      "method": "rt_lowess | median | tic | quantile | none"
     },
     "protein_rollup": {
       "method": "sum | median_polish | topn",

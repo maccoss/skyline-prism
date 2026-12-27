@@ -29,9 +29,6 @@ internal sealed class NormalizationFactors
     /// <summary>median and tic: value - Offsets[sample].</summary>
     public double[]? Offsets { get; init; }
 
-    /// <summary>vsn: asinh(VsnScale[sample] * 2^value).</summary>
-    public double[]? VsnScale { get; init; }
-
     /// <summary>rt_lowess: per-sample fitted curve on <see cref="RtGrid"/>, null where unfittable.</summary>
     public double[]?[]? SampleCurves { get; init; }
 
@@ -49,9 +46,6 @@ internal sealed class NormalizationFactors
     {
         switch (Method)
         {
-            case "vsn":
-                return double.IsNaN(value) ? double.NaN : Math.Asinh(VsnScale![sample] * Math.Pow(2, value));
-
             case "rt_lowess":
             {
                 var curve = SampleCurves![sample];
@@ -76,8 +70,8 @@ internal sealed class NormalizationFactors
     /// Compute the factors by reading <paramref name="wideParquet"/> one sample column at a time.
     /// Returns null when the requested method cannot be applied cell-wise (<c>quantile</c>).
     /// <para>
-    /// All-NaN feature rows are dropped downstream, but they cannot change a median, a VSN scale or
-    /// a LOWESS fit - every statistic here skips NaN - so this pass does not need the kept-row set.
+    /// All-NaN feature rows are dropped downstream, but they cannot change a median or a
+    /// LOWESS fit - every statistic here skips NaN - so this pass does not need the kept-row set.
     /// The one exception is the rt_lowess GRID, whose span comes from the kept rows' retention
     /// times; that is why rt_lowess costs a second pass.
     /// </para>
@@ -117,22 +111,6 @@ internal sealed class NormalizationFactors
         {
             case "none":
                 return new NormalizationFactors { Method = "none" };
-
-            case "vsn":
-            {
-                var scale = new double[samples.Count];
-                for (var j = 0; j < samples.Count; j++)
-                {
-                    var col = reader.ReadDoubles(samples[j]);
-                    var positives = new List<double>(col.Length);
-                    foreach (var v in col)
-                        if (!double.IsNaN(v))
-                            positives.Add(Math.Pow(2, v)); // 2^x is always > 0
-                    var median = positives.Count > 0 ? Stats.NanMedian(positives.ToArray()) : 0.0;
-                    scale[j] = median > 0 ? 1.0 / median : 1.0;
-                }
-                return new NormalizationFactors { Method = "vsn", VsnScale = scale };
-            }
 
             case "rt_lowess":
                 return ComputeRtLowess(reader, samples, rtColumn!, rtLowessFrac, rtLowessGridPoints);

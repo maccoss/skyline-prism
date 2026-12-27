@@ -178,8 +178,7 @@ public sealed class TicNormalization
     /// </summary>
     /// <remarks>
     /// Measured from the two files rather than taken from the method's own factors, so it means the same
-    /// for every method on the log2 scale (not vsn, which <see cref="Config.PrismConfig.ValidateNormalization"/>
-    /// refuses here), including those that move different peptides by different amounts (rt_lowess,
+    /// for every method, including those that move different peptides by different amounts (rt_lowess,
     /// quantile), and is there when the peptide stage was reused from the cache. For median it is exactly
     /// the offset that was subtracted. A sample with no peptide in common has nothing to scale: 0.
     /// </remarks>

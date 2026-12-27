@@ -17,8 +17,6 @@ public class NormalizationFactorsTests
     [Theory]
     [InlineData("median", 0.0, 0)]
     [InlineData("median", 0.08, 23)]   // missing values + dropped all-NaN rows
-    [InlineData("vsn", 0.0, 0)]
-    [InlineData("vsn", 0.08, 23)]
     [InlineData("none", 0.0, 0)]
     [InlineData("rt_lowess", 0.0, 0)]
     [InlineData("rt_lowess", 0.08, 23)]
@@ -37,7 +35,6 @@ public class NormalizationFactorsTests
             var expected = method switch
             {
                 "tic" => Normalizer.TicNormalize(matrix, offsets),
-                "vsn" => Normalizer.VsnNormalize(matrix),
                 "none" => matrix,
                 "rt_lowess" => Normalizer.RtLowessNormalize(matrix, rt),
                 _ => Normalizer.MedianNormalize(matrix),

@@ -402,6 +402,9 @@ pre { background: #f6f8fb; border: 1px solid #dfe6ef; border-radius: 6px; paddin
         Row("Report generated", HtmlEncode(generatedAt));
         sb.Append("</table>");
 
+        if (config.VsnWarning() is { } vsn)
+            sb.Append($"<div class=\"warnings\"><strong>WARNING</strong><ul><li>{HtmlEncode(vsn)}</li></ul></div>");
+
         sb.Append("<h3>Processing Parameters</h3><table class=\"kv\">");
         foreach (var (stage, setting) in ParameterRows(config))
             sb.Append($"<tr><td>{HtmlEncode(stage)}</td><td>{HtmlEncode(setting)}</td></tr>");
