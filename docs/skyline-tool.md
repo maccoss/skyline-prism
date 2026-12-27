@@ -76,9 +76,10 @@ selects `median` in its place and says so.
 
 **Anchor ComBat on the Standard samples** needs the same reference material in every batch. Tick it when the
 batches are not well balanced and blocked (different case/control ratios per plate, say), or when you want
-the results relative to that material. Run two or more Standard replicates per batch if you can, and check
-the QC sample CVs before and after correction in the QC report: on a real cohort with about one per batch,
-anchoring made them worse (20.3% to 25.7%). The log names any batch with no Standard, or only one. The tool
+the results relative to that material. Run two or more Standard replicates per batch if you can, and compare
+the QC sample CVs of a run with it on and a run with it off (into another output directory): on a real cohort
+with about one per batch, anchoring made them worse (20.3% to 25.7%). The before and after CVs of a single
+run do not show that, because "before" is before normalization too. The log names any batch with no Standard, or only one. The tool
 has no setting for `batch_correction.auto_revert`, which keeps the uncorrected data when the control CV gets
 worse, and does not carry it over from a `parameters.json` you open; for that, run `prism` from the command
 line with it in the config. See

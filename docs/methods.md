@@ -572,7 +572,7 @@ With balanced, blocked batches and no need for a common reference, standard ComB
 
 **Output.** Calibrated absolute log2 abundance on the input scale, applied to all samples (experimental, QC, and reference). The result is **not** a ratio to the reference; it is each sample's own abundance with the reference-derived technical offset (and, where estimable, dispersion) removed. "Relative to the reference" means that the reference material sets the common level the batches are aligned to.
 
-**Check it on the QC samples.** The calibration is only as good as the reference injections. On a real 4-batch cohort with balanced batches and about one reference in each, the held-out QC CV got worse (20.3% to 25.7%). `batch_correction.auto_revert: true` keeps the uncorrected data when the control CV worsens by more than 10%.
+**Check it on the QC samples.** The calibration is only as good as the reference injections. On a real 4-batch cohort with balanced batches and about one reference in each, the held-out QC CV got worse (20.3% to 25.7%, before and after ComBat alone). The before and after CVs in the QC report and the log do not show this, because their "before" is before normalization too: compare two runs, with and without anchoring (`prism compare`). `batch_correction.auto_revert: true` keeps the uncorrected data when the control CV worsens by more than 10%.
 
 **Batches with few or no references.** The fit set decides what can be estimated, and the shortfall is handled per batch rather than by failing the run:
 
@@ -580,7 +580,7 @@ With balanced, blocked batches and no need for a common reference, standard ComB
 |---|---|
 | ≥ 2 | Full location + scale correction, empirical-Bayes shrunk. |
 | exactly 1 | **Location only.** One reference is a level, not a spread, so there is nothing to estimate a scale from. The log names the batch. |
-| 0, `no_reference_batch="fallback"` (default) | **Location only, from the batch's own average** — i.e. the grand-mean assumption, taken deliberately and only for that batch, and the log names the batch in a warning. A scale is *not* estimated here: that fit set's spread is biological, and rescaling by it would shrink real signal. |
+| 0, `no_reference_batch="fallback"` (default) | **Location only, from the batch's own average**, which is put at the level the other batches' reference material is put at. The batch is not anchored, and wherever its samples differ from the reference material it is offset from the other batches by about that difference, even if the batches are balanced. Taken deliberately and only for that batch, and the log names the batch in a warning. A scale is *not* estimated here: that fit set's spread is biological, and rescaling by it would shrink real signal. |
 | 0, `no_reference_batch="skip"` | Left exactly as it came in. It also gets no vote in the hold-out screening — a batch that is not being fitted cannot veto a feature. |
 | 0, `no_reference_batch="error"` | The run stops. |
 

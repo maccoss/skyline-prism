@@ -34,8 +34,8 @@ public static class ReferenceAnchoredComBat
 {
     /// <summary>
     /// The batches the references cannot fully anchor, one line for each kind, for the run log: those
-    /// with no reference sample, which the default policy corrects on their own average (the very
-    /// assumption anchoring is chosen to avoid), and those with one, which get no scale correction.
+    /// with no reference sample, whose own average the default policy puts at the level the other batches'
+    /// reference material is put at, and those with one, which get no scale correction.
     /// Empty when every batch has two or more.
     /// </summary>
     public static IReadOnlyList<string> DescribeThinBatches(
@@ -54,12 +54,12 @@ public static class ReferenceAnchoredComBat
         var lines = new List<string>();
         if (Named(0) is { Length: > 0 } none)
             lines.Add($"WARNING: ComBat: no '{referenceType}' sample in batch(es) {none}. They are NOT "
-                + "anchored: each is corrected on its own samples' average, which assumes it holds "
-                + "samples comparable to the other batches.");
+                + "anchored: the average of each one's samples is put at the level of the other batches' "
+                + "reference material, so they may not be comparable with those batches, even if balanced.");
         if (Named(1) is { Length: > 0 } one)
             lines.Add($"ComBat: only one '{referenceType}' sample in batch(es) {one}; the whole "
                 + "correction there rests on that injection, and only the level is corrected, not the "
-                + "spread. Check the QC sample CVs before and after correction.");
+                + "spread. Compare the QC sample CVs with a run without anchoring.");
         return lines;
     }
 

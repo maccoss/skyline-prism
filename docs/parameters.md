@@ -77,7 +77,7 @@ not. The factors are written to `tic_normalization.csv`.
 |-----|---------|-------------|
 | `enabled` | `true` | Master switch (skipped automatically with < 2 batches) |
 | `method` | `combat` | Only `combat` is implemented. Other values **abort** in C#. |
-| `reference_anchored` | `false` | Estimate batch effects from the reference samples instead of from all samples. **Use it when the batches are not well balanced and blocked, or when you want the results relative to a common reference material.** Needs that material in every batch. Check the QC CV when you do: it **measured worse than standard ComBat on a real 4-batch cohort with one reference per batch** (held-out QC CV 20.3% -> 25.7%). `auto_revert: true` caught and reverted it |
+| `reference_anchored` | `false` | Estimate batch effects from the reference samples instead of from all samples. **Use it when the batches are not well balanced and blocked, or when you want the results relative to a common reference material.** Needs that material in every batch. Compare the QC CV with a run without it: it **measured worse than standard ComBat on a real 4-batch cohort with one reference per batch** (held-out QC CV 20.3% -> 25.7%). `auto_revert: true` caught and reverted it |
 | `reference_type` | `reference` | Sample type used as the inter-batch reference |
 | `auto_revert` | `false` | Safety net: if ComBat worsens the control (QC, else reference) median CV by >10%, keep the uncorrected data |
 | `peptide_level` | `true` | Apply ComBat at the peptide level. Corrects the peptide output only - the protein arm branches before this, so it is never applied to proteins |

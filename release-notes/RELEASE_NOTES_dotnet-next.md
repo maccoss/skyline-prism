@@ -28,7 +28,7 @@ as the GitHub Release description and fails if it is missing.
   and blocked, or when results are wanted relative to a common reference material. It needs that material in
   every batch. The correction itself has not changed.
 - With `batch_correction.reference_anchored`, the run log now names each batch that has no reference sample
-  (it is corrected on its own average, not anchored) or only one. The tool's tooltip already said it did.
+  (it is not anchored, and may not be comparable with the others) or only one. The tool's tooltip already said it did.
 
 ## Bug Fixes
 

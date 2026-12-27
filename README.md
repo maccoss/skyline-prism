@@ -13,7 +13,7 @@
 **PRISM** normalizes transition-level LC-MS proteomics data exported from [Skyline](https://skyline.ms) and produces robust peptide- and
 protein-level quantities. It uses Tukey median polish for outlier-tolerant rollups, retention-time-aware
 normalization, and ComBat (optionally reference-anchored) batch correction, and reports reference/QC
-sample CVs before and after each correction.
+sample CVs before normalization and after all corrections.
 
 PRISM ships two ways to run the same pipeline:
 
@@ -55,7 +55,8 @@ PRISM ships two ways to run the same pipeline:
 - **Batch correction** — full empirical-Bayes ComBat, applied at the peptide and protein level; an
   opt-in reference-anchored variant estimates each batch's effect from a common reference material run
   in every batch. Use it when the batches are not well balanced and blocked, or when you want the
-  results relative to that material, and check the QC sample CVs when you do.
+  results relative to that material, and compare the QC sample CVs with a run
+  without it.
 - **Protein parsimony** — indistinguishable-protein grouping, subset elimination, and shared-peptide
   handling (`all_groups`, `unique_only`, `razor`); mapping from Skyline's protein column or an
   enzyme-aware FASTA search (a peptide is attached to a protein only when its termini are consistent
@@ -238,7 +239,7 @@ Merge reports  →  Transition→Peptide rollup  →  Peptide normalization
 The two arms split after peptide normalization and **before** any batch correction, so each output is
 ComBat-corrected exactly once, at the level it reports: the protein arm starts from the normalized
 peptides, not the corrected ones. Normalization (RT-LOWESS by default) is fitted across all samples.
-The reference and QC samples are what PRISM evaluates each step on - their CVs before and after appear
+The reference and QC samples are what PRISM evaluates the result on - their CVs before and after appear
 in the QC report. The reference samples can also anchor the batch correction
 (`batch_correction.reference_anchored`, off by default), for batches that are not well balanced and
 blocked or for results relative to that material. Neither normalization nor ComBat is fitted to
