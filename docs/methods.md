@@ -411,8 +411,7 @@ $$\Delta_s = \left(\log_2(\mathrm{TIC}_s) - \mathrm{median}_s(\log_2(\mathrm{TIC
 
 that is, the TIC scaling less what peptide normalization already did to that sample. After `tic` peptides
 that is zero; after `none` it is the whole scaling; after `median` it is exact; after `rt_lowess` or
-`quantile`, which move each peptide by its own amount, it uses the median peptide. It cannot follow `vsn`,
-whose output is on an arcsinh scale rather than log2, and the run refuses that combination.
+`quantile`, which move each peptide by its own amount, it uses the median peptide.
 `tic` peptides followed by `median` proteins is allowed but works against itself, and the run log warns.
 
 **Transitions without signal.** The factor is applied after the transition rollup, so
@@ -432,13 +431,21 @@ every matrix.
 This is a relative scale between samples, with no units. It is not a fraction of signal assigned: see
 [Ion Accounting](#ion-accounting) for why a peak area must not be divided by a summed TIC to get one.
 
-### Variance Stabilizing Normalization (VSN)
+### Variance Stabilizing Normalization (removed)
 
-Applies arcsinh transformation to stabilize variance across intensity ranges:
+Releases up to dotnet-v26.36 offered `vsn` at both levels. It computed $\mathrm{arcsinh}(I_{p,s} / \mathrm{median}_p(I_{p,s}))$,
+which is in natural-log units, and every later step read the result as log2. The abundances written were
+therefore $2^{\mathrm{arcsinh}(\cdot)}$: a ratio between strong signals came out as its power $\ln 2 \approx 0.69$ (a 2-fold
+change as 1.6-fold), one between signals below the sample median as much less, and CVs shrank with them.
+Undoing the arcsinh gives exactly median normalization, so there was nothing to keep. It also was not the
+published method (Huber et al. 2002), which fits an offset and a scale to each sample.
 
-$$I_{p,s}' = \mathrm{arcsinh}(a \cdot I_{p,s})$$
-
-Where $a$ is optimized to minimize heteroscedasticity.
+A config naming `vsn` now stops the run. Results made with it still open, with a warning in the differential
+analysis, the Markers pane, and any QC or quant report made from now on; a report the earlier version wrote
+has no warning until it is made again (`prism qc -d <dir>`). Run that data again with another method. Opening
+such a run's `parameters.json` in the tool selects `median` in place of `vsn`, and says so. The retired Python
+releases (`v26.*`) had the same fault, and their results get no warning: they recorded their settings in
+`metadata.json`, which these views do not read.
 
 ### Quantile Normalization
 

@@ -195,7 +195,7 @@ Stage 1: Merge CSVs (streaming, memory-efficient)
     ↓
 Stage 2: Transition → Peptide rollup (sum by default)
     ↓
-Stage 2b: Peptide Global Normalization (median or VSN)
+Stage 2b: Peptide Global Normalization (rt_lowess by default)
     ↓ [Optional: RT correction - disabled by default]
     ├──────────────────────────────┐   <- the arms split HERE, before any ComBat
     ↓                              ↓
@@ -244,7 +244,7 @@ skyline-prism/
 │   │   │   ├── Rollup/              # TukeyMedianPolish, TransitionRollup, ProteinRollup,
 │   │   │   │                        #   Sum/TopN/Consensus rollups
 │   │   │   ├── BatchCorrection/     # ComBat, ComBatCore, ReferenceAnchoredComBat, StreamingComBat
-│   │   │   ├── Normalization/       # Normalizer (median/rt_lowess/quantile/vsn), TicNormalization,
+│   │   │   ├── Normalization/       # Normalizer (median/rt_lowess/quantile), TicNormalization,
 │   │   │   │                        #   OutlierDetector
 │   │   │   ├── Parsimony/           # ParsimonyEngine, FastaParser, ProteinGroup
 │   │   │   ├── Library/             # SpectralLibrary (.blib), LibraryRollup (noise-gated ratio +
@@ -544,7 +544,7 @@ Users generate templates via:
 
 Key sections:
 - `transition_rollup`: Transition→peptide rollup (method: sum, median_polish, topn, consensus, library_assist)
-- `global_normalization`: Peptide normalization (method: rt_lowess (default), median, tic, quantile, vsn, none)
+- `global_normalization`: Peptide normalization (method: rt_lowess (default), median, tic, quantile, none)
 - `sample_outlier_detection`: Detect low-signal samples (method: iqr or fold_median, action: report or exclude)
 - `batch_correction`: ComBat settings (enabled, peptide_level, protein_level, reference_anchored, auto_revert)
 - `protein_rollup`: Peptide→protein rollup (method: median_polish, sum, topn, maxlfq, ibaq)

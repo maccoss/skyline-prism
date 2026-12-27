@@ -785,7 +785,7 @@ Raw transition abundances
         ▼
 ┌───────────────────────────────────────┐
 │  STEP 3: Global normalization         │
-│  - Median (default) or VSN            │
+│  - RT-LOWESS (default) or another     │
 │  - [Optional] RT-aware correction     │
 └───────────────────────────────────────┘
         │
@@ -1206,13 +1206,8 @@ Non-linearity may manifest as:
 1. Bin peptides by mean abundance (e.g., quartiles)
 2. For each bin, calculate CV across reference replicates
 3. If CV varies systematically with abundance → heteroscedasticity present
-4. Consider VSN or variance-stabilizing transformation
+4. Use a test that models variance against intensity (limma-trend)
 ```
-
-**VSN (Variance Stabilizing Normalization):**
-- Applies asinh transformation calibrated to make variance independent of mean
-- Appropriate when you observe abundance-dependent variance
-- Can be applied before or instead of log2 transformation
 
 ### Phase 1b: Batch and Run Order Assessment
 
@@ -1805,8 +1800,6 @@ preprocessing:
   log_transform: true
   log_base: 2
   zero_handling: "min_positive"  # options: min_positive, half_min, impute
-  variance_stabilization: "none"  # options: none, vsn
-  # VSN available as alternative to log2 + median
 
 rt_correction:
   enabled: false  # Disabled by default (search engine RT calibration may not generalize)
@@ -1816,8 +1809,8 @@ rt_correction:
   per_batch: true   # fit separate models per batch
   
 global_normalization:
-  method: "median"  # options: median, vsn, quantile, none
-  # Default: log2 + median. VSN as alternative.
+  method: "median"  # options: median, quantile, none
+  # Default: log2 + median.
 
 batch_correction:
   enabled: true
@@ -2136,7 +2129,7 @@ This section documents important design decisions made during PRISM development.
 
 4. **Peptide-level correction first**: All normalization (RT correction, batch correction) is applied at the peptide level before protein rollup. This addresses biases where they occur.
 
-5. **Log2 + median centering as default**: Simple and effective. VSN is available as a configurable alternative for heteroscedastic data.
+5. **Log2 + median centering as default**: Simple and effective.
 
 6. **Per-batch RT models**: Intra-batch variance is expected to be less than inter-batch variance, so separate RT models are fitted per batch.
 
@@ -2218,7 +2211,6 @@ This section documents the current implementation status of PRISM features as of
 
 **Advanced Features:**
 
-- **VSN normalization**: Placeholder in config but not yet implemented
 - **Per-batch RT models with cross-validation**: RT correction uses all data; per-batch fitting needs implementation
 - **Automatic ComBat fallback**: QC-based decision to revert correction if quality degrades
 - **Missing data imputation**: Not needed for Skyline data (uses boundary imputation)

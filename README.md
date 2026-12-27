@@ -46,7 +46,7 @@ PRISM ships two ways to run the same pipeline:
   removing one only when its excess is beyond the cohort's measured fragment noise, and checks each
   peptide's precision against the signal it kept.
 - **RT-aware normalization** — retention-time LOWESS normalization (default), plus median, quantile,
-  VSN, or none. MS1 TIC normalization, at the peptide and protein level, is for comparing different
+  or none. MS1 TIC normalization, at the peptide and protein level, is for comparing different
   matrices, such as total plasma and vesicles captured from it.
 - **Batch correction** — full empirical-Bayes ComBat, applied at the peptide and protein level; an
   opt-in reference-anchored variant estimates each batch's effect from inter-experiment reference
@@ -252,7 +252,7 @@ experiment cannot otherwise separate. See
 
 ```yaml
 transition_rollup:    # sum (default) | median_polish | topn | consensus | library_assist
-global_normalization: # rt_lowess (default) | median | tic | quantile | vsn | none
+global_normalization: # rt_lowess (default) | median | tic | quantile | none
 batch_correction:     # ComBat; peptide/protein levels; reference_anchored: true|false
 parsimony:            # fasta_path; shared_peptide_handling; enzyme (default trypsin) + enzyme_specificity
 protein_rollup:       # median_polish (default) | sum | topn | maxlfq | ibaq

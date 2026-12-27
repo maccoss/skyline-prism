@@ -53,7 +53,7 @@ such as `parsimony.fasta_path: null` for no database.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `method` | `rt_lowess`³ | `rt_lowess`, `median`, `tic`, `quantile`, `vsn`, `none`. Any other name stops the run |
+| `method` | `rt_lowess`³ | `rt_lowess`, `median`, `tic`, `quantile`, `none`. Any other name stops the run |
 | `rt_lowess.frac` | `0.3` | LOWESS local-regression window fraction |
 | `rt_lowess.n_grid_points` | `100` | RT grid points evaluated before interpolation |
 
@@ -153,11 +153,11 @@ marker variance is a warning: the markers are not moving together and the score 
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `method` | `median` | `median`, `tic`, `quantile`, `vsn` or `none`. Any other name stops the run |
+| `method` | `median` | `median`, `tic`, `quantile` or `none`. Any other name stops the run |
 
 Applied to the proteins rolled up from the normalized peptides, whichever method those used. `tic` puts
 the proteins on the MS1 TIC scale by applying only what peptide normalization has not, so a sample is never
-scaled by its TIC twice; it cannot follow `vsn` peptides, which are not on the log2 scale. `median` after `tic` peptides removes from the proteins the overall difference
+scaled by its TIC twice. `median` after `tic` peptides removes from the proteins the overall difference
 between samples that `tic` keeps; it runs, with a warning in the log.
 
 ---

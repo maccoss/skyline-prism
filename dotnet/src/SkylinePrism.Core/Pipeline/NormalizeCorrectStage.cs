@@ -35,7 +35,7 @@ internal sealed record NormalizeCorrectRequest
 
     public required bool CombatEnabled { get; init; }
 
-    /// <summary>median | quantile | vsn | rt_lowess | tic | none.</summary>
+    /// <summary>median | quantile | rt_lowess | tic | none.</summary>
     public required string NormMethod { get; init; }
 
     /// <summary>
@@ -226,7 +226,6 @@ internal static class NormalizeCorrectStage
             : r.NormMethod switch
             {
                 "quantile" => Normalizer.QuantileNormalize(matrix),
-                "vsn" => Normalizer.VsnNormalize(matrix),
                 "none" => matrix,
                 TicNormalization.Method => Normalizer.TicNormalize(
                     matrix, r.TicOffsets ?? throw new ArgumentException("tic normalization needs TicOffsets.")),

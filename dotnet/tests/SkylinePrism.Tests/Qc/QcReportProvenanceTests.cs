@@ -112,6 +112,29 @@ public class QcReportProvenanceTests : IDisposable
         }
     }
 
+    /// <summary>A run made with the removed vsn keeps its name in the report, and its reader is warned.</summary>
+    [Fact]
+    public void AnEarlierVsnRun_IsReportedWithAWarning()
+    {
+        Assert.DoesNotContain("normalized its peptides with vsn", Generate(new PrismConfig()));
+
+        var saved = File.ReadAllText(ProvenancePath);
+        var doc = JsonNode.Parse(saved)!;
+        doc["processing_parameters"]!["global_normalization"]!["method"] = "vsn";
+        doc["pipeline_version"] = "26.36.0";
+        File.WriteAllText(ProvenancePath, doc.ToJsonString());
+        try
+        {
+            var html = Generate(new PrismConfig());
+            Assert.Contains("normalized its peptides with vsn", html);
+            Assert.Contains("method=vsn", html);
+        }
+        finally
+        {
+            File.WriteAllText(ProvenancePath, saved);
+        }
+    }
+
     /// <summary>
     /// With no record of the run, the caller's config describes it, and that is a config as someone
     /// wrote it: read ignoring case, like everywhere else.

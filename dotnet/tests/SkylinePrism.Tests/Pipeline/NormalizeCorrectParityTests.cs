@@ -41,7 +41,7 @@ public class NormalizeCorrectParityTests
     /// </summary>
     public static IEnumerable<object[]> Cases()
     {
-        foreach (var norm in new[] { "median", "quantile", "vsn", "none", "rt_lowess", "tic" })
+        foreach (var norm in new[] { "median", "quantile", "none", "rt_lowess", "tic" })
         foreach (var dropRows in new[] { false, true })
         {
             yield return new object[] { norm, false, false, false, dropRows };
@@ -112,7 +112,6 @@ public class NormalizeCorrectParityTests
     [InlineData("median", true, true, false)]
     [InlineData("median", false, true, false)]
     [InlineData("rt_lowess", true, true, false)]
-    [InlineData("vsn", true, true, false)]
     [InlineData("none", true, true, false)]
     [InlineData("tic", true, true, false)]
     // Reference-anchored carries per-feature state across row-group boundaries too, and its fit sets

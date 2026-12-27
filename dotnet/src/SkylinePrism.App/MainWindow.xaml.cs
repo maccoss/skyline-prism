@@ -802,8 +802,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Point out the pairs of settings that work against each other: TIC-scaled peptides whose proteins
-    /// are then put back on a common level, and TIC after VSN, which the run refuses. Only said, not
-    /// changed - both choices are the user's.
+    /// are then put back on a common level. Only said, not changed - both choices are the user's.
     /// </summary>
     private void UpdateProteinNormHint()
     {
@@ -812,9 +811,8 @@ public partial class MainWindow : Window
         var protein = ComboText(ProteinNormCombo, "median");
         ProteinNormHint.Text = (ComboText(PeptideNormCombo, "rt_lowess"), protein) switch
         {
-            ("tic", "median" or "quantile" or "vsn") =>
+            ("tic", "median" or "quantile") =>
                 $"{protein} removes the overall difference that tic keeps; choose tic or none to keep it",
-            ("vsn", "tic") => "tic cannot follow vsn peptides, which are not on the log2 scale",
             _ => "",
         };
         ProteinNormHint.Visibility =
@@ -965,12 +963,18 @@ public partial class MainWindow : Window
         try
         {
             var config = Provenance.LoadConfig(dlg.FileName, out _, m => Log("NOTE: " + m));
+            var replaced = config.ReplaceRemovedMethods();
             // As the command line does. A name no box holds would leave the box on its last choice, and the
             // run would use that while the log said the file's settings were loaded.
             config.ValidateNormalization();
             config.CanonicalizeNormalizationMethods();
             ApplyConfigToUi(config);
             Log($"Loaded settings from provenance: {dlg.FileName}");
+            if (replaced is not null)
+            {
+                Log("WARNING: " + replaced);
+                MessageBox.Show(replaced, "Open provenance", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
         catch (Exception ex)
         {

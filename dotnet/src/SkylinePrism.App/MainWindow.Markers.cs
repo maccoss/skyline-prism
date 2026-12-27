@@ -105,6 +105,7 @@ public partial class MainWindow
         }
 
         _markersActive = ds;
+        ShowRunWarning(MarkersRunWarningText, ds);
 
         _markersSuppress = true;
         try

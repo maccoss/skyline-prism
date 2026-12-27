@@ -11,7 +11,7 @@ as the GitHub Release description and fails if it is missing.
   peptides themselves and so remove the difference between matrices. `global_normalization.method: tic`
   scales each sample's peptides by its MS1 total ion current area, which the Skyline-PRISM report already
   exports, relative to the cohort median. `protein_normalization.method: tic` puts the proteins on the same
-  scale whichever of the other log2-scale methods the peptides used (all but `vsn`), applying only what peptide normalization has not, so no sample is
+  scale whichever method the peptides used, applying only what peptide normalization has not, so no sample is
   scaled twice. For different matrices set both: `median` proteins after `tic` peptides runs, with a
   warning. The results match Skyline's own Total Ion Current normalization. Both are also on the tool's
   Analysis tab.
@@ -25,8 +25,8 @@ as the GitHub Release description and fails if it is missing.
 
 ## Bug Fixes
 
-- The tool's protein normalization box now offers `quantile` and `vsn`, which the pipeline always accepted.
-  Opening an earlier run that used either left the box on whatever it showed before, so re-running it
+- The tool's protein normalization box now offers `quantile`, which the pipeline always accepted.
+  Opening an earlier run that used it left the box on whatever it showed before, so re-running it
   normalized the proteins differently without saying so.
 - The transition-to-peptide rollup now stops with an error, naming the peptide and the partition,
   if the merged data comes back from DuckDB not grouped by peptide. Before, a peptide whose rows
@@ -51,6 +51,17 @@ as the GitHub Release description and fails if it is missing.
 
 ## Breaking Changes
 
+- **`vsn` normalization is removed, and results made with it should be run again.** At either level it
+  compressed fold changes: its arcsinh output was read as log2, so a true 2-fold change came out as 1.6-fold
+  at most, and as 1.07-fold for a signal at a tenth of the sample median. CVs shrank with them, which made
+  the results look more precise. Comparing 3 vesicle and 3 plasma runs, log2 fold changes were half of those
+  after `median`. A config that names `vsn` now stops with an explanation; use `median`, `rt_lowess` or `tic`.
+  Opening an earlier `vsn` run's `parameters.json` in the tool selects `median` instead and says so.
+  - Earlier `vsn` results still open, with a warning in the differential analysis, the Markers pane, and any
+    QC or quant report made from now on.
+  - A report already written has no warning until it is made again (`prism qc -d <dir>`), so check before
+    sharing or publishing one.
+  - Results of the retired Python releases had the same fault and get no warning.
 - An unrecognized `global_normalization.method` or `protein_normalization.method` now stops the run and
   lists the valid names. Before, it silently ran `median`. This includes `protein_normalization.method:
   rt_lowess`, which was never available for proteins (a protein has no retention time).
