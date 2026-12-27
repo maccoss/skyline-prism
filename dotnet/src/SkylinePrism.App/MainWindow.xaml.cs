@@ -794,6 +794,31 @@ public partial class MainWindow : Window
     private void OnFastaChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
         => UpdateFastaHint();
 
+    private void OnPeptideNormChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        => UpdateProteinNormHint();
+
+    private void OnProteinNormChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        => UpdateProteinNormHint();
+
+    /// <summary>
+    /// Point out the pairs of settings that work against each other: TIC-scaled peptides whose proteins
+    /// are then put back on a common level. Only said, not changed - both choices are the user's.
+    /// </summary>
+    private void UpdateProteinNormHint()
+    {
+        if (!IsInitialized)
+            return; // raised while the XAML is still loading, before the protein row exists
+        var protein = ComboText(ProteinNormCombo, "median");
+        ProteinNormHint.Text = (ComboText(PeptideNormCombo, "rt_lowess"), protein) switch
+        {
+            ("tic", "median" or "quantile") =>
+                $"{protein} removes the overall difference that tic keeps; choose tic or none to keep it",
+            _ => "",
+        };
+        ProteinNormHint.Visibility =
+            ProteinNormHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void OnProteinRollupChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (IsInitialized)
@@ -937,9 +962,19 @@ public partial class MainWindow : Window
             return;
         try
         {
-            var config = Provenance.LoadConfig(dlg.FileName);
+            var config = Provenance.LoadConfig(dlg.FileName, out _, m => Log("NOTE: " + m));
+            var replaced = config.ReplaceRemovedMethods();
+            // As the command line does. A name no box holds would leave the box on its last choice, and the
+            // run would use that while the log said the file's settings were loaded.
+            config.ValidateNormalization();
+            config.CanonicalizeNormalizationMethods();
             ApplyConfigToUi(config);
             Log($"Loaded settings from provenance: {dlg.FileName}");
+            if (replaced is not null)
+            {
+                Log("WARNING: " + replaced);
+                MessageBox.Show(replaced, "Open provenance", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
         catch (Exception ex)
         {

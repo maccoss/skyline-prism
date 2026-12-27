@@ -13,7 +13,7 @@
 **PRISM** normalizes transition-level LC-MS proteomics data exported from [Skyline](https://skyline.ms) and produces robust peptide- and
 protein-level quantities. It uses Tukey median polish for outlier-tolerant rollups, retention-time-aware
 normalization, and ComBat (optionally reference-anchored) batch correction, and reports reference/QC
-sample CVs before and after each correction.
+sample CVs before normalization and after all corrections.
 
 PRISM ships two ways to run the same pipeline:
 
@@ -46,10 +46,17 @@ PRISM ships two ways to run the same pipeline:
   removing one only when its excess is beyond the cohort's measured fragment noise, and checks each
   peptide's precision against the signal it kept.
 - **RT-aware normalization** — retention-time LOWESS normalization (default), plus median, quantile,
-  VSN, or none.
+  or none. MS1 TIC normalization, at the peptide and protein level, is for comparing different
+  matrices, such as total plasma and vesicles captured from it
+  ([when to use it](docs/methods.md#ms1-tic-normalization)).
+- **Skyline's Quantitative flag** — a transition marked non-quantitative in Skyline is left out, as
+  Skyline leaves it out of its own peptide areas. One marked in any document of a run is left out of
+  all of them.
 - **Batch correction** — full empirical-Bayes ComBat, applied at the peptide and protein level; an
-  opt-in reference-anchored variant estimates each batch's effect from inter-experiment reference
-  samples across batches.
+  opt-in reference-anchored variant estimates each batch's effect from a common reference material run
+  in every batch. Use it when the batches are not well balanced and blocked, or when you want the
+  results relative to that material, and compare the QC sample CVs with a run
+  without it.
 - **Protein parsimony** — indistinguishable-protein grouping, subset elimination, and shared-peptide
   handling (`all_groups`, `unique_only`, `razor`); mapping from Skyline's protein column or an
   enzyme-aware FASTA search (a peptide is attached to a protein only when its termini are consistent
@@ -232,9 +239,10 @@ Merge reports  →  Transition→Peptide rollup  →  Peptide normalization
 The two arms split after peptide normalization and **before** any batch correction, so each output is
 ComBat-corrected exactly once, at the level it reports: the protein arm starts from the normalized
 peptides, not the corrected ones. Normalization (RT-LOWESS by default) is fitted across all samples.
-The reference and QC samples are what PRISM evaluates each step on - their CVs before and after appear
-in the QC report - and the reference samples can also anchor the batch correction
-(`batch_correction.reference_anchored`, off by default). Neither normalization nor ComBat is fitted to
+The reference and QC samples are what PRISM evaluates the result on - their CVs before and after appear
+in the QC report. The reference samples can also anchor the batch correction
+(`batch_correction.reference_anchored`, off by default), for batches that are not well balanced and
+blocked or for results relative to that material. Neither normalization nor ComBat is fitted to
 the QC samples in particular, so their CV is an independent check - except that with
 `batch_correction.auto_revert` on, it also decides whether the batch correction is kept.
 
@@ -251,17 +259,27 @@ experiment cannot otherwise separate. See
 
 ```yaml
 transition_rollup:    # sum (default) | median_polish | topn | consensus | library_assist
-global_normalization: # rt_lowess (default) | median | quantile | vsn | none
+global_normalization: # rt_lowess (default) | median | tic | quantile | none
 batch_correction:     # ComBat; peptide/protein levels; reference_anchored: true|false
 parsimony:            # fasta_path; shared_peptide_handling; enzyme (default trypsin) + enzyme_specificity
 protein_rollup:       # median_polish (default) | sum | topn | maxlfq | ibaq
-protein_normalization:# median
+protein_normalization:# median (default) | tic | quantile | none
 marker_normalization: # off by default; PC1 of a named protein list, applied to both outputs
 qc_report:            # HTML report + plots, including peak quality per run in acquisition order
 ```
 
 See **[docs/parameters.md](docs/parameters.md)** for the full parameter reference — every key, what
 it does, and its default.
+
+To compare different matrices, set both `global_normalization.method` and
+`protein_normalization.method` to `tic`. If each matrix is its own Skyline document, also set
+`batch_correction.enabled: false`: documents are the batches, so ComBat would remove the difference
+between the matrices.
+
+> [!WARNING]
+> `vsn` normalization, offered up to dotnet-v26.36, has been removed because it compressed fold
+> changes: a true 2-fold change read as 1.6-fold at most. Run results made with it again with another
+> method. See [docs/methods.md](docs/methods.md#variance-stabilizing-normalization-removed).
 
 A run records its full configuration to `parameters.json`; `prism run --from-provenance
 out/parameters.json` reproduces an earlier run's settings. Add `-c overrides.yaml` to change only the
@@ -278,6 +296,7 @@ keys that file sets and keep the rest from the earlier run.
 | `protein_groups.csv` | — | Protein group / parsimony assignments |
 | `sample_metadata.csv` | — | Resolved sample types and batches |
 | `marker_normalization.csv` | — | Per-sample marker score and loadings (only with `marker_normalization`) |
+| `tic_normalization.csv` | — | Per-sample MS1 TIC area and scaling (only with method `tic`) |
 | `parameters.json` | — | Full run configuration (provenance) |
 | `qc_report.html` + `qc_plots/` | — | QC report and diagnostic plots |
 

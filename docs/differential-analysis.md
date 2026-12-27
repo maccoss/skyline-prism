@@ -1,4 +1,4 @@
-﻿﻿# Differential analysis
+# Differential analysis
 
 The Skyline tool's **Differential** pane runs a limma empirical-Bayes moderated-t contrast on a
 PRISM output directory: protein or peptide level, two groups from any metadata column, including one joined from a separate table,
@@ -617,13 +617,24 @@ prism differential -d output/ --additional-metadata clinical.csv --group-by Diag
 
 A table may list only the samples a contrast needs. A sample with no row gets no value in any of
 the table's columns, so a contrast on one leaves it out of both arms, and the join reports how many
-samples matched and names the ones that did not. A sample is matched to a row by an exact name or
-token first; failing that, by a substring, but only when the substring points to a single row -
-replicate names from one acquisition share their leading tokens, and a token found in every row
-identifies no sample. A table whose best key column matches neither half the samples nor half of its
-own rows is refused rather than silently ignored, since the command almost certainly depends on one
-of its columns. `--additional-metadata` can be given more
-than once; the tables are joined in the order given. It was called `--clinical` up to
+samples matched and names the first few that did not.
+
+A sample is matched to a row by its whole name (a data file extension such as `.raw` is ignored), or by
+a whole ID within the name: `ALS-1` matches `Plate1_ALS-1_rep1` but not `Plate1_ALS-12_rep1`, and where
+both `ALS-1` and `ALS-1-B` are in the table, the longer one is used. Three cases are left unmatched and
+reported, because a wrong match would silently give a sample another subject's diagnosis:
+
+- the name holds the IDs of two different rows, or an ID that several differing rows share;
+- the ID is a bare number that the names use for more than one thing, as with subject `1` when there is
+  both a `Plasma_1` and a `Pool_1`;
+- the ID is a bare word, such as `ALS` or `Pool`, that more than one sample has.
+
+The key column is found by value, and must match at least half the samples or half of the table's rows;
+matches on a bare number or word do not count toward the rows. Otherwise the table is refused rather than
+silently ignored, since the command almost certainly depends on one of its columns. The surest key is a
+column of the replicate names themselves.
+
+`--additional-metadata` can be given more than once; the tables are joined in the order given. It was called `--clinical` up to
 dotnet-v26.30.0, and that name still works - every quant report written before then records its
 command with it - but prints a deprecation warning.
 

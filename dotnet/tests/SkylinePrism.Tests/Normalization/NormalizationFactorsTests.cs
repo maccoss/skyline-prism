@@ -17,11 +17,11 @@ public class NormalizationFactorsTests
     [Theory]
     [InlineData("median", 0.0, 0)]
     [InlineData("median", 0.08, 23)]   // missing values + dropped all-NaN rows
-    [InlineData("vsn", 0.0, 0)]
-    [InlineData("vsn", 0.08, 23)]
     [InlineData("none", 0.0, 0)]
     [InlineData("rt_lowess", 0.0, 0)]
     [InlineData("rt_lowess", 0.08, 23)]
+    [InlineData("tic", 0.0, 0)]
+    [InlineData("tic", 0.08, 23)]
     public void Factors_ReproduceInMemoryNormalizer(string method, double missingFraction, int allNanEvery)
     {
         var root = NewTempDir();
@@ -31,16 +31,18 @@ public class NormalizationFactorsTests
                 Path.Combine(root, "in"), missingFraction: missingFraction, allNanEvery: allNanEvery);
             var (matrix, rt, _) = cohort.LoadKeptMatrix();
 
+            var offsets = SyntheticCohort.TicOffsets(cohort.Samples.Length);
             var expected = method switch
             {
-                "vsn" => Normalizer.VsnNormalize(matrix),
+                "tic" => Normalizer.TicNormalize(matrix, offsets),
                 "none" => matrix,
                 "rt_lowess" => Normalizer.RtLowessNormalize(matrix, rt),
                 _ => Normalizer.MedianNormalize(matrix),
             };
 
             var factors = NormalizationFactors.Compute(
-                cohort.InputPath, cohort.Samples, method, SyntheticCohort.RtColumn);
+                cohort.InputPath, cohort.Samples, method, SyntheticCohort.RtColumn,
+                ticOffsets: method == "tic" ? offsets : null);
             Assert.NotNull(factors);
 
             var rows = matrix.GetLength(0);
@@ -60,6 +62,26 @@ public class NormalizationFactorsTests
             if (method != "none")
                 Assert.True(changed > rows * cols / 2,
                     $"{method} changed only {changed} of {rows * cols} cells - suspiciously close to a no-op.");
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    /// <summary>
+    /// tic without its offsets must stop. The method switch behind it defaults to median, so a forgotten
+    /// argument would otherwise produce the one normalization tic was chosen to avoid.
+    /// </summary>
+    [Fact]
+    public void Tic_WithoutOffsets_Throws()
+    {
+        var root = NewTempDir();
+        try
+        {
+            var cohort = SyntheticCohort.Write(Path.Combine(root, "in"), nFeatures: 20);
+            Assert.Throws<ArgumentException>(
+                () => NormalizationFactors.Compute(cohort.InputPath, cohort.Samples, "tic"));
         }
         finally
         {

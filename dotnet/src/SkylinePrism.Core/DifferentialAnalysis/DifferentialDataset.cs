@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
+using SkylinePrism.Core.Config;
 using SkylinePrism.Core.IO;
 using SkylinePrism.Core.Pipeline;
 
@@ -89,7 +89,15 @@ public sealed record ClinicalAttachResult(
     /// </summary>
     public IReadOnlyList<string> UnmatchedSamples { get; init; } = Array.Empty<string>();
 
-    /// <summary>Rows of the table with a non-blank key - the rows a sample could match.</summary>
+    /// <summary>
+    /// The unmatched samples whose name does hold something from the key column, but nothing that picks
+    /// out one row; see <see cref="ClinicalKeyMatcher"/>. Part of <see cref="UnmatchedSamples"/>, and
+    /// reported apart from the rest because "not in the table" would send the reader looking for a
+    /// missing row that is there.
+    /// </summary>
+    public IReadOnlyList<string> AmbiguousSamples { get; init; } = Array.Empty<string>();
+
+    /// <summary>Rows of the table, blank ones aside.</summary>
     public int ClinicalRowCount { get; init; }
 
     /// <summary>Clinical rows that at least one sample matched.</summary>
@@ -103,24 +111,29 @@ public sealed record ClinicalAttachResult(
     {
         var line = $"matched {MatchedSamples} of {SampleCount} samples"
                    + $" ({ClinicalRowsMatched} of {ClinicalRowCount} rows of the table)";
-        if (UnmatchedSamples.Count > 0)
-            line += $"; {UnmatchedSamples.Count} sample(s) have no row in the table and get no value, so a "
-                    + $"contrast on one of its columns leaves them out ({NamePreview.Of(UnmatchedSamples, 3)})";
+        var ambiguous = new HashSet<string>(AmbiguousSamples, StringComparer.Ordinal);
+        var absent = UnmatchedSamples.Where(name => !ambiguous.Contains(name)).ToList();
+        if (absent.Count > 0)
+            line += $"; {absent.Count} sample(s) have no row in the table and get no value, so a "
+                    + $"contrast on one of its columns leaves them out ({NamePreview.Of(absent, 3)})";
+        if (AmbiguousSamples.Count > 0)
+            line += $"; {AmbiguousSamples.Count} sample(s) could not be matched to a single row and get no "
+                    + $"value either ({NamePreview.Of(AmbiguousSamples, 3)})";
         return line;
     }
-}
 
-/// <summary>
-/// The clinical column chosen as the join key and how each sample maps to it; see
-/// <see cref="DifferentialDataset.InferClinicalKey"/>.
-/// </summary>
-/// <param name="KeyIndex">Index of the key column in the header, or -1 when no column matched anything.</param>
-/// <param name="Rate">Fraction of the samples that matched a row.</param>
-/// <param name="RowCoverage">Fraction of the rows with a non-blank key that some sample matched.</param>
-/// <param name="RowCount">Rows with a non-blank key.</param>
-/// <param name="Map">Sample index to clinical row index, for the matched samples only.</param>
-internal sealed record ClinicalKeyMatch(
-    int KeyIndex, double Rate, double RowCoverage, int RowCount, IReadOnlyDictionary<int, int> Map);
+    /// <summary>Why nothing was joined, and what would work - for the CLI and the pane alike.</summary>
+    public string DescribeRefusal()
+    {
+        var rate = (MatchRate * 100).ToString("0", CultureInfo.InvariantCulture);
+        var line = $"no column identifies the samples (the best matches {rate}% of them)";
+        if (AmbiguousSamples.Count > 0)
+            line += $"; {AmbiguousSamples.Count} sample(s) could not be matched to a single row "
+                    + $"({NamePreview.Of(AmbiguousSamples, 3)})";
+        return line + ". Give the table a column holding the replicate names, or a whole ID that is part of "
+                    + "them, for at least half the samples or half of its own rows";
+    }
+}
 
 /// <summary>
 /// A loaded PRISM output ready for differential analysis, ported from the explorer's
@@ -183,6 +196,12 @@ public sealed class DifferentialDataset
     /// code (<see cref="Enrichment.Enrichment.ResolveOrganism(string?, IEnumerable{string?}, string?, out string)"/>).
     /// </summary>
     public string? FastaPath { get; init; }
+
+    /// <summary>
+    /// What a reader of this matrix has to know about how the run made it
+    /// (<see cref="PrismConfig.VsnWarning"/>), or null.
+    /// </summary>
+    public string? RunWarning { get; init; }
 
     /// <summary>
     /// Each feature's leading UniProt accession(s) (<c>A0A8C7ATY9</c>), parallel to
@@ -327,13 +346,13 @@ public sealed class DifferentialDataset
     /// <see cref="MetadataColumns"/> (suffixed <c>_clin</c> on a name clash), aligned to
     /// <see cref="SampleIds"/>, so it becomes available for grouping and covariates. A sample with no
     /// clinical row gets null in every added column. Returns null key column (and adds nothing) when
-    /// the best column covers neither half the samples nor half its own rows.
+    /// no column covers half the samples or half its own rows.
     /// </summary>
     /// <remarks>
     /// A table listing only the samples of interest is an ordinary input - 25 diagnosed subjects out of
     /// 75 injections, with the pools and blanks left out - so the join is accepted when the key column
     /// identifies most of ITS rows, not only when it covers most of the samples. What it must never do
-    /// is give an unlisted sample a listed one's values; see <see cref="InferClinicalKey"/>.
+    /// is give an unlisted sample a listed one's values; see <see cref="ClinicalKeyMatcher"/>.
     /// </remarks>
     public ClinicalAttachResult AttachClinical(string clinicalCsvPath)
     {
@@ -356,9 +375,14 @@ public sealed class DifferentialDataset
         for (var i = 0; i < n; i++)
             sampleNames[i] = names?[i] ?? SampleIds[i];
 
-        var match = InferClinicalKey(header, rows, sampleNames);
-        if (match.KeyIndex < 0 || (match.Rate < MinClinicalCoverage && match.RowCoverage < MinClinicalCoverage))
-            return new ClinicalAttachResult(null, match.Rate, 0, Array.Empty<string>()) { SampleCount = n };
+        var match = ClinicalKeyMatcher.Infer(header, rows, sampleNames);
+        var ambiguous = match.Ambiguous.Select(i => sampleNames[i]).ToList();
+        if (!match.Accepted)
+            return new ClinicalAttachResult(null, match.Rate, 0, Array.Empty<string>())
+            {
+                SampleCount = n,
+                AmbiguousSamples = ambiguous,
+            };
 
         var keyIdx = match.KeyIndex;
         var bestMap = match.Map;
@@ -391,177 +415,10 @@ public sealed class DifferentialDataset
             SampleCount = n,
             MatchedSamples = bestMap.Count,
             UnmatchedSamples = unmatched,
+            AmbiguousSamples = ambiguous,
             ClinicalRowCount = match.RowCount,
             ClinicalRowsMatched = bestMap.Values.Distinct().Count(),
         };
-    }
-
-    /// <summary>
-    /// The least a key column must cover - of the samples, or of its own rows - to be joined on.
-    /// </summary>
-    private const double MinClinicalCoverage = 0.5;
-
-    /// <summary>
-    /// Choose the clinical column whose values best identify the samples - the explorer's
-    /// <c>infer_clinical_key</c>. Each column is matched by <see cref="MatchClinicalColumn"/> and
-    /// scored by the fraction of samples matched times the fraction of matches that went to distinct
-    /// rows, so a low-cardinality column such as a diagnosis cannot win by coincidence. Returns the
-    /// best column whatever its coverage; whether that is enough is the caller's call.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="ClinicalKeyMatch.RowCoverage"/> is over ROWS, not distinct values, on purpose. Over
-    /// distinct values a two-level column (ALS / HC) whose levels appear as tokens in the replicate
-    /// names covers "2 of 2" and would pass the row-coverage gate, handing every ALS sample the first
-    /// ALS row's age and sex. Over rows it covers 2 of 25 and is refused.
-    /// </remarks>
-    internal static ClinicalKeyMatch InferClinicalKey(
-        IReadOnlyList<string> header, IReadOnlyList<string[]> rows, IReadOnlyList<string> sampleNames)
-    {
-        var n = sampleNames.Count;
-        var sampleTok = new List<string>[n];
-        var nameUp = new string[n];
-        for (var i = 0; i < n; i++)
-        {
-            sampleTok[i] = SampleKeys(sampleNames[i]);
-            nameUp[i] = (sampleNames[i] ?? string.Empty).Trim().ToUpperInvariant();
-        }
-
-        var best = new ClinicalKeyMatch(-1, 0.0, 0.0, 0, new Dictionary<int, int>());
-        var bestScore = -1.0;
-        for (var c = 0; c < header.Count; c++)
-        {
-            var mapping = MatchClinicalColumn(rows, c, sampleTok, nameUp, n, out var keyedRows);
-            if (mapping.Count == 0)
-                continue;
-            var rate = mapping.Count / (double)n;
-            var distinctRows = mapping.Values.Distinct().Count();
-            var score = rate * (distinctRows / (double)mapping.Count);
-            if (score > bestScore)
-            {
-                bestScore = score;
-                best = new ClinicalKeyMatch(c, rate, distinctRows / (double)keyedRows, keyedRows, mapping);
-            }
-        }
-
-        return best;
-    }
-
-    /// <summary>Candidate identifier tokens for a sample name (full name, trailing token, then every
-    /// token), upper-cased and de-duplicated - the explorer's <c>_sample_keys</c>.</summary>
-    private static List<string> SampleKeys(string name)
-    {
-        var nm = (name ?? string.Empty).Trim();
-        var parts = Regex.Split(nm, @"[-_\s/]+").Where(p => p.Length > 0).ToList();
-        var raw = new List<string> { nm };
-        if (parts.Count > 0)
-            raw.Add(parts[^1]);
-        raw.AddRange(parts);
-
-        var outp = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var k in raw)
-        {
-            var ku = k.ToUpperInvariant();
-            if (ku.Length > 0 && seen.Add(ku))
-                outp.Add(ku);
-        }
-
-        return outp;
-    }
-
-    /// <summary>Map sample index to clinical row index for one column by exact token then substring
-    /// match - the explorer's <c>_match_clinical_column</c>. A sample that matches no row is absent
-    /// from the map. <paramref name="keyedRows"/> is the number of rows with a non-blank value in
-    /// the column.</summary>
-    private static Dictionary<int, int> MatchClinicalColumn(IReadOnlyList<string[]> rows, int colIdx,
-        List<string>[] sampleTok, string[] nameUp, int n, out int keyedRows)
-    {
-        keyedRows = 0;
-        var valToRow = new Dictionary<string, int>(StringComparer.Ordinal);
-        var longVals = new List<(string Val, int Row)>();
-        for (var r = 0; r < rows.Count; r++)
-        {
-            if (colIdx >= rows[r].Length)
-                continue;
-            var raw = rows[r][colIdx];
-            if (string.IsNullOrEmpty(raw))
-                continue;
-            var key = raw.Trim().ToUpperInvariant();
-            if (key.Length == 0)
-                continue;
-            keyedRows++;
-            if (valToRow.ContainsKey(key))
-                continue;
-            valToRow[key] = r;
-            if (key.Length >= 3)
-                longVals.Add((key, r));
-        }
-
-        var mapping = new Dictionary<int, int>();
-        for (var i = 0; i < n; i++)
-        {
-            var hit = -1;
-            foreach (var k in sampleTok[i])
-                if (valToRow.TryGetValue(k, out var r))
-                {
-                    hit = r;
-                    break;
-                }
-
-            if (hit < 0)
-                hit = UniqueSubstringHit(sampleTok[i], nameUp[i], longVals);
-
-            if (hit >= 0)
-                mapping[i] = hit;
-        }
-
-        return mapping;
-    }
-
-    /// <summary>
-    /// The substring fallback: a clinical value written inside the sample name, else a sample token
-    /// (four characters or more, most specific first) inside a clinical value. Each is accepted only
-    /// when it singles out ONE row; -1 otherwise.
-    /// </summary>
-    /// <remarks>
-    /// This used to take the first row that matched at all. Replicate names in one acquisition share
-    /// their leading tokens - a date, a project, a plate - and so does every key in a clinical table
-    /// built from them, so a sample the table does not list found the shared token in the first row
-    /// and took that row's values. A table listing 7 controls and 18 ALS cases out of 75 injections
-    /// thereby put all 50 unlisted pools, blanks and other diagnoses into whichever group the first
-    /// row had, and reported 100% of samples matched. A token in many rows identifies nothing.
-    /// </remarks>
-    private static int UniqueSubstringHit(
-        List<string> tokens, string nameUp, List<(string Val, int Row)> longVals)
-    {
-        var inName = SingleRow(longVals.Where(v => nameUp.Contains(v.Val, StringComparison.Ordinal)));
-        if (inName >= 0)
-            return inName;
-
-        foreach (var k in tokens)
-        {
-            if (k.Length < 4)
-                continue;
-            var row = SingleRow(longVals.Where(v => v.Val.Contains(k, StringComparison.Ordinal)));
-            if (row >= 0)
-                return row;
-        }
-
-        return -1;
-    }
-
-    /// <summary>The one row among <paramref name="hits"/>, or -1 when there are none or several.</summary>
-    private static int SingleRow(IEnumerable<(string Val, int Row)> hits)
-    {
-        var row = -1;
-        foreach (var (_, r) in hits)
-        {
-            if (row >= 0 && r != row)
-                return -1;
-            row = r;
-        }
-
-        return row;
     }
 
     /// <summary>
@@ -680,30 +537,36 @@ public sealed class DifferentialDataset
 
         var featureUniProtAccessions = featureUniProtIds
             .Select((u, i) => UniProtAccessions(u, featureAccessions[i])).ToArray();
+        var runConfig = RunConfig(outputDir);
         return new DifferentialDataset(level, exprLog2, featureIds, featureLabels, featureGenes,
             featureGroups, featureAccessions, featureProteinNames, featureUniProtAccessions, peptideCounts,
             sampleCols, idColumn, labelColumn, metaColumns, metaByColumn)
         {
-            FastaPath = RunFasta(outputDir),
+            FastaPath = RunFasta(runConfig),
+            RunWarning = runConfig?.VsnWarning(proteins: level == FeatureLevel.Protein),
         };
     }
 
     /// <summary>
-    /// The FASTA <paramref name="outputDir"/>'s <c>parameters.json</c> names - the search database
-    /// (<c>parsimony.fasta_path</c>), else iBAQ's - or null. Never throws: a directory with no
-    /// parameters.json, or one that cannot be read, still loads; enrichment then has only the entry
-    /// names to go on.
+    /// The FASTA the run's config names - the search database (<c>parsimony.fasta_path</c>), else iBAQ's -
+    /// or null; enrichment then has only the entry names to go on.
     /// </summary>
-    private static string? RunFasta(string outputDir)
+    private static string? RunFasta(PrismConfig? config)
+    {
+        var fasta = config?.Parsimony?.FastaPath ?? config?.ProteinRollup?.Ibaq?.FastaPath;
+        return !string.IsNullOrWhiteSpace(fasta) && File.Exists(fasta) ? fasta : null;
+    }
+
+    /// <summary>
+    /// The config <paramref name="outputDir"/>'s <c>parameters.json</c> records, or null. Never throws: a
+    /// directory with no parameters.json, or one that cannot be read, still loads.
+    /// </summary>
+    private static PrismConfig? RunConfig(string outputDir)
     {
         try
         {
             var path = Path.Combine(outputDir, "parameters.json");
-            if (!File.Exists(path))
-                return null;
-            var config = Provenance.LoadConfig(path);
-            var fasta = config.Parsimony.FastaPath ?? config.ProteinRollup.Ibaq.FastaPath;
-            return !string.IsNullOrWhiteSpace(fasta) && File.Exists(fasta) ? fasta : null;
+            return File.Exists(path) ? Provenance.LoadConfig(path) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                                        or System.Text.Json.JsonException or InvalidOperationException

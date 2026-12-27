@@ -87,12 +87,17 @@ public sealed class PrismConfig
     /// (Python-only or typo keys that C# would otherwise silently ignore), and throw on unsupported
     /// method choices (adaptive rollup, least_squares library fit, non-combat batch correction).
     /// </summary>
-    public static PrismConfig LoadValidated(string path, Action<string>? warn = null)
+    /// <param name="finishedRun">
+    /// The config is for reading a finished run, not for making one, so a method PRISM has since removed is
+    /// accepted: the YAML that made the run still names it.
+    /// </param>
+    public static PrismConfig LoadValidated(string path, Action<string>? warn = null, bool finishedRun = false)
     {
         var yaml = File.ReadAllText(path);
         var config = Parse(yaml);
         WarnUnknownKeys(yaml, warn);
-        config.Validate();
+        config.Validate(finishedRun);
+        config.CanonicalizeNormalizationMethods();
         return config;
     }
 
@@ -109,6 +114,7 @@ public sealed class PrismConfig
         var applied = Overlay(yaml);
         WarnUnknownKeys(yaml, warn);
         Validate();
+        CanonicalizeNormalizationMethods();
         return applied;
     }
 
@@ -210,7 +216,9 @@ public sealed class PrismConfig
     /// retired Python engine, so a config carried over from it fails loudly here rather than silently
     /// running something else.
     /// </summary>
-    public void Validate()
+    public void Validate() => Validate(finishedRun: false);
+
+    private void Validate(bool finishedRun)
     {
         var trm = TransitionRollup.Method?.ToLowerInvariant();
         if (trm == "adaptive")
@@ -254,11 +262,169 @@ public sealed class PrismConfig
                 + "marker_normalization.protein_list (a saved or shipped list name) or "
                 + "protein_list_file (a file of members).");
 
+        ValidateNormalization(finishedRun);
+
         var bcm = BatchCorrection.Method?.ToLowerInvariant();
         if (bcm is not null && bcm != "combat")
             throw new NotSupportedException(
                 $"batch_correction.method '{BatchCorrection.Method}' is not implemented (only combat).");
     }
+
+    /// <summary>
+    /// Replace the two normalization method names by the ones that run (<c>"" -> rt_lowess</c>,
+    /// <c>" TIC " -> tic</c>). Done when a config file is read, so that comparing it with an earlier run
+    /// compares methods and not spellings, and again by the pipeline, whose caller may have built the
+    /// config itself: parameters.json and the stage-cache fingerprints hold the method that made the numbers.
+    /// </summary>
+    /// <remarks>
+    /// Not for a config a finished run recorded: see <see cref="ResolveRecordedNormalizationMethods"/>.
+    /// </remarks>
+    public void CanonicalizeNormalizationMethods()
+    {
+        GlobalNormalization.Method = EffectiveGlobalNormalization();
+        ProteinNormalization.Method = EffectiveProteinNormalization();
+    }
+
+    /// <summary>
+    /// Replace the two method names a run up to dotnet-v26.36.0 RECORDED by the ones that ran. Those releases
+    /// matched a name exactly and ran median for anything else, a blank or <c>RT_LOWESS</c> included, so
+    /// reading their record by today's rules would report, and re-run, a normalization that never happened.
+    /// </summary>
+    /// <param name="version">
+    /// The run's <c>pipeline_version</c>. A later release records the method that ran, so in its file any
+    /// other name is somebody's edit, and is left for <see cref="Validate"/> to accept or refuse.
+    /// </param>
+    /// <param name="ticRecorded">
+    /// Whether the run recorded its TIC areas, as every run that normalized by TIC does. Without them a
+    /// recorded <c>tic</c> is from a release that did not have the method, and ran median.
+    /// </param>
+    /// <param name="note">Told of each name that is read as another.</param>
+    internal void ResolveRecordedNormalizationMethods(string? version, bool ticRecorded, Action<string>? note)
+    {
+        // A section written as null binds as null, over the default.
+        GlobalNormalization ??= new GlobalNormalizationSection();
+        ProteinNormalization ??= new ProteinNormalizationSection();
+        if (System.Version.TryParse(version, out var v) && (v.Major, v.Minor).CompareTo((26, 36)) > 0)
+            return;
+
+        GlobalNormalization.Method = Ran("global_normalization", GlobalNormalization.Method,
+            GlobalNormalization.Method is "median" or "rt_lowess" or "quantile" or "vsn" or "none");
+        // No rt_lowess: proteins have no retention time, so it ran median for them.
+        ProteinNormalization.Method = Ran("protein_normalization", ProteinNormalization.Method,
+            ProteinNormalization.Method is "median" or "quantile" or "vsn" or "none");
+
+        string Ran(string section, string recorded, bool known)
+        {
+            if (known || (recorded == "tic" && ticRecorded))
+                return recorded;
+            note?.Invoke($"{section}.method '{recorded}' was recorded by PRISM {version ?? "(version not recorded)"}, "
+                + "which ran median for it, so it is read as median.");
+            return "median";
+        }
+    }
+
+    /// <summary>
+    /// The two normalization methods exist and can be combined. Part of <see cref="Validate"/>, and also
+    /// called by the pipeline itself, because the tool builds its config from its controls and never
+    /// passes through <see cref="Validate"/>.
+    /// </summary>
+    public void ValidateNormalization() => ValidateNormalization(finishedRun: false);
+
+    private void ValidateNormalization(bool finishedRun)
+    {
+        foreach (var (section, method) in new[]
+                 {
+                     ("global_normalization", EffectiveGlobalNormalization()),
+                     ("protein_normalization", EffectiveProteinNormalization()),
+                 })
+            if (method == RemovedVsn && !finishedRun)
+                throw new NotSupportedException(
+                    $"{section}.method 'vsn' has been removed: it compressed fold changes, because its arcsinh "
+                    + "output was read as log2. Use median, which estimates loading the same way, or another "
+                    + "method (see docs/methods.md).");
+        var removed = finishedRun ? new[] { RemovedVsn } : Array.Empty<string>();
+        // Checked because anything unrecognized used to run as median, which a misspelt "tic" must not:
+        // the two differ most on exactly the cohorts tic is chosen for.
+        var validGn = new[] { "rt_lowess", "median", "tic", "quantile", "none" };
+        if (!validGn.Concat(removed).Contains(EffectiveGlobalNormalization()))
+            throw new NotSupportedException(
+                $"global_normalization.method '{GlobalNormalization.Method}' is not recognized. "
+                + $"Valid: {string.Join(", ", validGn)}.");
+        // No rt_lowess: a protein has no retention time, and asking for it ran median instead.
+        var validPn = new[] { "median", "tic", "quantile", "none" };
+        if (!validPn.Concat(removed).Contains(EffectiveProteinNormalization()))
+            throw new NotSupportedException(
+                $"protein_normalization.method '{ProteinNormalization.Method}' is not recognized. "
+                + $"Valid: {string.Join(", ", validPn)}.");
+    }
+
+    /// <summary>The method removed after dotnet-v26.36; earlier runs still record it.</summary>
+    private const string RemovedVsn = "vsn";
+
+    /// <summary>
+    /// For the tool, which fills its boxes from an earlier run and has no <c>-c</c> to override one with: put
+    /// <c>median</c> where that run used <c>vsn</c>, so the rest of its settings can be loaded, and say so.
+    /// </summary>
+    /// <returns>What was replaced, for the user, or null when nothing was.</returns>
+    public string? ReplaceRemovedMethods()
+    {
+        var replaced = new List<string>();
+        if (EffectiveGlobalNormalization() == RemovedVsn)
+        {
+            GlobalNormalization.Method = "median";
+            replaced.Add("peptide");
+        }
+        if (EffectiveProteinNormalization() == RemovedVsn)
+        {
+            ProteinNormalization.Method = "median";
+            replaced.Add("protein");
+        }
+        return replaced.Count == 0 ? null
+            : $"That run used vsn for its {string.Join(" and ", replaced)} normalization. vsn has been removed "
+              + "because it compressed fold changes, so median is selected instead. Check it and the other "
+              + "settings before you run.";
+    }
+
+    /// <summary>
+    /// What to tell a reader of a finished run whose abundances went through <c>vsn</c>, or null. Its output
+    /// was <c>asinh(x / sample median)</c>, in natural-log units, and the linear outputs are 2 to that power,
+    /// so a ratio r of strong signals reads as r^ln(2) and one of weak signals as still less.
+    /// </summary>
+    /// <param name="proteins">
+    /// Whether the proteins are being read as well as the peptides: protein-level vsn left the peptides alone.
+    /// </param>
+    public string? VsnWarning(bool proteins = true)
+    {
+        var level = EffectiveGlobalNormalization() == RemovedVsn ? "peptides"
+            : proteins && EffectiveProteinNormalization() == RemovedVsn ? "proteins" : null;
+        return level is null ? null
+            : $"This run normalized its {level} with vsn, which PRISM has since removed. Fold changes and CVs "
+              + $"{(level == "peptides" ? "of its peptides and proteins" : "of its proteins")} are compressed: a "
+              + "true 2-fold change reads as 1.6-fold at most, and less for weak signals. Run the data again with "
+              + "another normalization method.";
+    }
+
+    /// <summary>
+    /// The peptide normalization to run: <c>global_normalization.method</c> in lower case, or the
+    /// section's default when it was left blank. (A method, not a property, so that neither a
+    /// serializer nor the stage-dependency table takes it for a config key.)
+    /// </summary>
+    public string EffectiveGlobalNormalization() =>
+        string.IsNullOrWhiteSpace(GlobalNormalization.Method)
+            ? new GlobalNormalizationSection().Method
+            : GlobalNormalization.Method.Trim().ToLowerInvariant();
+
+    /// <summary>
+    /// The protein normalization to run: <c>protein_normalization.method</c>, read the same way.
+    /// </summary>
+    public string EffectiveProteinNormalization() =>
+        string.IsNullOrWhiteSpace(ProteinNormalization.Method)
+            ? new ProteinNormalizationSection().Method
+            : ProteinNormalization.Method.Trim().ToLowerInvariant();
+
+    /// <summary>Whether either level is normalized by MS1 TIC, so the run needs the TIC areas.</summary>
+    public bool UsesTicNormalization() =>
+        EffectiveGlobalNormalization() == "tic" || EffectiveProteinNormalization() == "tic";
 
     // Nested schema of every config key the pipeline actually reads. Keys absent here are
     // reported by FindUnknownKeys. (null leaf = scalar key; nested dict = a subsection.)

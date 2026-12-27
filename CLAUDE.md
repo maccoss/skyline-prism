@@ -29,7 +29,7 @@ It is the single source of truth for agent guidance (it supersedes the former `A
 
 - **Transition-level input required**: PRISM expects transition-level data from Skyline (not peptide or protein summaries)
 - **Rollup defaults differ by stage**: transition→peptide defaults to **`sum`**, peptide→protein to **Tukey median polish**. Median polish is available at both levels and is the robust choice where a row can be an outlier - an interfered transition, a badly-behaved peptide - but summing transitions is what the transition→peptide stage does unless asked otherwise. Peptide normalization defaults to **`rt_lowess`**.
-- **Reference-anchored ComBat batch correction**: Uses inter-experiment reference samples for QC evaluation, with automatic fallback if correction degrades quality
+- **ComBat batch correction**: standard (grand-mean) by default. The reference-anchored variant is opt-in, needs a common reference material in every batch, and has two uses: batches that are not well balanced and blocked, and results relative to that material. `auto_revert` (off by default) backs out either one if the control CV worsens
 - **Dual-control validation**: Uses intra-experiment QC samples to validate corrections without overfitting
 - **Sample outlier detection**: Automatic detection of samples with abnormally low signal (one-sided, on LINEAR scale). Can report or exclude outliers.
 - **Two-arm pipeline**: the arms split after peptide normalization and BEFORE any batch correction, so each output is ComBat-corrected exactly once, at its own reporting level (peptide or protein)
@@ -195,7 +195,7 @@ Stage 1: Merge CSVs (streaming, memory-efficient)
     ↓
 Stage 2: Transition → Peptide rollup (sum by default)
     ↓
-Stage 2b: Peptide Global Normalization (median or VSN)
+Stage 2b: Peptide Global Normalization (rt_lowess by default)
     ↓ [Optional: RT correction - disabled by default]
     ├──────────────────────────────┐   <- the arms split HERE, before any ComBat
     ↓                              ↓
@@ -244,7 +244,8 @@ skyline-prism/
 │   │   │   ├── Rollup/              # TukeyMedianPolish, TransitionRollup, ProteinRollup,
 │   │   │   │                        #   Sum/TopN/Consensus rollups
 │   │   │   ├── BatchCorrection/     # ComBat, ComBatCore, ReferenceAnchoredComBat, StreamingComBat
-│   │   │   ├── Normalization/       # Normalizer (median/rt_lowess/quantile/vsn), OutlierDetector
+│   │   │   ├── Normalization/       # Normalizer (median/rt_lowess/quantile), TicNormalization,
+│   │   │   │                        #   OutlierDetector
 │   │   │   ├── Parsimony/           # ParsimonyEngine, FastaParser, ProteinGroup
 │   │   │   ├── Library/             # SpectralLibrary (.blib), LibraryRollup (noise-gated ratio +
 │   │   │   │                        #   median fits), FragmentNoise, LibraryAssistPrecision
@@ -296,12 +297,31 @@ The median operation automatically downweights outliers without explicit filteri
 ### RT-LOWESS Normalization (the default)
 
 Removes RT-dependent systematic variation (ion suppression, gradient drift) on top of the overall
-loading difference. Per sample: take the log-ratio of each peptide to the cohort reference profile, fit
-a LOWESS curve of those ratios against `mean_rt` on a grid, interpolate, and subtract.
+loading difference. Per sample: fit a LOWESS curve of log2 abundance against `mean_rt`, evaluated on a
+grid. The median of those curves across samples is the global curve; each peptide is shifted by the global
+curve less its sample's curve, interpolated at the peptide's RT.
 
 **Implementation**: `Core/Normalization/Normalizer.cs` → `RtLowessNormalize()`, with the smoother in
 `Core/Numerics/Lowess.cs`. Tuned by `global_normalization.rt_lowess.{frac,n_grid_points}`; set
 `global_normalization.method: median` for a plain per-sample median shift.
+
+### MS1 TIC Normalization (`tic`)
+
+Each sample is shifted by log2(its MS1 TIC area / the cohort median), from the report's `TicArea`. For
+cohorts of different matrices (total plasma vs. captured vesicles), where every peptide-derived method
+removes the difference being measured. It is Skyline's own "Total Ion Current" normalization, and the
+golden (`dotnet/tests/fixtures/tic_normalization/`) is Skyline's export.
+
+> [!CAUTION]
+> **A sample is scaled by its TIC once, however many levels say `tic`.** Median can run on the peptides
+> and again on the proteins because it is recomputed each time; the TIC area is a fixed property of the
+> run, and subtracting it twice over-corrects by the whole difference (8-fold becomes 8-fold the other
+> way). The protein step applies `TicNormalization.Remaining`: the scaling less what peptide
+> normalization, of whatever method, already did. And this is a relative scale between samples, not a
+> denominator for a fraction of signal - the rule against dividing a peak area by a summed TIC stands.
+
+**Implementation**: `Core/Normalization/TicNormalization.cs`, `Core/IO/SampleTicAreas.cs`; the warning
+when batches look like the matrices is `Core/BatchCorrection/BatchConfounding.cs`.
 
 ### ComBat Batch Correction
 
@@ -525,11 +545,11 @@ Users generate templates via:
 
 Key sections:
 - `transition_rollup`: Transition→peptide rollup (method: sum, median_polish, topn, consensus, library_assist)
-- `global_normalization`: Peptide normalization (method: rt_lowess (default), median, quantile, vsn, none)
+- `global_normalization`: Peptide normalization (method: rt_lowess (default), median, tic, quantile, none)
 - `sample_outlier_detection`: Detect low-signal samples (method: iqr or fold_median, action: report or exclude)
 - `batch_correction`: ComBat settings (enabled, peptide_level, protein_level, reference_anchored, auto_revert)
 - `protein_rollup`: Peptide→protein rollup (method: median_polish, sum, topn, maxlfq, ibaq)
-- `protein_normalization`: Protein-level normalization (method: median)
+- `protein_normalization`: Protein-level normalization (method: median (default), tic, quantile, none)
 - `parsimony`: Shared peptide handling (all_groups, unique_only, razor) + enzyme / enzyme_specificity
 - `qc_report`: QC report generation (enabled, save_plots, peak_quality)
 
@@ -1107,6 +1127,12 @@ field guide in **[uw-maccosslab/claude-plugin-skyline-external-tool](https://git
 > counts. `prism ion-accounting` measures the same quantity from the instrument files in single-digit
 > minutes per file and merges claims before counting.
 
+> [!NOTE]
+> **Skyline's `Quantitative` flag is honored at the merge, once** (`NonQuantitativeTransitions`), never
+> in an individual reader: `merged_data/` holds no switched-off transition, so nothing that reads it can
+> forget the rule. A transition switched off in ANY document is dropped from EVERY document - dropping
+> only the flagged rows would have the rollup impute it on one plate and measure it on the next.
+
 ### Inputs: multiple documents, open or closed (`PrismInput`)
 
 The tool takes a LIST of inputs — one per batch/plate — merged into a single cohort. `PrismInput.Prepare`
@@ -1173,8 +1199,9 @@ This section tracks what's currently working, what needs attention, and what's n
 
 ### [ISSUE] Known Issues / Needs Attention
 
-**Reference-anchored ComBat degrades held-out QC on a real cohort - unexplained, do not
-recommend it until this is understood.**
+**Reference-anchored ComBat degrades held-out QC on a real cohort - unexplained.** That cohort's biology
+was balanced across batches, so it was not a case the anchored form is for (batches not well balanced and
+blocked, or results relative to a common reference); how it does there has not been measured.
 
 Measured on AD-Clean-SMTG (4 batches; 62 experimental, 5 `TRPR` reference, 5 `HADT` held-out QC,
 biology balanced across batches):
@@ -1195,8 +1222,8 @@ scenarios, so if it is a defect it predates the port.
 
 To investigate: whether the degradation tracks the reference count per batch (compare against a cohort
 with >= 2 references per batch), and whether `no_reference_batch` policy or the location-only path
-behaves differently. Until then, prefer standard ComBat, and set `auto_revert: true` - it is what
-caught both reversions above.
+behaves differently. Until then, use standard ComBat for balanced batches, and set
+`auto_revert: true` with the anchored form - it is what caught both reversions above.
 
 **`auto_revert` is implemented and works** (`BatchCorrectionEvaluator`, `batch_correction.auto_revert`,
 default `false`). It reverts when the control CV worsens by >10%, and separately logs a NOTE when

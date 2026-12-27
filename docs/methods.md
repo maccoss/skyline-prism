@@ -40,6 +40,30 @@ Optional quality columns:
 | `Precursor Charge` | Precursor ion charge state |
 | `Product Charge` | Fragment ion charge state |
 | `Batch` | Batch identifier for batch correction |
+| `Quantitative` | Whether the transition is to be used (`True`/`False`, set in Skyline) |
+
+### Non-quantitative transitions
+
+Skyline leaves a transition whose `Quantitative` flag is off out of its peptide areas. PRISM leaves it
+out too, at the merge, so no later step - rollup, protein grouping, QC, ion accounting - uses it. Usually
+the user switched it off, because of interference. Skyline also switches it off itself for some
+transitions, for example fragments an EncyclopeDIA library does not list as quantitative. The run log
+says how many were left out, and warns when a tenth of the input or more is flagged.
+
+**A transition switched off in any document of a run is left out of all of them.** Leaving it out of one
+plate only would make that plate's peptides a sum of different fragments, and the rollup would fill the
+gap with a low value - a plate difference created by the flag. A transition is matched across documents
+by modified peptide, precursor charge, fragment ion and product charge. The log also counts the ones
+flagged in only some documents: if each plate's document has its own EncyclopeDIA library, these can be
+many, and one library for all plates avoids it.
+
+Switching off the light form of a transition leaves out its heavier forms too, because PRISM does not
+tell label forms apart and would otherwise report the standard in its place. Switching off the heavy
+form keeps the light.
+
+A peptide with no transition left is not quantified; the run log counts these. A report with no
+`Quantitative` column is used whole, with a `WARNING`, because nothing in it says what was switched off.
+When something is switched off, every report needs those four columns, and one without them stops the run.
 
 ### Output Parquet Schemas
 
@@ -327,7 +351,7 @@ per peptide and pool it is in `library_assist_precision.csv`.
 
 Corrects for systematic differences in sample loading.
 
-### RT-Lowess (Recommended)
+### RT-Lowess (Default)
 
 Retention time-dependent normalization using locally weighted scatterplot smoothing (LOWESS). Corrects for RT-dependent systematic effects such as ion suppression gradients.
 
@@ -358,13 +382,70 @@ $$\log_2(I_{p,s}') = \log_2(I_{p,s}) - \mathrm{median_p}(\log_2(I_{p,s})) + M_{g
 
 Where $M_{global}$ is the global median across all samples.
 
-### Variance Stabilizing Normalization (VSN)
+### MS1 TIC Normalization
 
-Applies arcsinh transformation to stabilize variance across intensity ranges:
+Scales each sample by its MS1 total ion current area, as Skyline measured it (`Total Ion Current Area`,
+or `TicArea` in a parquet export):
 
-$$I_{p,s}' = \mathrm{arcsinh}(a \cdot I_{p,s})$$
+$$\log_2(I_{p,s}') = \log_2(I_{p,s}) - \left(\log_2(\mathrm{TIC}_s) - \mathrm{median}_s(\log_2(\mathrm{TIC}_s))\right)$$
 
-Where $a$ is optimized to minimize heteroscedasticity.
+**When to use it.** Median and RT-LOWESS estimate a sample's loading from the peptides being normalized,
+which assumes that most of them do not change between samples. That holds within one matrix. It does not
+hold between total plasma and extracellular vesicles captured from the same plasma, where equalizing the
+peptides removes the difference being measured. The TIC comes from the instrument rather than from the
+peptide list. What it assumes instead is that equal MS1 signal means equal material, so it is a poor
+choice when the TIC is dominated by something that is not sample (polymer, detergent, a carrier).
+
+**It matches Skyline's "Total Ion Current" normalization**, area / (TIC / median TIC), and is tested
+against Skyline's own export to 1e-13 relative. Two differences, neither of which changes a comparison
+between samples: PRISM's median is over the whole cohort, where Skyline's is over one document (which is
+what makes matrices in separate documents comparable), and it is taken on the log2 scale, which for an
+even number of samples differs from the linear median by one constant shared by every sample.
+
+**At the protein level** (`protein_normalization.method: tic`) the proteins, rolled up from the normalized
+peptides, are put on the same MS1 TIC scale whether or not the peptides were. A sample is scaled by its
+TIC once: where a median is recomputed from the matrix it is given, the TIC area is a fixed property of the
+run, and applying it at both levels would over-correct by the whole difference. The protein step subtracts
+
+$$\Delta_s = \left(\log_2(\mathrm{TIC}_s) - \mathrm{median}_s(\log_2(\mathrm{TIC}_s))\right) - \mathrm{median}_p\left(\log_2(I_{p,s}^{rollup}) - \log_2(I_{p,s}^{normalized})\right)$$
+
+that is, the TIC scaling less what peptide normalization already did to that sample. After `tic` peptides
+that is zero; after `none` it is the whole scaling; after `median` it is exact; after `rt_lowess` or
+`quantile`, which move each peptide by its own amount, it uses the median peptide.
+`tic` peptides followed by `median` proteins is allowed but works against itself, and the run log warns.
+
+**Transitions without signal.** The factor is applied after the transition rollup, so
+`peptides_rollup.parquet` stays raw. The rollup has by then filled each transition that has no signal with a
+low value (half the 1st percentile of that peptide's positive areas, at least 1), and the fill is scaled
+with everything else. In a sample scaled up several-fold, an absent peptide can therefore look present. The
+log names samples scaled up at least 2-fold in which 5% or more of the transitions had no signal, and
+`tic_normalization.csv` gives the fraction for every sample.
+
+**With ComBat.** ComBat removes every consistent difference between batches. If each matrix is its own
+Skyline document and documents are the batches, that includes the difference between the matrices. The log
+warns when the batches look like the groups being compared (their TIC ranges do not overlap, or an
+annotation has one value in each batch), but PRISM does not change the setting, and matrices loaded to the
+same TIC with nothing annotated give no sign. Turn `batch_correction` off, or define batches that each hold
+every matrix.
+
+This is a relative scale between samples, with no units. It is not a fraction of signal assigned: see
+[Ion Accounting](#ion-accounting) for why a peak area must not be divided by a summed TIC to get one.
+
+### Variance Stabilizing Normalization (removed)
+
+Releases up to dotnet-v26.36 offered `vsn` at both levels. It computed $\mathrm{arcsinh}(I_{p,s} / \mathrm{median}_p(I_{p,s}))$,
+which is in natural-log units, and every later step read the result as log2. The abundances written were
+therefore $2^{\mathrm{arcsinh}(\cdot)}$: a ratio between strong signals came out as its power $\ln 2 \approx 0.69$ (a 2-fold
+change as 1.6-fold), one between signals below the sample median as much less, and CVs shrank with them.
+Undoing the arcsinh gives exactly median normalization, so there was nothing to keep. It also was not the
+published method (Huber et al. 2002), which fits an offset and a scale to each sample.
+
+A config naming `vsn` now stops the run. Results made with it still open, with a warning in the differential
+analysis, the Markers pane, and any QC or quant report made from now on; a report the earlier version wrote
+has no warning until it is made again (`prism qc -d <dir>`). Run that data again with another method. Opening
+such a run's `parameters.json` in the tool selects `median` in place of `vsn`, and says so. The retired Python
+releases (`v26.*`) had the same fault, and their results get no warning: they recorded their settings in
+`metadata.json`, which these views do not read.
 
 ### Quantile Normalization
 
@@ -469,7 +550,12 @@ Stage 2b/2c never holds the feature × sample matrix in memory. Normalization fa
 
 ### Reference-anchored ComBat (single-point calibration with empirical-Bayes shrinkage)
 
-Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool by ticking **"Anchor ComBat on the Standard samples"** on the Settings tab. This is PRISM's recommended correction when inter-experiment **reference samples** (identical material run in every batch) are available. It combines single-point external reference calibration (Pino et al., 2020) with ComBat's empirical-Bayes shrinkage.
+Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool by ticking **"Anchor ComBat on the Standard samples"** on the Settings tab. It is off by default, and needs inter-experiment **reference samples**: identical material run in every batch. **Use it when**
+
+- **the batches are not well balanced and blocked** - different case/control ratios per plate, say. Standard ComBat assumes every batch holds comparable samples, and removes real signal where they do not; or
+- **you want the results relative to a common reference material.**
+
+With balanced, blocked batches and no need for a common reference, standard ComBat is the default choice. The anchored form combines single-point external reference calibration (Pino et al., 2020) with ComBat's empirical-Bayes shrinkage.
 
 **Which samples are the references.** The samples whose PRISM sample type equals `batch_correction.reference_type` (default `reference`), which is what Skyline's **`Standard`** Sample Type maps to. So in practice: mark your inter-batch reference injections as `Standard` in Skyline and PRISM will anchor on them, with no metadata editing needed.
 
@@ -484,15 +570,17 @@ Enabled with `batch_correction.reference_anchored: true`, or in the Skyline tool
 
 **Standardization scale.** The standardization variance is the pooled within-batch reference-replicate variance (the technical variance), mirroring standard ComBat's use of the within-batch pooled variance. This makes $\delta$ average $\approx 1$ across batches so dividing by $\sqrt{\delta}$ harmonizes technical dispersion rather than rescaling biology.
 
-**Output.** Calibrated absolute log2 abundance on the input scale, applied to all samples (experimental, QC, and reference). The result is **not** a ratio to the reference; it is each sample's own abundance with the reference-derived technical offset (and, where estimable, dispersion) removed.
+**Output.** Calibrated absolute log2 abundance on the input scale, applied to all samples (experimental, QC, and reference). The result is **not** a ratio to the reference; it is each sample's own abundance with the reference-derived technical offset (and, where estimable, dispersion) removed. "Relative to the reference" means that the reference material sets the common level the batches are aligned to.
+
+**Check it on the QC samples.** The calibration is only as good as the reference injections. On a real 4-batch cohort with balanced batches and about one reference in each, the held-out QC CV got worse (20.3% to 25.7%, before and after ComBat alone). The before and after CVs in the QC report and the log do not show this, because their "before" is before normalization too: compare two runs, with and without anchoring (`prism compare`). `batch_correction.auto_revert: true` keeps the uncorrected data when the control CV worsens by more than 10%.
 
 **Batches with few or no references.** The fit set decides what can be estimated, and the shortfall is handled per batch rather than by failing the run:
 
 | References in the batch | What happens |
 |---|---|
 | ≥ 2 | Full location + scale correction, empirical-Bayes shrunk. |
-| exactly 1 | **Location only.** One reference is a level, not a spread, so there is nothing to estimate a scale from. |
-| 0, `no_reference_batch="fallback"` (default) | **Location only, from the batch's own average** — i.e. the grand-mean assumption, taken deliberately and only for that batch, and logged. A scale is *not* estimated here: that fit set's spread is biological, and rescaling by it would shrink real signal. |
+| exactly 1 | **Location only.** One reference is a level, not a spread, so there is nothing to estimate a scale from. The log names the batch. |
+| 0, `no_reference_batch="fallback"` (default) | **Location only, from the batch's own average**, which is put at the level the other batches' reference material is put at. The batch is not anchored, and wherever its samples differ from the reference material it is offset from the other batches by about that difference, even if the batches are balanced. Taken deliberately and only for that batch, and the log names the batch in a warning. A scale is *not* estimated here: that fit set's spread is biological, and rescaling by it would shrink real signal. |
 | 0, `no_reference_batch="skip"` | Left exactly as it came in. It also gets no vote in the hold-out screening — a batch that is not being fitted cannot veto a feature. |
 | 0, `no_reference_batch="error"` | The run stops. |
 
@@ -738,7 +826,7 @@ is computed at the **protein** level then applied to **both** the peptide and th
 
 ### Why PC1 rather than the mean of the markers
 
-Markers do not have to move as one block. On the cohort the shipped `EV markers` panel comes from, PC1
+Markers do not have to move as one block. On the cohort the shipped `EV markers (core)` panel comes from, PC1
 explains **70.4%** of marker variance and **4 of the 18** markers (`SDCBP`, `ANXA2`, `ANXA6`, `CD81`)
 load with the *opposite* sign to the other 14. A mean therefore partially cancels and blunts the
 estimate. PC1 weights each marker by its contribution and handles the sign structure, and it transfers
@@ -954,7 +1042,7 @@ Two of the three quantities you would reach for are the wrong kind of number.
 
 | Quantity | What it is | Why it fails as a denominator |
 |---|---|---|
-| `TicArea` | one value per replicate | MS1 by construction. On the committed cohort fixture, the *precursor* areas of 327 of 75,202 peptides alone come to 45.6% of it |
+| `TicArea` | one value per replicate | MS1 by construction, and used only to scale samples against each other (`tic` normalization). On the committed cohort fixture, the *precursor* areas of 327 of 75,202 peptides alone come to 45.6% of it |
 | summed per-scan TIC | a sum of **intensities** | an intensity is a rate; a peak `Area` is an intensity-time integral. Their ratio carries units of time and is not a fraction |
 | `LC Peak Transition Ion Count` | genuinely ions | correct per transition, but Skyline computes it about 29x slower per row, and per-transition counts cannot be summed (see *The union*) |
 

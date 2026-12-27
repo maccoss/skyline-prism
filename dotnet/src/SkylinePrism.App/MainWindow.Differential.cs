@@ -282,6 +282,17 @@ public partial class MainWindow
             ShowDiffOrganism();
     }
 
+    /// <summary>
+    /// Show what a reader of the loaded run has to know (<see cref="DifferentialDataset.RunWarning"/>) above
+    /// the pane's plot. Its own line, not the status line, which the next contrast overwrites. Changed only
+    /// where the plot is cleared or replaced: invalidating the pane leaves the old plot up, still in need of it.
+    /// </summary>
+    private static void ShowRunWarning(System.Windows.Controls.TextBlock box, DifferentialDataset? ds)
+    {
+        box.Text = ds?.RunWarning is { } warning ? "WARNING: " + warning : "";
+        box.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private FeatureLevel DiffSelectedLevel() =>
         (DiffLevelCombo.SelectedItem as ListBoxItem)?.Content as string == "Peptide"
             ? FeatureLevel.Peptide
@@ -1136,6 +1147,7 @@ public partial class MainWindow
         {
             InvalidateDifferential();
             ClearDiffOutput();
+            ShowRunWarning(DiffRunWarningText, null);
             ClearDiffPickers();
             // Applied now, not at the first click: until something ran it the Trend entries looked
             // available, and then grayed the moment anything was clicked.
@@ -1189,6 +1201,7 @@ public partial class MainWindow
             return; // already current for this directory + level
 
         ClearDiffOutput();
+        ShowRunWarning(DiffRunWarningText, null);
         DiffStatusText.Text = "Loading...";
         var request = ++_diffRequest;
 
@@ -1233,6 +1246,7 @@ public partial class MainWindow
             return; // a newer load superseded this one
 
         _diffDataset = ds;
+        ShowRunWarning(DiffRunWarningText, ds);
         _diffLoaded = true;
         _diffLoadedDir = dir;
         _diffLoadedLevel = level;
@@ -1634,8 +1648,7 @@ public partial class MainWindow
             if (result.KeyColumn is null || result.AddedColumns.Count == 0)
             {
                 DiffStatusText.Text =
-                    $"Additional metadata: no column matched the samples (best match rate {result.MatchRate:P0}). " +
-                    "Nothing was added.";
+                    $"Additional metadata: nothing was added, because {result.DescribeRefusal()}.";
                 return;
             }
 

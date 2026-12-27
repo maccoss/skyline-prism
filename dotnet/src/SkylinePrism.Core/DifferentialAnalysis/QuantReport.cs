@@ -379,7 +379,7 @@ public static class QuantReport
     /// machine that ran it. Uploaded or handed on, the output named a grouping column nothing in it
     /// defined.</para>
     /// <para>The JOINED result, not a copy of the file that was joined: the join matches samples by value
-    /// (tokens of the sample name, then substrings - <see cref="DifferentialDataset.AttachClinical"/>), so
+    /// (the sample name, then an ID within it - <see cref="DifferentialDataset.AttachClinical"/>), so
     /// a reader holding only the original table would have to repeat that matching to learn which row
     /// went to which sample. Here every row is already a sample, keyed the way the matrices are.</para>
     /// <para>Every column, not only those the contrast read: the metadata is the same wherever the

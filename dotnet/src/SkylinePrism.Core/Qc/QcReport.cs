@@ -76,8 +76,9 @@ public static partial class QcReport
         var typeLabels = sampleCols.Select(s => sampleTypes.GetValueOrDefault(s, "unknown")).ToList();
 
         // RT diagnostic plots are only meaningful when RT-lowess normalization actually ran (matches
-        // Python, which gates them on rt_lowess_result being present).
-        var rtLowessRan = string.Equals(runConfig.GlobalNormalization.Method, "rt_lowess", StringComparison.OrdinalIgnoreCase);
+        // Python, which gates them on rt_lowess_result being present). A recorded config already names the
+        // method that ran; the caller's, used when there is no record, may spell it any way a config can.
+        var rtLowessRan = runConfig.EffectiveGlobalNormalization() == "rt_lowess";
         var peptidePlots = RenderLevelSections("peptide", pepRaw, pepCorrected, typeLabels, refIdx, qcIdx, savePlots, plotsDir, rtLowessRan);
         var proteinPlots = RenderLevelSections("protein", protRaw, protCorrected, typeLabels, refIdx, qcIdx, savePlots, plotsDir, rtLowessRan);
 
@@ -400,6 +401,9 @@ pre { background: #f6f8fb; border: 1px solid #dfe6ef; border-radius: 6px; paddin
         }
         Row("Report generated", HtmlEncode(generatedAt));
         sb.Append("</table>");
+
+        if (config.VsnWarning() is { } vsn)
+            sb.Append($"<div class=\"warnings\"><strong>WARNING</strong><ul><li>{HtmlEncode(vsn)}</li></ul></div>");
 
         sb.Append("<h3>Processing Parameters</h3><table class=\"kv\">");
         foreach (var (stage, setting) in ParameterRows(config))

@@ -83,13 +83,17 @@ public static partial class Program
         IReadOnlyList<string>? overridden = null;
         if (provenancePath is not null)
         {
-            config = Provenance.LoadConfig(provenancePath, out var redirectedFasta);
+            config = Provenance.LoadConfig(
+                provenancePath, out var redirectedFasta, m => Notice($"NOTE: {m}"));
             // -c on top of a provenance changes the keys it names and keeps the rest of the earlier
             // run's settings. It was once dropped here without a word, re-running the old settings.
             if (configPath is not null)
                 overridden = config.ApplyOverrides(configPath, w => Notice($"WARNING: {w}"));
             else
+            {
                 config.Validate();
+                config.CanonicalizeNormalizationMethods();
+            }
             // A substituted database must never be silent: it changes protein grouping and iBAQ counts.
             // One the -c replaced was not substituted, so it is not reported as though it had been.
             foreach (var key in redirectedFasta.Except(overridden ?? Array.Empty<string>()))
@@ -191,6 +195,10 @@ public static partial class Program
         Console.WriteLine(
             $"Merged {inputs.Count} file(s) -> {result.OutputPath}{Path.DirectorySeparatorChar} "
             + $"({result.TotalRows} rows in {result.Partitions} peptide partition(s))");
+        if (result.NonQuantitative is not null)
+            Console.WriteLine("  " + result.NonQuantitative.Describe());
+        if (result.NonQuantitative?.Warning() is { } flagWarning)
+            Console.WriteLine("  " + flagWarning);
         // hive_partitioning=false matters: without it DuckDB reads the _pep_bucket=N directory names
         // back as an extra column, so the caller gets a schema PRISM itself never sees. Every read
         // inside PRISM passes it (MergedParquetReader.Scan) and so must the advice we print.
@@ -215,7 +223,8 @@ public static partial class Program
         // the sections a QC-only config omits with defaults would attribute the numbers to settings
         // that never ran.
         var config = configPath is not null
-            ? PrismConfig.LoadValidated(configPath, w => Console.Error.WriteLine($"WARNING: {w}"))
+            ? PrismConfig.LoadValidated(
+                configPath, w => Console.Error.WriteLine($"WARNING: {w}"), finishedRun: true)
             : new PrismConfig();
         if (opts.GetSingleOrNull("--no-save-plots") is not null)
             config.QcReport.SavePlots = false;
@@ -276,6 +285,8 @@ public static partial class Program
         };
 
         var dataset = DifferentialDataset.Load(dir, level);
+        if (dataset.RunWarning is { } runWarning)
+            Console.Error.WriteLine("WARNING: " + runWarning);
         // Before anything validates a column name, so --group-by, --adjust-for and the rest can name
         // a joined column, as they can in the pane once an additional metadata CSV is attached there.
         AttachAdditionalMetadataFrom(opts, dataset);
@@ -436,12 +447,9 @@ public static partial class Program
         foreach (var path in opts.GetList("--additional-metadata").Concat(deprecated))
         {
             var joined = dataset.AttachClinical(path);
-            var rate = (joined.MatchRate * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
             if (joined.KeyColumn is null || joined.AddedColumns.Count == 0)
                 throw new ArgumentException(
-                    $"--additional-metadata: no column of {Path.GetFileName(path)} matched the samples "
-                    + $"(best match {rate}); the key column needs to hold the replicate names of at least "
-                    + "half the samples, or at least half of its own rows must name a sample.");
+                    $"--additional-metadata {Path.GetFileName(path)}: {joined.DescribeRefusal()}.");
             Console.WriteLine($"Additional metadata: joined {Path.GetFileName(path)} on '{joined.KeyColumn}' "
                 + $"({joined.Describe()}), added {string.Join(", ", joined.AddedColumns)}");
         }

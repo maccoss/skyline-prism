@@ -49,10 +49,15 @@ public static class Provenance
     /// (<see cref="Library.FragmentNoiseCurve.ToProvenance"/>): its source, the pool groups and both
     /// curves. Recorded under <c>library_assist_noise</c>; omitted for every other method.
     /// </param>
+    /// <param name="ticNormalization">
+    /// The MS1 TIC areas a run with method <c>tic</c> at either level scaled by
+    /// (<see cref="Normalization.TicNormalization.ToProvenance"/>). Recorded under
+    /// <c>tic_normalization</c>; omitted for every other method.
+    /// </param>
     public static void Write(
         string path, PrismConfig config, IReadOnlyList<string> sourceFiles, Stats stats,
         string processingDateUtc, IReadOnlyList<FastaArchive.Entry>? archivedFasta = null,
-        object? libraryAssistNoise = null)
+        object? libraryAssistNoise = null, object? ticNormalization = null)
     {
         var doc = new Dictionary<string, object?>
         {
@@ -78,6 +83,8 @@ public static class Provenance
         };
         if (libraryAssistNoise is not null)
             doc["library_assist_noise"] = libraryAssistNoise;
+        if (ticNormalization is not null)
+            doc["tic_normalization"] = ticNormalization;
         File.WriteAllText(path, JsonSerializer.Serialize(doc, Options()));
     }
 
@@ -91,12 +98,14 @@ public static class Provenance
     /// <summary>
     /// As <see cref="LoadConfig(string)"/>, also reporting any FASTA that was resolved to the copy the
     /// run archived because the original path no longer exists. The caller should say so: substituting
-    /// a database silently is exactly the failure this archive exists to prevent.
+    /// a database silently is exactly the failure this archive exists to prevent. <paramref name="note"/>
+    /// is told, for the same reason, of a normalization method read as the one that ran.
     /// </summary>
-    public static PrismConfig LoadConfig(string metadataJsonPath, out IReadOnlyList<string> redirectedFasta)
+    public static PrismConfig LoadConfig(
+        string metadataJsonPath, out IReadOnlyList<string> redirectedFasta, Action<string>? note = null)
     {
         var json = File.ReadAllText(metadataJsonPath);
-        var config = ConfigFromJson(json, metadataJsonPath);
+        var config = ConfigFromJson(json, metadataJsonPath, note);
         using var doc = JsonDocument.Parse(json);
 
         redirectedFasta = Array.Empty<string>();
@@ -114,7 +123,8 @@ public static class Provenance
     }
 
     /// <summary>
-    /// The config a run recorded, exactly as it recorded it.
+    /// The config a run recorded, exactly as it recorded it, except that a normalization method is named
+    /// by what ran (<see cref="PrismConfig.ResolveRecordedNormalizationMethods"/>).
     /// </summary>
     /// <remarks>
     /// <see cref="LoadConfig(string)"/> is for RE-RUNNING that config, so it redirects a FASTA whose
@@ -124,13 +134,18 @@ public static class Provenance
     /// against the very config that produced it - and the comparison would fail exactly when the
     /// archive had done its job.
     /// </remarks>
-    public static PrismConfig ConfigFromJson(string json, string describePath)
+    public static PrismConfig ConfigFromJson(string json, string describePath, Action<string>? note = null)
     {
         using var doc = JsonDocument.Parse(json);
         if (!doc.RootElement.TryGetProperty("processing_parameters", out var pp))
             throw new InvalidOperationException(
                 $"'{describePath}' has no 'processing_parameters' (not a PRISM provenance file).");
-        return JsonSerializer.Deserialize<PrismConfig>(pp.GetRawText(), Options()) ?? new PrismConfig();
+        var config = JsonSerializer.Deserialize<PrismConfig>(pp.GetRawText(), Options()) ?? new PrismConfig();
+        config.ResolveRecordedNormalizationMethods(
+            doc.RootElement.TryGetProperty("pipeline_version", out var version)
+                && version.ValueKind == JsonValueKind.String ? version.GetString() : null,
+            doc.RootElement.TryGetProperty("tic_normalization", out _), note);
+        return config;
     }
 
     /// <summary>

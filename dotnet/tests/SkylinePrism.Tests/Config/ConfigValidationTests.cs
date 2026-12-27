@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using SkylinePrism.Core.Config;
 using Xunit;
@@ -43,6 +44,113 @@ public class ConfigValidationTests
         Assert.Contains("data.bogus_column", unknown);
         Assert.DoesNotContain("data", unknown);              // the section is recognized now
         Assert.DoesNotContain("data.abundance_column", unknown);
+    }
+
+    [Theory]
+    [InlineData("rt_lowess", "rt_lowess")]
+    [InlineData("median", "median")]
+    [InlineData("tic", "tic")]
+    [InlineData(" TIC ", "tic")]
+    [InlineData("quantile", "quantile")]
+    [InlineData("none", "none")]
+    [InlineData("", "rt_lowess")] // left blank: the documented default
+    public void GlobalNormalization_AcceptsEveryMethod(string written, string effective)
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = written;
+        c.Validate();
+        Assert.Equal(effective, c.EffectiveGlobalNormalization());
+    }
+
+    /// <summary>These used to run as median without a word.</summary>
+    [Theory]
+    [InlineData("tic_area")]
+    [InlineData("total_ion_current")]
+    [InlineData("medain")]
+    public void GlobalNormalization_RejectsAnUnknownMethod(string method)
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = method;
+        var ex = Assert.Throws<NotSupportedException>(c.Validate);
+        Assert.Contains(method, ex.Message);
+        Assert.Contains("tic", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("median", "median")]
+    [InlineData("Tic", "tic")]
+    [InlineData("quantile", "quantile")]
+    [InlineData("none", "none")]
+    [InlineData("", "median")]
+    public void ProteinNormalization_AcceptsEveryMethod(string written, string effective)
+    {
+        var c = new PrismConfig();
+        c.ProteinNormalization.Method = written;
+        c.Validate();
+        Assert.Equal(effective, c.EffectiveProteinNormalization());
+    }
+
+    /// <summary>
+    /// Refused with the reason, not as a misspelling: whoever used it has results to run again.
+    /// </summary>
+    [Theory]
+    [InlineData("vsn", "median", "global_normalization")]
+    [InlineData("median", " VSN ", "protein_normalization")]
+    public void Vsn_IsRefusedWithTheReason(string peptides, string proteins, string section)
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = peptides;
+        c.ProteinNormalization.Method = proteins;
+        var message = Assert.Throws<NotSupportedException>(c.Validate).Message;
+        Assert.Contains(section + ".method 'vsn' has been removed", message);
+        Assert.Contains("compressed fold changes", message);
+    }
+
+    /// <summary>The tool loads an earlier vsn run's other settings, with median in its place, and says so.</summary>
+    [Fact]
+    public void ReplaceRemovedMethods_PutsMedianWhereVsnWas_AndSaysSo()
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = "tic";
+        c.ProteinNormalization.Method = "vsn";
+        var said = c.ReplaceRemovedMethods();
+        Assert.Contains("protein normalization", said);
+        Assert.DoesNotContain("peptide", said);
+        Assert.Equal("tic", c.GlobalNormalization.Method);
+        Assert.Equal("median", c.ProteinNormalization.Method);
+        c.Validate();
+        Assert.Null(c.ReplaceRemovedMethods());
+
+        // Only vsn: a misspelling is still refused, not quietly turned into median.
+        c.GlobalNormalization.Method = "medain";
+        Assert.Null(c.ReplaceRemovedMethods());
+        Assert.Throws<NotSupportedException>(c.Validate);
+    }
+
+    /// <summary>vsn proteins left the peptides alone; vsn peptides carried on into the proteins.</summary>
+    [Theory]
+    [InlineData("vsn", "median", true, true)]
+    [InlineData("median", "vsn", false, true)]
+    [InlineData("median", "none", false, false)]
+    public void VsnWarning_IsForTheLevelsItReached(string peptides, string proteins, bool atPeptides, bool atProteins)
+    {
+        var c = new PrismConfig();
+        c.GlobalNormalization.Method = peptides;
+        c.ProteinNormalization.Method = proteins;
+        Assert.Equal(atPeptides, c.VsnWarning(proteins: false) is not null);
+        Assert.Equal(atProteins, c.VsnWarning() is not null);
+    }
+
+    /// <summary>rt_lowess among them: a protein has no retention time, and it ran median instead.</summary>
+    [Theory]
+    [InlineData("tic_area")]
+    [InlineData("rt_lowess")]
+    public void ProteinNormalization_RejectsAnUnknownMethod(string method)
+    {
+        var c = new PrismConfig();
+        c.ProteinNormalization.Method = method;
+        var ex = Assert.Throws<NotSupportedException>(c.Validate);
+        Assert.Contains("protein_normalization.method '" + method, ex.Message);
     }
 
     [Fact]

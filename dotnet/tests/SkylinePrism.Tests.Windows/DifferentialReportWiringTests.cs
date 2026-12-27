@@ -75,6 +75,18 @@ public class DifferentialReportWiringTests
     }
 
     /// <summary>
+    /// A run made with the removed vsn is flagged in the panes that read it, not only in the log on another tab.
+    /// </summary>
+    [Fact]
+    public void ALoadedRunsWarning_IsShownInThePanesThatReadIt()
+    {
+        var diff = Between(Source("MainWindow.Differential.cs"), "private async Task LoadDifferentialAsync(", "\n    }\n");
+        Assert.Contains("ShowRunWarning(DiffRunWarningText, ds);", diff, StringComparison.Ordinal);
+        var markers = Between(Source("MainWindow.Markers.cs"), "private async Task LoadMarkersAsync(", "\n    }\n");
+        Assert.Contains("ShowRunWarning(MarkersRunWarningText, ds);", markers, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Show Command Line carries the Differential pane's <c>prism differential</c> line, built by
     /// QuantCommand from the SAME request the Quant report button runs - one builder, so the line and
     /// the report cannot describe different analyses.

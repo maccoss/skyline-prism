@@ -53,11 +53,21 @@ such as `parsimony.fasta_path: null` for no database.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `method` | `rt_lowess`³ | `rt_lowess`, `median`, `quantile`, `vsn`, `none` |
+| `method` | `rt_lowess`³ | `rt_lowess`, `median`, `tic`, `quantile`, `none`. Any other name stops the run |
 | `rt_lowess.frac` | `0.3` | LOWESS local-regression window fraction |
 | `rt_lowess.n_grid_points` | `100` | RT grid points evaluated before interpolation |
 
 ³ The built-in default with no config block is **`rt_lowess`**, which is also what the generated templates emit.
+
+`tic` scales each sample by its MS1 total ion current area, from the report's `Total Ion Current Area`
+(`TicArea`) column, relative to the cohort median. Use it to compare different matrices, such as total
+plasma and vesicles captured from the same plasma, where the other methods remove the difference being
+measured. Set `protein_normalization.method` to `tic` as well, and see
+[methods.md](methods.md#ms1-tic-normalization) for what it assumes and how it interacts with ComBat. The
+run stops before the rollup, naming the samples, if any has no TIC area (Skyline has none for a file
+without MS1 scans) or more than one. With `sample_outlier_detection.action: exclude`, a few samples without
+one are only noted at that point, since exclusion may drop them; the run stops after the rollup if it does
+not. The factors are written to `tic_normalization.csv`.
 
 ---
 
@@ -67,7 +77,7 @@ such as `parsimony.fasta_path: null` for no database.
 |-----|---------|-------------|
 | `enabled` | `true` | Master switch (skipped automatically with < 2 batches) |
 | `method` | `combat` | Only `combat` is implemented. Other values **abort** in C#. |
-| `reference_anchored` | `false` | Estimate batch effects from reference samples across batches. **Measured worse than standard ComBat on a real 4-batch cohort with one reference per batch** (held-out QC CV 20.3% -> 25.7%). Prefer standard ComBat until that is understood, and set `auto_revert: true`, which caught and reverted it |
+| `reference_anchored` | `false` | Estimate batch effects from the reference samples instead of from all samples. **Use it when the batches are not well balanced and blocked, or when you want the results relative to a common reference material.** Needs that material in every batch. Compare the QC CV with a run without it: it **measured worse than standard ComBat on a real 4-batch cohort with one reference per batch** (held-out QC CV 20.3% -> 25.7%). `auto_revert: true` caught and reverted it |
 | `reference_type` | `reference` | Sample type used as the inter-batch reference |
 | `auto_revert` | `false` | Safety net: if ComBat worsens the control (QC, else reference) median CV by >10%, keep the uncorrected data |
 | `peptide_level` | `true` | Apply ComBat at the peptide level. Corrects the peptide output only - the protein arm branches before this, so it is never applied to proteins |
@@ -104,7 +114,7 @@ makes total signal equal by construction.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `enabled` | `false` | Off unless asked for — it changes every reported abundance |
-| `protein_list` | — | Name of the marker list: one of your saved lists, or a shipped panel (`EV markers`, `Glomerulus`). `Tubular contamination` also ships, but it is a readout for the Dynamic Range plot — normalizing to it would remove the contamination it exists to reveal |
+| `protein_list` | — | Name of the marker list: one of your saved lists, or a shipped panel (`EV markers (core)`, `Glomerulus`). `Tubular contamination` also ships, but it is a readout for the Dynamic Range plot — normalizing to it would remove the contamination it exists to reveal |
 | `protein_list_file` | — | A file of members instead (one identifier per line, or a CSV's first column). Wins over `protein_list`, and is the reproducible form — a name depends on the machine's saved lists, a path does not |
 | `method` | `pc1` | `pc1` (first principal component of the z-scored markers) or `mean` |
 
@@ -143,7 +153,12 @@ marker variance is a warning: the markers are not moving together and the score 
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `method` | `median` | `median` or `none` |
+| `method` | `median` | `median`, `tic`, `quantile` or `none`. Any other name stops the run |
+
+Applied to the proteins rolled up from the normalized peptides, whichever method those used. `tic` puts
+the proteins on the MS1 TIC scale by applying only what peptide normalization has not, so a sample is never
+scaled by its TIC twice. `median` after `tic` peptides removes from the proteins the overall difference
+between samples that `tic` keeps; it runs, with a warning in the log.
 
 ---
 

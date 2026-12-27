@@ -143,6 +143,23 @@ public class CliIntegrationTests
         finally { Cleanup(outDir); }
     }
 
+    /// <summary>The YAML that made an earlier vsn run still regenerates its report; a misspelling does not.</summary>
+    [Fact]
+    public void Qc_AcceptsTheConfigOfAnEarlierVsnRun()
+    {
+        var outDir = TempDir();
+        try
+        {
+            Assert.Equal(0, Run(outDir));
+            var yaml = Path.Combine(outDir, "old.yaml");
+            File.WriteAllText(yaml, "global_normalization:\n  method: vsn\n");
+            Assert.Equal(0, Invoke("qc", "-d", outDir, "-c", yaml).Code);
+            File.WriteAllText(yaml, "global_normalization:\n  method: vns\n");
+            Assert.NotEqual(0, Invoke("qc", "-d", outDir, "-c", yaml).Code);
+        }
+        finally { Cleanup(outDir); }
+    }
+
     /// <summary>
     /// <c>prism publish --dry-run</c> says what it would do - and needs no network or sign-in to do it -
     /// and the real QC report a run writes is one Panorama would accept, both as a wiki body and,
@@ -912,7 +929,7 @@ public class CliIntegrationTests
                 "-g", "Diagnosis", "-a", "Control", "-b", "AD");
 
             Assert.NotEqual(0, code);
-            Assert.Contains("--additional-metadata: no column of unrelated.csv matched the samples", output,
+            Assert.Contains("--additional-metadata unrelated.csv: no column identifies the samples", output,
                 StringComparison.Ordinal);
             Assert.False(File.Exists(Path.Combine(outDir, "differential.csv")));
         }
@@ -1255,6 +1272,33 @@ public class CliIntegrationTests
             Assert.Contains("WARNING:", changedOutput, StringComparison.Ordinal);
             Assert.Contains("already holds results", changedOutput, StringComparison.Ordinal);
             Assert.Contains("corrected_peptides.parquet", changedOutput, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Cleanup(outDir);
+        }
+    }
+
+    /// <summary>
+    /// How a normalization method is spelled is not a setting. The run records the name of the method
+    /// that ran, so the config has to be compared by that name too, or every re-run warns that results
+    /// it goes on to reuse will be replaced.
+    /// </summary>
+    [Fact]
+    public void Run_RepeatedWithAMethodSpelledDifferently_IsSilent()
+    {
+        var outDir = TempDir();
+        try
+        {
+            var spelled = Path.Combine(outDir, "spelled.yaml");
+            File.WriteAllText(spelled, File.ReadAllText(Config)
+                .Replace("method: \"median\"", "method: \" Median \"", StringComparison.Ordinal));
+            for (var run = 0; run < 2; run++)
+            {
+                var (code, output) = Invoke("run", "-i", Input1, Input2, "-o", outDir, "-c", spelled);
+                Assert.Equal(0, code);
+                Assert.DoesNotContain("already holds results", output, StringComparison.Ordinal);
+            }
         }
         finally
         {

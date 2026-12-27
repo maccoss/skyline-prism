@@ -41,7 +41,7 @@ public class NormalizeCorrectParityTests
     /// </summary>
     public static IEnumerable<object[]> Cases()
     {
-        foreach (var norm in new[] { "median", "quantile", "vsn", "none", "rt_lowess" })
+        foreach (var norm in new[] { "median", "quantile", "none", "rt_lowess", "tic" })
         foreach (var dropRows in new[] { false, true })
         {
             yield return new object[] { norm, false, false, false, dropRows };
@@ -112,8 +112,8 @@ public class NormalizeCorrectParityTests
     [InlineData("median", true, true, false)]
     [InlineData("median", false, true, false)]
     [InlineData("rt_lowess", true, true, false)]
-    [InlineData("vsn", true, true, false)]
     [InlineData("none", true, true, false)]
+    [InlineData("tic", true, true, false)]
     // Reference-anchored carries per-feature state across row-group boundaries too, and its fit sets
     // are a subset of each batch - so a boundary bug there would not show in the standard cases.
     [InlineData("median", true, false, true)]
@@ -170,6 +170,7 @@ public class NormalizeCorrectParityTests
     [InlineData("median", true)]
     [InlineData("quantile", false)]
     [InlineData("rt_lowess", false)]
+    [InlineData("tic", false)]
     public void MissingValues_DispatchedPathMatchesInMemory(string norm, bool combat)
     {
         var root = NewTempDir();
@@ -397,6 +398,7 @@ public class NormalizeCorrectParityTests
             BatchLabels = cohort.BatchLabels,
             CombatEnabled = combat,
             NormMethod = norm,
+            TicOffsets = norm == "tic" ? SyntheticCohort.TicOffsets(cohort.Samples.Length) : null,
             InternalLog2Path = Path.Combine(outDir, InternalFile),
             CorrectedLinearPath = Path.Combine(outDir, "corrected." + correctedExt),
             Report = report.Add,

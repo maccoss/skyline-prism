@@ -35,8 +35,15 @@ internal sealed record NormalizeCorrectRequest
 
     public required bool CombatEnabled { get; init; }
 
-    /// <summary>median | quantile | vsn | rt_lowess | none.</summary>
+    /// <summary>median | quantile | rt_lowess | tic | none.</summary>
     public required string NormMethod { get; init; }
+
+    /// <summary>
+    /// tic only: the LOG2 offset to subtract per sample, aligned to <see cref="Samples"/> -
+    /// <see cref="TicNormalization.Log2Offsets"/> for peptides, <see cref="TicNormalization.Remaining"/>
+    /// for proteins. Required then, because it cannot be computed from the matrix.
+    /// </summary>
+    public IReadOnlyList<double>? TicOffsets { get; init; }
 
     /// <summary>LOG2 intermediate to write (peptide stage), or null to write only the corrected output.</summary>
     public string? InternalLog2Path { get; init; }
@@ -219,8 +226,9 @@ internal static class NormalizeCorrectStage
             : r.NormMethod switch
             {
                 "quantile" => Normalizer.QuantileNormalize(matrix),
-                "vsn" => Normalizer.VsnNormalize(matrix),
                 "none" => matrix,
+                TicNormalization.Method => Normalizer.TicNormalize(
+                    matrix, r.TicOffsets ?? throw new ArgumentException("tic normalization needs TicOffsets.")),
                 _ => Normalizer.MedianNormalize(matrix),
             };
         if (!ReferenceEquals(normalized, matrix))

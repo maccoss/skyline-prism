@@ -13,7 +13,7 @@ namespace SkylinePrism.Tests.DifferentialAnalysis;
 /// </summary>
 public class DifferentialDatasetTests
 {
-    private static string MiniOutput => Fixtures.Path2("mini", "e2e-sum", "output");
+    internal static string MiniOutput => Fixtures.Path2("mini", "e2e-sum", "output");
 
     private static void AssertRel(double expected, double actual, double rtol)
     {
@@ -249,102 +249,6 @@ public class DifferentialDatasetTests
         {
             File.Delete(path);
         }
-    }
-
-    /// <summary>
-    /// The same failure on replicate names shaped like the ones it was found on (the project name is
-    /// replaced): every name shares "2026" and "STUDYX", which every listed key also contains. Only
-    /// the listed samples may match.
-    /// </summary>
-    [Fact]
-    public void InferClinicalKey_SharedNameTokens_DoNotMatchUnlistedSamples()
-    {
-        var samples = new[]
-        {
-            "2026-07-StudyX-PAC-A1-HC_POOL-G_A5-059",
-            "2026-07-StudyX-PAC-A2-ALS-G_A1-055",
-            "2026-07-StudyX-PAC-A3-ALS-B_A5-005",
-            "2026-07-StudyX-PAC-A5-PD-B_C2-017",
-            "2026-07-StudyX-PAC-A6-HC-G_B3-031",
-            "2026-07-StudyX-PAC-A7-Blank-G_H12-090",
-        };
-        var header = new[] { "Replicate", "condition" };
-        var rows = new[]
-        {
-            new[] { samples[1], "ALS" },
-            new[] { samples[2], "ALS" },
-            new[] { samples[4], "HC" },
-        };
-
-        var match = DifferentialDataset.InferClinicalKey(header, rows, samples);
-
-        Assert.Equal(0, match.KeyIndex);
-        Assert.Equal(new[] { (1, 0), (2, 1), (4, 2) },
-            match.Map.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)));
-        Assert.Equal(3 / 6.0, match.Rate, 12);
-        Assert.Equal(1.0, match.RowCoverage, 12);
-    }
-
-    /// <summary>
-    /// Row coverage counts ROWS. A diagnosis column whose two levels appear as tokens in the names
-    /// matches 3 of 8 samples through just two rows; over distinct values that is "2 of 2" and would
-    /// have passed the row-coverage gate, giving every ALS sample the first ALS row's age.
-    /// </summary>
-    [Fact]
-    public void InferClinicalKey_LowCardinalityColumn_DoesNotPassOnRowCoverage()
-    {
-        var samples = new[]
-        {
-            "2026-07-StudyX-PAC-A2-ALS-G_A1-055",
-            "2026-07-StudyX-PAC-A3-ALS-B_A5-005",
-            "2026-07-StudyX-PAC-A6-HC-G_B3-031",
-            "2026-07-StudyX-PAC-A1-POOL-G_A5-059",
-            "2026-07-StudyX-PAC-A5-PD-B_C2-017",
-            "2026-07-StudyX-PAC-A7-Blank-G_H12-090",
-            "2026-07-StudyX-PAC-A8-POOL-G_H1-091",
-            "2026-07-StudyX-PAC-A9-Blank-G_H2-092",
-        };
-        // The subject ids appear nowhere in the replicate names, so only "condition" matches.
-        var header = new[] { "SubjectID", "condition", "Age" };
-        var rows = new[]
-        {
-            new[] { "P001", "ALS", "61" }, new[] { "P002", "ALS", "62" }, new[] { "P003", "HC", "63" },
-            new[] { "P004", "ALS", "64" }, new[] { "P005", "HC", "65" }, new[] { "P006", "ALS", "66" },
-        };
-
-        var match = DifferentialDataset.InferClinicalKey(header, rows, samples);
-
-        Assert.Equal(1, match.KeyIndex);
-        Assert.Equal(6, match.RowCount);
-        Assert.Equal(2 / 6.0, match.RowCoverage, 12);
-        Assert.True(match.Rate < 0.5 && match.RowCoverage < 0.5, "neither gate may pass a diagnosis column");
-    }
-
-    /// <summary>
-    /// The substring fallback still does its job when it singles out one row - a key written inside
-    /// the replicate name, or a name token found inside a longer key - and refuses when it does not.
-    /// </summary>
-    [Fact]
-    public void InferClinicalKey_SubstringFallback_AcceptsOnlyAUniqueRow()
-    {
-        var header = new[] { "Subject" };
-        var rows = new[]
-        {
-            new[] { "S0101" },
-            new[] { "S0102-CSF" },
-            new[] { "S0103-CSF" },
-        };
-        var samples = new[]
-        {
-            "Plate1_S0101_rep1", // value inside the name
-            "Plate1_S0102_rep1", // token inside one value
-            "Plate1_S010_rep1",  // token "S010" is inside all three values: ambiguous
-        };
-
-        var match = DifferentialDataset.InferClinicalKey(header, rows, samples);
-
-        Assert.Equal(new[] { (0, 0), (1, 1) },
-            match.Map.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)));
     }
 
     [Fact]

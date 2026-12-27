@@ -11,6 +11,25 @@ namespace SkylinePrism.Core.Normalization;
 public static class Normalizer
 {
     /// <summary>
+    /// MS1 TIC normalization: subtract each sample's <see cref="TicNormalization.Log2Offsets"/> from its
+    /// column. Operates on LOG2; the offsets come from the instrument's TIC, not from this matrix.
+    /// </summary>
+    public static double[,] TicNormalize(double[,] log2Matrix, IReadOnlyList<double> log2Offsets)
+    {
+        var nRows = log2Matrix.GetLength(0);
+        var nCols = log2Matrix.GetLength(1);
+        if (log2Offsets.Count != nCols)
+            throw new ArgumentException(
+                $"{log2Offsets.Count} TIC offsets for {nCols} samples.", nameof(log2Offsets));
+
+        var result = new double[nRows, nCols];
+        for (var j = 0; j < nCols; j++)
+            for (var i = 0; i < nRows; i++)
+                result[i, j] = log2Matrix[i, j] - log2Offsets[j]; // NaN - x = NaN
+        return result;
+    }
+
+    /// <summary>
     /// Median normalization (cli.py ~1908): for each sample column subtract
     /// (median(col) - median(all sample medians)). Equalizes every sample's median to the
     /// global median. Operates on LOG2. pandas median skips NaN.
@@ -225,37 +244,6 @@ public static class Normalizer
                 result[i, j] = double.IsNaN(log2Matrix[i, j]) || maxRank == 0
                     ? double.NaN
                     : Stats.Interp(ranks[i, j], xp, fp);
-        }
-        return result;
-    }
-
-    /// <summary>
-    /// VSN (variance-stabilizing normalization) via arcsinh (cli.py Stage 2b): per sample,
-    /// arcsinh(linear / median(linear)). Input LOG2 -> linear internally; OUTPUT IS ON THE
-    /// ARCSINH SCALE, not log2 (negative values are expected). Parameter optimization is off by
-    /// default in the pipeline and is not ported.
-    /// </summary>
-    public static double[,] VsnNormalize(double[,] log2Matrix)
-    {
-        var nRows = log2Matrix.GetLength(0);
-        var nCols = log2Matrix.GetLength(1);
-        var result = new double[nRows, nCols];
-        for (var j = 0; j < nCols; j++)
-        {
-            var pos = new List<double>(nRows);
-            for (var i = 0; i < nRows; i++)
-            {
-                var v = log2Matrix[i, j];
-                if (!double.IsNaN(v))
-                    pos.Add(Math.Pow(2, v)); // 2^x is always > 0
-            }
-            var median = pos.Count > 0 ? Stats.NanMedian(pos.ToArray()) : 0.0;
-            var a = median > 0 ? 1.0 / median : 1.0;
-            for (var i = 0; i < nRows; i++)
-            {
-                var v = log2Matrix[i, j];
-                result[i, j] = double.IsNaN(v) ? double.NaN : Math.Asinh(a * Math.Pow(2, v));
-            }
         }
         return result;
     }
