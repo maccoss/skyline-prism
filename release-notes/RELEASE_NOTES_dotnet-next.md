@@ -46,4 +46,6 @@ as the GitHub Release description and fails if it is missing.
   rt_lowess`, which was never available for proteins (a protein has no retention time).
 - Those two names are now read ignoring case and surrounding spaces, and an empty one means the default
   (`rt_lowess` for peptides, `median` for proteins). Before, `RT_LOWESS`, `None` or an empty peptide method
-  silently ran `median`, so a config written that way gives different abundances now.
+  silently ran `median`, so a config written that way gives different abundances now. An earlier run's
+  `parameters.json` is still read as the method that ran: its QC report says `median`, and
+  `--from-provenance` runs `median` again.

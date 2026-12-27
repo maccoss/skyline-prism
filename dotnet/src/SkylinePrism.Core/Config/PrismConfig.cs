@@ -93,6 +93,7 @@ public sealed class PrismConfig
         var config = Parse(yaml);
         WarnUnknownKeys(yaml, warn);
         config.Validate();
+        config.CanonicalizeNormalizationMethods();
         return config;
     }
 
@@ -109,6 +110,7 @@ public sealed class PrismConfig
         var applied = Overlay(yaml);
         WarnUnknownKeys(yaml, warn);
         Validate();
+        CanonicalizeNormalizationMethods();
         return applied;
     }
 
@@ -264,18 +266,44 @@ public sealed class PrismConfig
 
     /// <summary>
     /// Replace the two normalization method names by the ones that run (<c>"" -> rt_lowess</c>,
-    /// <c>" TIC " -> tic</c>). The pipeline does this first, so parameters.json and the stage-cache
-    /// fingerprints hold the method that made the numbers.
+    /// <c>" TIC " -> tic</c>). Done when a config file is read, so that comparing it with an earlier run
+    /// compares methods and not spellings, and again by the pipeline, whose caller may have built the
+    /// config itself: parameters.json and the stage-cache fingerprints hold the method that made the numbers.
     /// </summary>
     /// <remarks>
-    /// Anything reading a finished run takes the recorded name as it stands, and must not interpret it:
-    /// releases up to dotnet-v26.36.0 ran median for a blank or differently cased name, so reading their
-    /// blank as rt_lowess would report a normalization that never happened.
+    /// Not for a config a finished run recorded: see <see cref="ResolveRecordedNormalizationMethods"/>.
     /// </remarks>
     public void CanonicalizeNormalizationMethods()
     {
         GlobalNormalization.Method = EffectiveGlobalNormalization();
         ProteinNormalization.Method = EffectiveProteinNormalization();
+    }
+
+    /// <summary>
+    /// Replace the two method names a finished run RECORDED by the ones that ran. Releases up to
+    /// dotnet-v26.36.0 matched a name exactly and ran median for anything else, a blank or
+    /// <c>RT_LOWESS</c> included, so reading their record by today's rules would report, and re-run, a
+    /// normalization that never happened. Later releases record a canonical name, which this keeps.
+    /// </summary>
+    /// <param name="ticRecorded">
+    /// Whether the run recorded its TIC areas, as every run that normalized by TIC does. Without them a
+    /// recorded <c>tic</c> is from a release that did not have the method, and ran median.
+    /// </param>
+    internal void ResolveRecordedNormalizationMethods(bool ticRecorded)
+    {
+        GlobalNormalization.Method = GlobalNormalization.Method switch
+        {
+            "rt_lowess" or "quantile" or "vsn" or "none" => GlobalNormalization.Method,
+            "tic" when ticRecorded => "tic",
+            _ => "median",
+        };
+        // No rt_lowess: proteins have no retention time, so it ran median for them.
+        ProteinNormalization.Method = ProteinNormalization.Method switch
+        {
+            "quantile" or "vsn" or "none" => ProteinNormalization.Method,
+            "tic" when ticRecorded => "tic",
+            _ => "median",
+        };
     }
 
     /// <summary>

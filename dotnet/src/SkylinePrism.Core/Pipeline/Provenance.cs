@@ -121,7 +121,8 @@ public static class Provenance
     }
 
     /// <summary>
-    /// The config a run recorded, exactly as it recorded it.
+    /// The config a run recorded, exactly as it recorded it, except that a normalization method is named
+    /// by what ran (<see cref="PrismConfig.ResolveRecordedNormalizationMethods"/>).
     /// </summary>
     /// <remarks>
     /// <see cref="LoadConfig(string)"/> is for RE-RUNNING that config, so it redirects a FASTA whose
@@ -137,7 +138,9 @@ public static class Provenance
         if (!doc.RootElement.TryGetProperty("processing_parameters", out var pp))
             throw new InvalidOperationException(
                 $"'{describePath}' has no 'processing_parameters' (not a PRISM provenance file).");
-        return JsonSerializer.Deserialize<PrismConfig>(pp.GetRawText(), Options()) ?? new PrismConfig();
+        var config = JsonSerializer.Deserialize<PrismConfig>(pp.GetRawText(), Options()) ?? new PrismConfig();
+        config.ResolveRecordedNormalizationMethods(doc.RootElement.TryGetProperty("tic_normalization", out _));
+        return config;
     }
 
     /// <summary>

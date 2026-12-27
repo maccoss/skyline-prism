@@ -53,4 +53,39 @@ public class ProvenanceTests
                 File.Delete(path);
         }
     }
+
+    /// <summary>
+    /// Releases up to dotnet-v26.36.0 matched a normalization name exactly and ran median for anything
+    /// else, so that is what their record means - to the QC report, and to a re-run of it. A record
+    /// that says <c>tic</c> also has the TIC areas in it if tic is what ran.
+    /// </summary>
+    [Theory]
+    [InlineData("rt_lowess", "median", false, "rt_lowess", "median")]
+    [InlineData("none", "vsn", false, "none", "vsn")]
+    [InlineData("tic", "tic", true, "tic", "tic")]
+    [InlineData("", "", false, "median", "median")]
+    [InlineData("RT_LOWESS", "Quantile", false, "median", "median")]
+    [InlineData("None", " none", false, "median", "median")]
+    [InlineData("tmm", "rt_lowess", false, "median", "median")]
+    [InlineData("tic", "tic", false, "median", "median")]
+    public void RecordedNormalization_IsReadAsTheMethodThatRan(
+        string peptides, string proteins, bool ticAreas, string ranOnPeptides, string ranOnProteins)
+    {
+        var config = new PrismConfig();
+        config.GlobalNormalization.Method = peptides;
+        config.ProteinNormalization.Method = proteins;
+        var path = Path.Combine(Path.GetTempPath(), "prism_prov_" + System.Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            Provenance.Write(path, config, new[] { "a.csv" }, new Provenance.Stats(4, 100, 20, 18),
+                "2026-01-01T00:00:00.0000000Z", ticNormalization: ticAreas ? new { cohort_median = 1.0 } : null);
+            var loaded = Provenance.LoadConfig(path);
+            Assert.Equal(ranOnPeptides, loaded.GlobalNormalization.Method);
+            Assert.Equal(ranOnProteins, loaded.ProteinNormalization.Method);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

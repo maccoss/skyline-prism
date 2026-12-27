@@ -567,6 +567,9 @@ parameters:
 prism run -i new_data.csv -o new_output/ --from-provenance old_output/parameters.json
 ```
 
+Releases up to dotnet-v26.36.0 ran `median` for a normalization method they did not recognize, including a
+blank one or `RT_LOWESS`. Their `parameters.json` is read that way, so a re-run uses `median` again.
+
 To change a few settings and keep the rest, add a YAML holding only those keys. Each key it sets
 replaces the earlier run's value, every other key is kept, and the run log names what was overridden:
 

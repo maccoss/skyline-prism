@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text.Json.Nodes;
 using SkylinePrism.Core.Config;
 using SkylinePrism.Core.Pipeline;
 using SkylinePrism.Core.Qc;
@@ -73,6 +74,57 @@ public class QcReportProvenanceTests : IDisposable
             // No run facts are invented for a directory that records none.
             Assert.DoesNotContain("Processing date", html);
             Assert.DoesNotContain("Computer", html);
+        }
+        finally
+        {
+            File.WriteAllText(ProvenancePath, saved);
+        }
+    }
+
+    /// <summary>
+    /// Releases up to dotnet-v26.36.0 ran median for a name they did not match exactly. The report of
+    /// such a run has to say median, in the table and in the YAML it offers for re-running.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("None")]
+    [InlineData("RT_LOWESS")]
+    public void AnEarlierRunsUnmatchedMethod_IsReportedAsTheMedianThatRan(string recorded)
+    {
+        var saved = File.ReadAllText(ProvenancePath);
+        var doc = JsonNode.Parse(saved)!;
+        var section = doc["processing_parameters"]!["global_normalization"]!;
+        section["method"] = recorded;
+        section["rt_lowess"]!["frac"] = 0.2;
+        File.WriteAllText(ProvenancePath, doc.ToJsonString());
+        try
+        {
+            var html = Generate(new PrismConfig());
+
+            Assert.Contains("global_normalization:\n  method: median\n", html.ReplaceLineEndings("\n"));
+            Assert.DoesNotContain("rt_lowess.frac", html);
+            Assert.DoesNotContain("RT-Lowess Curves", html);
+        }
+        finally
+        {
+            File.WriteAllText(ProvenancePath, saved);
+        }
+    }
+
+    /// <summary>
+    /// With no record of the run, the caller's config describes it, and that is a config as someone
+    /// wrote it: read ignoring case, like everywhere else.
+    /// </summary>
+    [Fact]
+    public void WithoutProvenance_TheCallersMethodIsReadIgnoringCase()
+    {
+        var saved = File.ReadAllText(ProvenancePath);
+        File.Delete(ProvenancePath);
+        try
+        {
+            var config = new PrismConfig();
+            config.GlobalNormalization.Method = "RT_LOWESS";
+            Assert.Contains("RT-Lowess Curves", Generate(config));
         }
         finally
         {
