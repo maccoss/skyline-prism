@@ -628,7 +628,7 @@ reported, because a wrong match would silently give a sample another subject's d
 - the name holds the IDs of two different rows, or a name or ID that several differing rows share;
 - a control (reference, QC or blank) and a study sample share an ID, as they do a plate or a well. No ID
   in that column is then used, only whole names;
-- the ID is a bare number of up to four digits, and the names have such numbers in more than one place
+- the ID is a bare number of up to four digits, or a date such as `20261201`, and the names have such numbers in more than one place
   or on controls too, as with `Plasma_1` and `Pool_3`;
 - the ID is a bare word, such as `ALS` or `Pool`, that more than one sample has.
 

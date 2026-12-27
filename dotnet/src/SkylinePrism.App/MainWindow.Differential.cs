@@ -1296,7 +1296,12 @@ public partial class MainWindow
         // The same contrast at the new level is what switching level asked for, so it runs at once
         // rather than leaving the restored pickers over an empty plot.
         if (restored)
+        {
             await RunCurrentViewAsync();
+            // The run writes its own status, and how the join went still has to be read.
+            if (joinStatus.Length > 0 && ReferenceEquals(_diffDataset, ds))
+                DiffStatusText.Text += joinStatus;
+        }
     }
 
     /// <summary>

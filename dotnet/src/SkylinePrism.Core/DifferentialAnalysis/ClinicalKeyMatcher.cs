@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -143,10 +144,12 @@ internal static class ClinicalKeyMatcher
     private static bool HasDigit(string s) => s.Any(char.IsDigit);
 
     /// <summary>
-    /// A number and nothing else, which counts and dates are too. Not 101-001 or a barcode of five digits
-    /// or more: those are written as IDs.
+    /// A number that may well be a count or a date: up to four digits, or a run date such as 20261201 or
+    /// 261201. Not 101-001 or a longer barcode: those are written as IDs.
     /// </summary>
-    private static bool IsBareNumber(string s) => s.Length < 5 && s.All(char.IsDigit);
+    private static bool IsBareNumber(string s) => s.All(char.IsDigit)
+        && (s.Length < 5 || DateTime.TryParseExact(s, new[] { "yyyyMMdd", "yyMMdd" },
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out _));
 
     /// <summary>Match every sample to a row by the values of one column.</summary>
     private static (Dictionary<int, Hit> Hits, List<int> Ambiguous) MatchColumn(
@@ -159,13 +162,15 @@ internal static class ClinicalKeyMatcher
         // The whole name. A name used on several plates is several samples of one row.
         var found = new List<(int Sample, IdInName Id)>();
         for (var i = 0; i < samples.Length; i++)
-            if (!rowOfName.TryGetValue(samples[i].SampleId, out var row)
-                && !rowOfName.TryGetValue(samples[i].Text, out row))
+        {
+            var bySampleId = rowOfName.TryGetValue(samples[i].SampleId, out var row);
+            if (!bySampleId && !rowOfName.TryGetValue(samples[i].Text, out row))
                 found.AddRange(IdsWithin(samples[i], rowOfId).Select(id => (i, id)));
             else if (row is { } r)
-                hits[i] = new Hit(r, !IsBareNumber(samples[i].Text), WholeName: true);
+                hits[i] = new Hit(r, bySampleId || !IsBareNumber(samples[i].Text), WholeName: true);
             else
                 ambiguous.Add(i);
+        }
 
         // An ID that every sample has is the project or the year.
         var samplesWith = found.GroupBy(f => f.Id.Id, StringComparer.Ordinal)
@@ -179,7 +184,7 @@ internal static class ClinicalKeyMatcher
         var numbersAreIds = found.Where(f => IsBareNumber(f.Id.Id))
             .Select(f => WithoutDigits(f.Id.Before)).Distinct(StringComparer.Ordinal).Count() <= 1;
 
-        var byId = new List<(int Sample, int Row, bool Specific)>();
+        var byId = new List<(int Sample, int Row, bool Specific, bool Number)>();
         foreach (var ids in found.GroupBy(f => f.Sample))
         {
             var id = ids.First().Id;
@@ -187,7 +192,7 @@ internal static class ClinicalKeyMatcher
             // A bare word is an ID only if one sample has it; "ALS", "Pool" and the like are in many.
             var isId = specific || (HasDigit(id.Id) ? numbersAreIds : samplesWith[id.Id] == 1);
             if (isId && id.Row is { } row && ids.All(f => f.Id.Row == row))
-                byId.Add((ids.Key, row, specific));
+                byId.Add((ids.Key, row, specific, IsBareNumber(id.Id)));
             else
                 ambiguous.Add(ids.Key);
         }
@@ -199,9 +204,9 @@ internal static class ClinicalKeyMatcher
             isControl is not null && matched.Select(i => isControl[i]).Distinct().Count() > 1;
         var byName = hits.ToLookup(h => h.Value.Row, h => h.Key);
         var notSubjects = byId.GroupBy(m => m.Row).Any(g => Mixed(g.Select(m => m.Sample).Concat(byName[g.Key])));
-        var notNumbers = Mixed(byId.Where(m => !m.Specific).Select(m => m.Sample));
+        var notNumbers = Mixed(byId.Where(m => m.Number).Select(m => m.Sample));
         foreach (var m in byId)
-            if (notSubjects || (notNumbers && !m.Specific))
+            if (notSubjects || (notNumbers && m.Number))
                 ambiguous.Add(m.Sample);
             else
                 hits[m.Sample] = new Hit(m.Row, m.Specific, WholeName: false);

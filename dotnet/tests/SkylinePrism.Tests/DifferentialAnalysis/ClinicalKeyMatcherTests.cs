@@ -201,6 +201,43 @@ public class ClinicalKeyMatcherTests
         Assert.Empty(match.Map);
     }
 
+    /// <summary>A control matched by a word is not a numbered control.</summary>
+    [Fact]
+    public void ANamedPool_DoesNotSpoilNumberedSubjects()
+    {
+        var samples = Range(1, 20).Select(i => $"Plasma_{i}").Append("Pool_A").ToArray();
+        var (match, keyOf) = Join(new[] { "Subject", "dx" },
+            Range(1, 20).Select(i => new[] { $"{i}", "ALS" }).Append(new[] { "Pool", "none" }), samples,
+            s => s.StartsWith("Pool", StringComparison.Ordinal));
+
+        Assert.Equal(21, match.Map.Count);
+        Assert.Equal(("7", "Pool"), (keyOf["Plasma_7"], keyOf["Pool_A"]));
+    }
+
+    /// <summary>Two subjects a day and one of them listed: the day must not carry the diagnosis over.</summary>
+    [Fact]
+    public void ARunDate_DoesNotBeatTheSubject()
+    {
+        var samples = Range(1, 20).Select(i => $"202612{(i + 1) / 2:00}_Plasma_{i}").ToArray();
+        var (match, _) = Join(new[] { "RunDate", "Subject", "dx" },
+            Range(1, 10).Select(d => new[] { $"202612{d:00}", $"{2 * d}", "ALS" }), samples);
+
+        Assert.Equal(1, match.KeyIndex);
+        Assert.Equal(Range(1, 10).Select(d => 2 * d - 1), match.Map.Keys.OrderBy(i => i));
+    }
+
+    [Fact]
+    public void ASampleId_IsSpecific_WhateverTheReplicateIsCalled()
+    {
+        var names = Range(1, 30).Select(i => $"{i}").ToArray();
+        var ids = names.Select(n => $"{n}__@__P1").ToArray();
+        var match = ClinicalKeyMatcher.Infer(new[] { "sample_id", "dx" },
+            ids.Take(5).Select(id => new[] { id, "ALS" }).ToArray(), names, ids);
+
+        Assert.True(match.Accepted);
+        Assert.Equal((5, 1.0), (match.Map.Count, match.RowCoverage));
+    }
+
     /// <summary>A QC injection named after a listed replicate is not that replicate.</summary>
     [Fact]
     public void AControlNamedAfterAListedSample_IsLeftOut()
