@@ -14,8 +14,8 @@
     <column name="ProductCharge" />
     <column name="ProductMz" />
     <!--
-      The user's own switch for a bad transition. The merge leaves out every transition it is off for
-      (NonQuantitativeTransitions), as Skyline does in its own peptide areas. It is a property of the
+      Off for a transition the user switched off, and for some Skyline switches off itself. The merge
+      leaves them out (NonQuantitativeTransitions), as Skyline does in its own peptide areas. It is a property of the
       transition, not of its results, so it costs the export nothing to compute.
     -->
     <column name="Quantitative" />

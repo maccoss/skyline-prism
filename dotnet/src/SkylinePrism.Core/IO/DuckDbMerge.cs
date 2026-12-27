@@ -286,12 +286,12 @@ public static class DuckDbMerge
 
             var flagged = anyFlag
                 ? FindNonQuantitative(conn, cancellationToken, reportPaths, fileHeaders, columnOverrides)
-                : 0;
+                : default;
 
             // Build the per-file SELECTs and UNION ALL.
             var unionQuery = string.Join(" UNION ALL ", reportPaths.Select((path, i) => BuildFileSelect(
                 path, batchNames[i], fileHeaders[i], replicateColumn,
-                withFlag: anyFlag, dropFlagged: flagged > 0, columnOverrides)));
+                withFlag: anyFlag, dropFlagged: flagged.Transitions > 0, columnOverrides)));
 
             // Hash on the peptide column so all of a peptide's rows share a bucket - that is what lets
             // the rollup process one partition at a time. COALESCE because a NULL peptide would
@@ -313,7 +313,7 @@ public static class DuckDbMerge
                     PARTITION_BY ({MergedDataset.BucketColumn})
                 )");
 
-            if (flagged > 0 && !MergedDataset.Exists(staging))
+            if (flagged.Transitions > 0 && !MergedDataset.Exists(staging))
                 throw new InvalidOperationException(
                     "Every transition in the input is marked non-quantitative in Skyline, so there is "
                     + "nothing to quantify. Check the Quantitative column in Skyline's Document Grid.");
@@ -327,10 +327,18 @@ public static class DuckDbMerge
             totalRows = Convert.ToInt64(cmd.ExecuteScalar());
 
             if (anyFlag)
-                nonQuantitative = new NonQuantitativeSummary(flagged, flagged == 0 ? 0 : Count(conn,
-                    $"SELECT COUNT(DISTINCT pep) FROM {NonQuantitativeTransitions.Table} WHERE pep NOT IN ("
-                    + $"SELECT COALESCE(CAST(\"{SkylineColumns.Detect(firstHeader, columnOverrides).Peptide}\" AS VARCHAR), '') "
-                    + $"FROM read_parquet('{SqlEscape(MergedDataset.Open(staging).ScanTarget)}', hive_partitioning=false))"));
+                nonQuantitative = flagged.Transitions == 0
+                    ? new NonQuantitativeSummary(0, 0)
+                    : new NonQuantitativeSummary(
+                        flagged.Transitions,
+                        Count(conn,
+                            $"SELECT COUNT(DISTINCT pep) FROM {NonQuantitativeTransitions.Found} WHERE pep NOT IN ("
+                            + "SELECT COALESCE(CAST(\""
+                            + NonQuantitativeTransitions.PeptideColumn(firstHeader, columnOverrides)
+                            + "\" AS VARCHAR), '') FROM read_parquet('"
+                            + SqlEscape(MergedDataset.Open(staging).ScanTarget) + "', hive_partitioning=false))"),
+                        flagged.InSomeOnly,
+                        (double)flagged.Rows / (flagged.Rows + totalRows));
             merged = true;
         }
         finally
@@ -407,33 +415,46 @@ public static class DuckDbMerge
     }
 
     /// <summary>
-    /// Collect the transitions any report marks non-quantitative into
-    /// <see cref="NonQuantitativeTransitions.Table"/>, and return how many there are. One extra pass over
-    /// the reports, before the merge's own: whether a row is kept depends on every OTHER document too. On
-    /// parquet it reads the six key columns; a text report is parsed twice.
+    /// Collect the transitions any report marks non-quantitative into the two tables of
+    /// <see cref="NonQuantitativeTransitions"/>. One extra pass over the reports that have the flag, before
+    /// the merge's own: whether a row is kept depends on every OTHER document too. On parquet it reads the
+    /// key columns only; a text report is parsed twice.
     /// </summary>
-    private static long FindNonQuantitative(
+    private static (long Transitions, long Rows, long InSomeOnly) FindNonQuantitative(
         DuckDBConnection conn, CancellationToken cancellationToken, IReadOnlyList<string> reportPaths,
         IReadOnlyList<List<string>> headers, ColumnOverrides? columnOverrides)
     {
-        var parts = reportPaths
-            .Select((path, i) => (path, header: headers[i]))
-            .Where(f => NonQuantitativeTransitions.FlagColumn(f.header) is not null)
-            .Select(f => NonQuantitativeTransitions.FlaggedSelect(
-                f.path, SourceSql(f.path), f.header, columnOverrides));
-        // TEMP, because every ":memory:" connection in the process is one database (see DuckDbTuning):
-        // a plain table would be visible to, and collide with, a merge running beside this one.
-        Exec(conn, cancellationToken,
-            $"CREATE TEMP TABLE {NonQuantitativeTransitions.Table} AS {string.Join(" UNION ", parts)}");
+        var flagged = Enumerable.Range(0, headers.Count)
+            .Where(i => NonQuantitativeTransitions.FlagColumn(headers[i]) is not null).ToList();
+        // TEMP, because every ":memory:" connection in the process is one database: a plain table would be
+        // visible to, and collide with, a merge running beside this one.
+        Exec(conn, cancellationToken, $"CREATE TEMP TABLE {NonQuantitativeTransitions.Found} AS "
+            + string.Join(" UNION ALL ", flagged.Select(i => NonQuantitativeTransitions.FoundSelect(
+                i, SourceSql(reportPaths[i]), headers[i], columnOverrides))));
 
-        using var bad = conn.CreateCommand();
-        bad.CommandText = $"SELECT raw FROM {NonQuantitativeTransitions.Table} "
-                        + "WHERE TRY_CAST(raw AS BOOLEAN) IS NULL LIMIT 1";
-        if (bad.ExecuteScalar() is string value)
-            throw new InvalidOperationException(
-                $"The Quantitative column holds '{value}', which is neither True nor False, so PRISM cannot "
-                + "tell whether that transition should be used. Export the report with invariant formatting.");
-        return Count(conn, $"SELECT COUNT(DISTINCT key) FROM {NonQuantitativeTransitions.Table}");
+        using (var bad = conn.CreateCommand())
+        {
+            bad.CommandText = $"SELECT raw FROM {NonQuantitativeTransitions.Found} "
+                            + "WHERE TRY_CAST(raw AS BOOLEAN) IS NULL LIMIT 1";
+            if (bad.ExecuteScalar() is string value)
+                throw new InvalidOperationException(
+                    $"The Quantitative column holds '{value}', which is neither True nor False, so PRISM "
+                    + "cannot tell whether that transition should be used. Export the report with invariant "
+                    + "formatting.");
+        }
+
+        Exec(conn, cancellationToken, $"CREATE TEMP TABLE {NonQuantitativeTransitions.Drop} AS "
+            + NonQuantitativeTransitions.DropSelect());
+        var transitions = Count(conn, $"SELECT COUNT(*) FROM {NonQuantitativeTransitions.Drop}");
+        if (transitions == 0)
+            return (0, 0, 0);
+
+        for (var i = 0; i < headers.Count; i++)
+            NonQuantitativeTransitions.RequireKeyColumns(reportPaths[i], headers[i], columnOverrides);
+        return (transitions,
+            Count(conn, $"SELECT CAST(SUM(n) AS BIGINT) FROM {NonQuantitativeTransitions.Found}"),
+            Count(conn, $"SELECT COUNT(*) FROM (SELECT key FROM {NonQuantitativeTransitions.Found} "
+                + $"GROUP BY key HAVING COUNT(DISTINCT report) < {flagged.Count})"));
     }
 
     private static long Count(DuckDBConnection conn, string sql)
@@ -639,11 +660,8 @@ public static class DuckDbMerge
                 + " AS \"Quantitative\"");
 
         var star = flag is null ? "*" : $"* EXCLUDE (\"{flag}\")";
-        var select = $"SELECT {string.Join(", ", addCols.Prepend(star))} FROM {SourceSql(filePath)}";
-        return dropFlagged
-            ? $"{select} WHERE {NonQuantitativeTransitions.KeySql(filePath, header, columnOverrides)} "
-              + $"NOT IN (SELECT key FROM {NonQuantitativeTransitions.Table})"
-            : select;
+        return $"SELECT {string.Join(", ", addCols.Prepend("report." + star))} FROM {SourceSql(filePath)} AS report"
+             + (dropFlagged ? NonQuantitativeTransitions.DropClause(header, columnOverrides) : "");
     }
 
     /// <summary>The table function that reads one report, by its extension.</summary>

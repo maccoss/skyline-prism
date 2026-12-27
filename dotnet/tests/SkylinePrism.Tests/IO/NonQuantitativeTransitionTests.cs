@@ -13,8 +13,7 @@ using Xunit;
 namespace SkylinePrism.Tests.IO;
 
 /// <summary>
-/// A transition switched to non-quantitative in Skyline is one the user judged bad, and Skyline leaves it
-/// out of its peptide areas. PRISM used to add it in: on a real plasma document 26 such transitions of
+/// Skyline leaves a transition marked non-quantitative out of its peptide areas. PRISM used to add it in: on a real plasma document 26 such transitions of
 /// 376,122 were enough to turn a protein's 20-fold increase into a slight decrease.
 /// </summary>
 public sealed class NonQuantitativeTransitionTests : IDisposable
@@ -83,7 +82,7 @@ public sealed class NonQuantitativeTransitionTests : IDisposable
         var table = ParquetTable.Load(outPath);
         Assert.Equal(Math.Log2(4000), table.GetDouble("S1__@__doc")[0]!.Value, 10);
         Assert.Equal(2, table.GetLong("n_transitions")[0]);
-        Assert.Equal(new NonQuantitativeSummary(1, 0), merge.NonQuantitative);
+        Assert.Equal(new NonQuantitativeSummary(1, 0, 0, 1.0 / 3), merge.NonQuantitative);
     }
 
     [Theory]
@@ -108,7 +107,20 @@ public sealed class NonQuantitativeTransitionTests : IDisposable
             Report("plate1", true, Row("PEPTIDER", "y3", 1, "True"), Row("PEPTIDER", "y4", 1, "False")),
             Report("plate2", true, Row("PEPTIDER", "y3", 1, "True"), Row("PEPTIDER", "y4", 1, "True")));
         Assert.Equal(new[] { "plate1:PEPTIDER:y3", "plate2:PEPTIDER:y3" }, Rows(merge));
-        Assert.Equal(1, merge.NonQuantitative!.Transitions);
+        Assert.Equal(new NonQuantitativeSummary(1, 0, 1, 1.0 / 3), merge.NonQuantitative);
+        Assert.Contains("1 of them marked in only some of the documents", merge.NonQuantitative!.Describe());
+    }
+
+    /// <summary>One precursor, written as 750.49998 and as 750.5: they round to different whole numbers.</summary>
+    [Fact]
+    public void PrecursorMzWrittenWithOtherDecimals_IsStillTheSameTransition()
+    {
+        var merge = Merge(
+            Report("plate1", true,
+                Row("PEPTIDER", "y3", 1, "True", mz: "750.49998"), Row("PEPTIDER", "y4", 1, "False", mz: "750.49998")),
+            Report("plate2", true,
+                Row("PEPTIDER", "y3", 1, "True", mz: "750.5"), Row("PEPTIDER", "y4", 1, "True", mz: "750.5")));
+        Assert.Equal(new[] { "plate1:PEPTIDER:y3", "plate2:PEPTIDER:y3" }, Rows(merge));
     }
 
     [Theory]
@@ -153,6 +165,19 @@ public sealed class NonQuantitativeTransitionTests : IDisposable
         Assert.Equal(new[] { "plate1:PEPTIDER:y3", "plate2:PEPTIDER:y3" }, Rows(Merge(csv, parquet)));
     }
 
+    /// <summary>
+    /// The rollup's transition id is the same for both forms, so a heavy row left behind would fill the
+    /// light one's cell and the spiked standard would be reported as the peptide.
+    /// </summary>
+    [Fact]
+    public void FlaggingTheLightForm_DropsTheHeavyToo()
+    {
+        var merge = Merge(Report("doc", true,
+            Row("PEPTIDER", "y3", 1, "True", mz: "400.25"), Row("PEPTIDER", "y3", 1, "True", mz: "405.254"),
+            Row("PEPTIDER", "y4", 1, "False", mz: "400.25"), Row("PEPTIDER", "y4", 1, "True", mz: "405.254")));
+        Assert.Equal(new[] { "doc:PEPTIDER:y3", "doc:PEPTIDER:y3" }, Rows(merge));
+    }
+
     /// <summary>Their modified sequence reads the same, so only the precursor m/z tells them apart.</summary>
     [Fact]
     public void FlaggingTheHeavyForm_KeepsTheLight()
@@ -181,7 +206,7 @@ public sealed class NonQuantitativeTransitionTests : IDisposable
             Row("PEPTIDER", "y3", 1, "True"), Row("PEPTIDER", "y4", 1, "False"),
             Row("ELVISK", "y3", 1, "False"), Row("ELVISK", "y4", 1, "False")));
         Assert.Equal(new[] { "doc:PEPTIDER:y3" }, Rows(merge));
-        Assert.Equal(new NonQuantitativeSummary(3, 1), merge.NonQuantitative);
+        Assert.Equal(new NonQuantitativeSummary(3, 1, 0, 0.75), merge.NonQuantitative);
         Assert.Contains("left out 3 transition(s)", merge.NonQuantitative!.Describe());
         Assert.Contains("1 peptide(s) had no other transition", merge.NonQuantitative.Describe());
     }
@@ -230,6 +255,22 @@ public sealed class NonQuantitativeTransitionTests : IDisposable
         Assert.Contains("Fragment Ion", ex.Message);
     }
 
+    /// <summary>The charge columns are optional to a merge, and nothing here is switched off.</summary>
+    [Fact]
+    public void NothingFlagged_NeedsNoKeyColumns()
+    {
+        var path = Path.Combine(_dir, "doc.csv");
+        File.WriteAllText(path,
+            "Peptide Modified Sequence Unimod Ids,Area,Replicate Name,Quantitative\nPEPTIDER,5,S1,True\n");
+        Assert.Equal(1, Merge(path).TotalRows);
+    }
+
+    [Theory]
+    [InlineData(0.09, false)]
+    [InlineData(0.10, true)]
+    public void WarnsOnlyWhenALargeShareIsFlagged(double fraction, bool warns) =>
+        Assert.Equal(warns, new NonQuantitativeSummary(5, 0, 0, fraction).Warning() is not null);
+
     private const string QuickConfig =
         "transition_rollup: {method: sum, min_transitions: 1}\nglobal_normalization: {method: none}\n"
         + "protein_normalization: {method: none}\nbatch_correction: {enabled: false}\nqc_report: {enabled: false}\n";
@@ -259,6 +300,37 @@ public sealed class NonQuantitativeTransitionTests : IDisposable
         Assert.Contains(again, l => l.Contains("Reusing cached merge"));
         Assert.Contains(again, l => l.Contains("left out 3 transition(s)"));
         Assert.DoesNotContain(again, l => l.Contains("no Quantitative column"));
+    }
+
+    /// <summary>
+    /// The pre-run check predicts what the pipeline will reuse, so it must stamp the merge the same way:
+    /// otherwise every re-run warns that the inputs changed.
+    /// </summary>
+    [Fact]
+    public void UnchangedRerun_IsNotAnnouncedAsChangedInputs()
+    {
+        var report = Report("doc", true, CohortRows("False"));
+        var outputDir = Path.Combine(_dir, "out");
+        RunPipeline(outputDir, report);
+
+        var existing = ExistingResults.Inspect(outputDir, PrismConfig.Parse(QuickConfig), new[] { report });
+        Assert.True(existing.Any);
+        Assert.False(existing.WouldReplace);
+        Assert.Null(existing.Warning());
+    }
+
+    /// <summary>The merge is reusable, so a report another program holds open must not cause a new one.</summary>
+    [Fact]
+    public void LockedReport_StillReusesTheMerge()
+    {
+        var report = Report("doc", true, CohortRows("False"));
+        var outputDir = Path.Combine(_dir, "out");
+        RunPipeline(outputDir, report);
+        var recorded = SourceFingerprint.TryRead(Path.Combine(outputDir, "merged_data.cache.json"))!.Fingerprint;
+
+        using (new FileStream(report, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Equal(recorded, MergeStamp.For(
+                recorded, new[] { report }, outputDir, PrismConfig.Parse(QuickConfig)).Fingerprint);
     }
 
     /// <summary>

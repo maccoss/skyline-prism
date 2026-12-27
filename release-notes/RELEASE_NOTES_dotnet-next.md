@@ -20,7 +20,9 @@ as the GitHub Release description and fails if it is missing.
   peptide areas. Before, PRISM did not export the `Quantitative` column and used every transition, so
   an interfered transition you had switched off was still added in. A transition switched off in any
   document of a run is left out of all of them, and from everything PRISM computes: rollup, protein
-  grouping, QC and ion accounting. The run log says how many were left out. **Results change for
+  grouping, QC and ion accounting. The run log says how many were left out, and warns when it is a
+  tenth of the input or more: Skyline also marks some transitions itself, such as fragments an
+  EncyclopeDIA library does not list as quantitative. **Results change for
   documents that have such transitions.** The Skyline tool exports again by itself; a report you
   exported earlier has no `Quantitative` column, still runs as before, and now logs a `WARNING` that
   its switched-off transitions cannot be recognized - export it again to have them honored.

@@ -120,15 +120,7 @@ public sealed class PrismPipeline
         // Relative to the output directory where it can be, so the same cohort on a share stamps the
         // same from any machine - but keeping whatever form this directory already recorded while it
         // still holds, because this stamp is the upstream of every stage fingerprint below it.
-        //
-        // The suffix re-merges a directory whose reports carried the Quantitative flag before PRISM read
-        // it. Only then: a report without the flag merges to what it always did, so its cohort keeps its
-        // cached stages.
-        var (withFlag, withoutFlag) = DuckDbMerge.QuantitativeFlagIn(inputs);
-        var fingerprint = SourceFingerprint.Preferred(
-            cached?.Fingerprint, inputs, outputDir,
-            "|" + StageDependencies.Values(StageDependencies.Merge, config)
-            + (withFlag.Count > 0 ? "|quantitative-flag" : ""));
+        var (fingerprint, withoutFlag) = MergeStamp.For(cached?.Fingerprint, inputs, outputDir, config);
 
         DuckDbMerge.MergeResult merge;
         var reuseMerge = cached is not null && cached.Fingerprint == fingerprint && MergedDataset.Exists(mergedPath);
@@ -190,6 +182,8 @@ public sealed class PrismPipeline
 
         if (merge.NonQuantitative is not null)
             report("  " + merge.NonQuantitative.Describe());
+        if (merge.NonQuantitative?.Warning() is { } flagWarning)
+            report("  " + flagWarning);
         if (withoutFlag.Count > 0)
             report("  WARNING: no Quantitative column in "
                 + string.Join(", ", withoutFlag.Take(5).Select(Path.GetFileName))

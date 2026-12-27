@@ -99,7 +99,7 @@ Export a **transition-level report** from Skyline (not pivoted by replicate). On
 | End Time | end_time | Integration end |
 | Fwhm | fwhm | Full width at half max |
 | Truncated | truncated | Peak truncation flag |
-| Quantitative | quantitative | The user's flag for a usable transition. Those switched off are left out at the merge, in every document of the run |
+| Quantitative | quantitative | Skyline's flag for a transition to quantify with. Those switched off are left out at the merge, in every document of the run |
 | Isotope Dot Product | idotp | MS1 isotope pattern quality (precursor level) |
 | File Name | file_name | Source file name |
 | Total Ion Current Area | tic_area | Total ion current for TIC normalization |
