@@ -56,10 +56,12 @@ as the GitHub Release description and fails if it is missing.
   at most, and as 1.07-fold for a signal at a tenth of the sample median. CVs shrank with them, which made
   the results look more precise. Comparing 3 vesicle and 3 plasma runs, log2 fold changes were half of those
   after `median`. A config that names `vsn` now stops with an explanation; use `median`, `rt_lowess` or `tic`.
-  Earlier `vsn` results still open, with a warning in the differential analysis, the Markers pane, and any QC
-  or quant report made from now on. A report already written has no warning until it is made again
-  (`prism qc -d <dir>`), so check before sharing or publishing one. Results of the retired Python releases get no warning
-  at all, and had the same fault. Opening such a run's `parameters.json` in the tool selects `median` instead and says so.
+  Opening an earlier `vsn` run's `parameters.json` in the tool selects `median` instead and says so.
+  - Earlier `vsn` results still open, with a warning in the differential analysis, the Markers pane, and any
+    QC or quant report made from now on.
+  - A report already written has no warning until it is made again (`prism qc -d <dir>`), so check before
+    sharing or publishing one.
+  - Results of the retired Python releases had the same fault and get no warning.
 - An unrecognized `global_normalization.method` or `protein_normalization.method` now stops the run and
   lists the valid names. Before, it silently ran `median`. This includes `protein_normalization.method:
   rt_lowess`, which was never available for proteins (a protein has no retention time).
