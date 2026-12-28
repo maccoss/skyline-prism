@@ -799,10 +799,12 @@ because a change is small or because an agent is confident about it.
    unapproved run shows as `action_required` with a 0s duration, which is not a pass.
 2. **`/code-review xhigh` has been run on the branch before the PR is opened, and its findings are
    addressed or answered.** Name the level: without one, the command reuses whichever level was
-   typed last. Opening the PR as a draft does not postpone this. "Addressed" means fixed or explicitly
-   rejected with a reason in the PR or the commit message - a finding that is simply not mentioned
-   reads as one nobody looked at. Reviews are wrong sometimes: verify before acting, and say so
-   when you reject one.
+   typed last. Opening the PR as a draft does not postpone this. Commits pushed after the PR is open
+   need another `/code-review xhigh` before merging. A PR that was opened without a review
+   (Dependabot, a fork) gets one on its branch before merging instead.
+   "Addressed" means fixed or explicitly rejected with a reason in the PR or the commit message - a
+   finding that is simply not mentioned reads as one nobody looked at. Reviews are wrong sometimes:
+   verify before acting, and say so when you reject one.
 3. **A new algorithm is pinned to a golden, and the golden names its source.** See below - this is
    the gate that exists because this is a measurement tool.
 
@@ -918,7 +920,8 @@ The golden is covered above and is a gate. The rest of what a measurement change
 
 ### Review and merge
 
-- Gates 1 and 2 above - green CI, `/code-review xhigh` run and answered - are checked here, not assumed.
+- Gates 1 and 2 above - green CI, `/code-review xhigh` run and answered for every commit in the PR -
+  are checked here, not assumed.
 - **Squash-merge, always** (`gh pr merge --squash --delete-branch`), and write the squash message
   deliberately - it is the permanent record, and the default concatenation of branch commits is not
   a description of the change.
@@ -1469,10 +1472,10 @@ Steps:
    `SkylinePrism.zip` -> extracts and launch-verifies the exe). Confirm `prism --version` prints
    `{version}` exactly - no trailing `.0` (it printed one up to v26.24.2; see `PrismVersion`).
 4. Commit, run `/code-review xhigh` and address its findings, open a PR to `main`, let CI go green
-   (`dotnet-ci.yml`), then **squash-merge** it (`gh pr merge --squash --delete-branch`). Always squash,
-   for every PR, not just releases - `main` keeps one commit per change. Write the squash commit
-   message deliberately; it is the permanent record, and the default (a concatenation of the branch's
-   commits) is not.
+   (`dotnet-ci.yml`), review again if you pushed more commits, then **squash-merge** it
+   (`gh pr merge --squash --delete-branch`). Always squash, for every PR, not just releases - `main`
+   keeps one commit per change. Write the squash commit message deliberately; it is the permanent
+   record, and the default (a concatenation of the branch's commits) is not.
 5. Tag the squashed commit on `main` and push the tag:
    ```bash
    git tag dotnet-v{version} origin/main
