@@ -70,6 +70,8 @@ public partial class MainWindow
         public override string ToString() => Display;
     }
 
+    private int _markersRequest;
+
     private async Task LoadMarkersAsync()
     {
         var dir = OutputDirBox.Text?.Trim();
@@ -93,6 +95,24 @@ public partial class MainWindow
         }
 
         var level = MarkersSelectedLevel();
+        // As in LoadDifferentialAsync: a read now would take files that are half written.
+        if (RunDirectoryMustNotBeRead(dir) && !CorrectedDatasetIsLoaded(dir, level))
+        {
+            if (_markersActive is { } shown)
+            {
+                _markersSuppress = true;
+                SelectLevel(MarkersLevelCombo, shown.Level); // what the plots below still show
+                _markersSuppress = false;
+            }
+
+            MarkersStatusText.Text = _isRunning
+                ? $"A PRISM run is writing this directory. The {level.ToString().ToLowerInvariant()} "
+                    + "data loads here once the run finishes."
+                : ResultsKeptText;
+            return;
+        }
+
+        var request = ++_markersRequest;
         DifferentialDataset ds;
         try
         {
@@ -100,12 +120,18 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MarkersStatusText.Text = "Load failed: " + ex.Message;
+            if (request == _markersRequest)
+                MarkersStatusText.Text = "Load failed: " + ex.Message;
             return;
         }
 
+        if (request != _markersRequest)
+            return; // another level, directory or metadata file was asked for while this one was read
+
         _markersActive = ds;
+        _markersReadBeforeRun |= _isRunning; // only what was already loaded is shown during a run
         ShowRunWarning(MarkersRunWarningText, ds);
+        ShowMetadataStatus(MarkersMetadataText, ds);
 
         _markersSuppress = true;
         try
@@ -122,6 +148,39 @@ public partial class MainWindow
 
         RenderMarkers();
     }
+
+    /// <summary>
+    /// Keep a Group by list that has been filled in step with newly loaded data, without drawing. A quant
+    /// report reads this picker, so a column that has gone with its metadata file must not stay selected.
+    /// Nothing is chosen in its place: the report then groups its panels as the contrast does, and the
+    /// Markers pane picks its default when it is next opened.
+    /// </summary>
+    private void RefreshMarkersGroupBy(DifferentialDataset ds)
+    {
+        if (MarkersGroupByCombo.ItemsSource is null)
+            return;
+        _markersSuppress = true;
+        try
+        {
+            var chosen = MarkersGroupByCombo.SelectedItem as string;
+            MarkersGroupByCombo.ItemsSource = ds.MetadataColumns;
+            MarkersGroupByCombo.SelectedItem = chosen is not null && ds.MetadataColumns.Contains(chosen) ? chosen : null;
+        }
+        finally
+        {
+            _markersSuppress = false;
+        }
+    }
+
+    /// <summary>Whether <see cref="GetCorrectedDatasetAsync"/> would answer without reading a file.</summary>
+    private bool CorrectedDatasetIsLoaded(string dir, FeatureLevel level) =>
+        (_diffDataset is not null && _diffLoadedDir == dir && _diffLoadedLevel == level)
+        || _datasetCache?.Has(dir, level) == true;
+
+    /// <summary>Point a Protein / Peptide picker at <paramref name="level"/>. Suppress its handler first.</summary>
+    private static void SelectLevel(ListBox picker, FeatureLevel level) =>
+        picker.SelectedItem = picker.Items.OfType<ListBoxItem>()
+            .FirstOrDefault(i => i.Content as string == level.ToString()) ?? picker.SelectedItem;
 
     /// <summary>
     /// One level of a directory's corrected matrix, for the Markers pane and the Dynamic Range
@@ -145,20 +204,11 @@ public partial class MainWindow
     /// Read a level and join an additional metadata CSV to it. Runs on a worker thread. Attaching a
     /// new file clears the cache (InvalidateMarkers), so nothing read with the old one is reused.
     /// </summary>
-    private static DifferentialDataset LoadWithMetadata(string dir, FeatureLevel level, string? metadataCsv)
+    internal static DifferentialDataset LoadWithMetadata(string dir, FeatureLevel level, string? metadataCsv)
     {
         var ds = DifferentialDataset.Load(dir, level);
-        if (metadataCsv is not null && File.Exists(metadataCsv))
-        {
-            try
-            {
-                ds.AttachClinical(metadataCsv);
-            }
-            catch
-            {
-                // a mismatched metadata file just adds nothing; not fatal
-            }
-        }
+        if (metadataCsv is not null)
+            ds.TryAttachClinical(metadataCsv);
         return ds;
     }
 
@@ -264,13 +314,18 @@ public partial class MainWindow
     {
         _datasetCache?.Clear();
         _markersActive = null;
+        _markersReadBeforeRun = false;
+        _markersRequest++; // one still being read is for the previous directory or metadata file
+        _qcJoinedFor = null; // the QC pane's additional metadata comes from the same data
     }
 
     private async void OnMarkersReload(object sender, System.Windows.RoutedEventArgs e)
     {
         try
         {
-            InvalidateMarkers();
+            // Only the panels are read again where the data could not be.
+            if (!RunDirectoryMustNotBeRead(OutputDirBox.Text))
+                InvalidateMarkers();
             await LoadMarkersAsync();
         }
         catch (Exception ex)

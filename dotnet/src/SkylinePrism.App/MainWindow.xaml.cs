@@ -9,6 +9,7 @@ using System.Windows;
 using Microsoft.Win32;
 using ScottPlot;
 using SkylinePrism.Core.Config;
+using SkylinePrism.Core.DifferentialAnalysis;
 using SkylinePrism.Core.IO;
 using SkylinePrism.Core.Numerics;
 using SkylinePrism.Core.Pipeline;
@@ -1435,6 +1436,7 @@ public partial class MainWindow : Window
             {
                 _isRunning = false;
                 UpdateRunEnabled();
+                await UsePendingMetadataFileAsync(); // chosen during the checks, or the run this retried
             }
         }
 
@@ -1480,6 +1482,8 @@ public partial class MainWindow : Window
         // files may be half rewritten - so a stop or failure leaves them unopenable (see
         // UpdateReportButtonsAsync). Cleared only by finishing.
         _incompleteRunDir = outputDir.Trim();
+        _diffReadBeforeRun = _diffDataset is not null;
+        _markersReadBeforeRun = _markersActive is not null || _datasetCache?.Any == true;
 
         // Set by a locked-file failure the user chose to retry; acted on once the run is released.
         var retry = false;
@@ -1497,6 +1501,7 @@ public partial class MainWindow : Window
             Log("Loading QC data for the plots...");
             _incompleteRunDir = null;
             await LoadQcAsync(outputDir);
+            TakePendingMetadataFile(); // chosen during the run; everything is read again below
             // No button state here: Open QC Report and Publish follow the Output directory box, and the
             // finally below re-checks it once _isRunning is cleared - which is when the report the run
             // just wrote becomes openable.
@@ -1508,6 +1513,9 @@ public partial class MainWindow : Window
             InvalidateMarkers();      // and the Markers pane, whose cache is keyed on (dir, level) -
                                       // a re-run into the same directory matches it and would redraw
                                       // the PREVIOUS run's matrix under the new run's caption
+            // Here too, not only on showing the pane: a run watched from the QC pane ends without showing it.
+            if (await EnsureQcJoinedAsync(outputDir))
+                RefreshGroupCombos();
             RenderQc(); // draws on the UI thread (cheap; the ScottPlot control requires it)
             Log("Done.");
             ShowVisualization(VizPane.Qc); // land on the plots when the run finishes
@@ -1545,6 +1553,9 @@ public partial class MainWindow : Window
             StopButton.IsEnabled = false;
             UpdateRunEnabled();
         }
+
+        if (!retry)
+            await UsePendingMetadataFileAsync();
 
         if (retry)
         {
@@ -1677,6 +1688,7 @@ public partial class MainWindow : Window
         // The shared dataset cache too: keyed by directory it would never serve the old run, but it
         // would keep both of its levels' matrices in memory until something else was read.
         InvalidateMarkers();
+        TakePendingMetadataFile(); // nothing read with the other file is left to keep it for
 
         // Whether the Ion accounting pane exists AT ALL depends on this directory carrying measured
         // ion accounting, so the rail has to be re-checked here and not only when a pane changes -
@@ -2369,8 +2381,8 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Grouping columns that do NOT come from a Skyline Replicates report: the run's own
-    /// <c>sample_metadata.csv</c> (which contributes <c>batch</c>), plus any clinical CSV the
-    /// Differential pane has joined.
+    /// <c>sample_metadata.csv</c> (which contributes <c>batch</c>). The additional metadata the
+    /// Differential and Markers panes join is <see cref="_qcJoinedAnnotations"/>.
     ///
     /// <para>This is what let the QC PCA be used at all on a CLI-produced run. The Replicates
     /// report is written only when PRISM exported it from a Skyline document, so without it the
@@ -2379,6 +2391,12 @@ public partial class MainWindow : Window
     /// window partly to work around exactly this.</para>
     /// </summary>
     private SampleAnnotationTable _qcExtraAnnotations = SampleAnnotationTable.Empty;
+
+    // The additional metadata file's columns for the run this pane shows, apart from the run's own so that
+    // another file replaces them; and the directory and file they were joined for, null to join again.
+    private SampleAnnotationTable _qcJoinedAnnotations = SampleAnnotationTable.Empty;
+    private (string Dir, string File)? _qcJoinedFor;
+    private int _qcJoinRequest; // the latest join; an earlier one still reading must not replace it
     private bool _suppressQcRender;
 
     /// <summary>
@@ -2515,6 +2533,9 @@ public partial class MainWindow : Window
         value = _qcExtraAnnotations.ValueOf(sampleId, column);
         if (!string.IsNullOrEmpty(value))
             return value;
+        value = _qcJoinedAnnotations.ValueOf(sampleId, column);
+        if (!string.IsNullOrEmpty(value))
+            return value;
         if (column.Replace(" ", "").Equals("SampleType", StringComparison.OrdinalIgnoreCase))
             return _qcTypes.GetValueOrDefault(sampleId, "");
         return "";
@@ -2527,12 +2548,79 @@ public partial class MainWindow : Window
         // QcGroupColumns, not inline: which columns this offers is the whole point of reading
         // sample_metadata.csv and of publishing a clinical join here, and both are silent when
         // wrong. See QcGroupColumnsTests.
-        var columns = QcGroupColumns.Offer(_qcAnnotations.Columns, _qcExtraAnnotations.Columns);
+        var columns = QcGroupColumns.Offer(
+            _qcAnnotations.Columns, _qcExtraAnnotations.Columns.Concat(_qcJoinedAnnotations.Columns));
         QcGroupByCombo.Items.Clear();
         foreach (var c in columns)
             QcGroupByCombo.Items.Add(c);
         QcGroupByCombo.SelectedIndex = QcGroupColumns.DefaultIndex(columns);
         PopulateValueCombo();
+        _suppressQcRender = false;
+    }
+
+    /// <summary>
+    /// Bring the additional metadata's columns in <see cref="_qcJoinedAnnotations"/> up to date for
+    /// <paramref name="dir"/>. Returns whether they were read again.
+    /// </summary>
+    /// <remarks>
+    /// Values are taken from the joined dataset rather than read from the CSV on purpose: the join picked
+    /// a key column by best match rate, and re-deriving it here could pick a different one and color the
+    /// plot by a slightly different assignment than the one the user is reading the Volcano against.
+    /// </remarks>
+    private async Task<bool> EnsureQcJoinedAsync(string dir)
+    {
+        if (_clinicalCsvPath is not { } file || _qcJoinedFor == (dir, file))
+            return false;
+        var level = File.Exists(Path.Combine(dir, "corrected_proteins.parquet"))
+            ? FeatureLevel.Protein
+            : FeatureLevel.Peptide;
+        if (RunDirectoryMustNotBeRead(dir) && !CorrectedDatasetIsLoaded(dir, level))
+            return false;
+
+        var joined = SampleAnnotationTable.Empty;
+        string? status;
+        var failed = false;
+        _qcJoinedFor = (dir, file);
+        var request = ++_qcJoinRequest;
+        try
+        {
+            var ds = await GetCorrectedDatasetAsync(dir, level);
+            joined = QcGroupColumns.JoinedAnnotations(ds);
+            status = ds.AdditionalMetadataStatus;
+        }
+        catch (Exception ex)
+        {
+            status = "Additional metadata: not added to these plots, because the run could not be read: " + ex.Message;
+            failed = true;
+        }
+
+        if (request != _qcJoinRequest || _qcJoinedFor != (dir, file))
+            return false; // another file or directory was chosen while this was read
+        _qcJoinedAnnotations = joined;
+        ShowMetadataText(QcMetadataText, status);
+        if (failed)
+            _qcJoinedFor = null; // tried again on the next visit
+        return true;
+    }
+
+    /// <summary>Rebuild the grouping lists for changed columns, keeping what is selected where it still exists.</summary>
+    private void RefreshGroupCombos()
+    {
+        var column = ComboText(QcGroupByCombo, "");
+        var ticked = SelectedGroupValues();
+        var all = _qcGroupValues.All(v => v.IsSelected);
+        PopulateGroupCombos();
+        if (!QcGroupByCombo.Items.Contains(column))
+            return;
+        _suppressQcRender = true;
+        QcGroupByCombo.SelectedItem = column;
+        PopulateValueCombo();
+        // With nothing ticked every sample is shown. So it is left there if every value was ticked, or if one
+        // that was has gone: under a new name its samples would be dropped from the plots unasked.
+        if (!all && ticked.All(t => _qcGroupValues.Any(v => QcGroupFilter.Comparer.Equals(v.Name, t))))
+            foreach (var v in _qcGroupValues)
+                v.IsSelected = ticked.Contains(v.Name);
+        UpdateGroupSummary();
         _suppressQcRender = false;
     }
 

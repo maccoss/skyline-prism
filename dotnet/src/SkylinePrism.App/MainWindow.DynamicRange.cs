@@ -1028,6 +1028,14 @@ public partial class MainWindow
                 .Select(i => _rangeSampleColumns[i])
                 .ToHashSet(StringComparer.Ordinal);
 
+            if (RunDirectoryMustNotBeRead(dir) && !CorrectedDatasetIsLoaded(dir, level))
+            {
+                const string wait = " (the per-replicate values can be read once a PRISM run into this directory finishes)";
+                if (!RangeStatusText.Text.Contains(wait, StringComparison.Ordinal))
+                    RangeStatusText.Text += wait;
+                return;
+            }
+
             DifferentialDataset ds;
             try
             {

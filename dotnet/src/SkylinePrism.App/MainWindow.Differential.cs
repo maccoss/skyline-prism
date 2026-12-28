@@ -68,6 +68,21 @@ public partial class MainWindow
     private DetectionMatrixData? _detectionData;
     private string? _detectionDir;
     private string? _clinicalCsvPath;
+
+    // One chosen while the output directory's files are incomplete and results read from them before are
+    // still loaded. Until it can be used, _clinicalCsvPath stays the file those results were joined to.
+    private string? _pendingClinicalCsvPath;
+
+    // Whether a run has begun into this directory since the loaded results were read, so that they can no
+    // longer be read back from it.
+    private bool _diffReadBeforeRun;
+    private bool _markersReadBeforeRun;
+
+    // Whether the metadata file in use took the place of another.
+    private bool _metadataFileReplaced;
+
+    // Set when a file is chosen: the next load opens on its first column rather than on the last one used.
+    private bool _diffOpenOnJoined;
     private List<DiffCovariateChoice> _diffCovariateValues = new();
 
     /// <summary>The ticked covariates, one row each, in the order they appear in the picker.</summary>
@@ -268,18 +283,37 @@ public partial class MainWindow
     /// <summary>Forget the loaded matrix so the pane reloads on its next show (new dir / new run).</summary>
     private void InvalidateDifferential()
     {
-        _diffLoaded = false;
-        _diffLoadedDir = null;
-        _diffDataset = null;
+        if (_diffBusy?.IsBusy == true && DiffStatusText.Text != DiffLoadingText)
+            DiffStatusText.Text = "Stopped: the output directory changed, or a run finished. Open the pane again to load it.";
+        DropDiffDataset();
         // A new directory is a new run with its own controls, so the prior-source default applies
         // again. Without this, opening a run WITHOUT controls and then one WITH them would leave
         // the second fitting its prior on design groups with nothing said.
         _diffPriorSourceDefaulted = false;
         _detectionData = null;
         _detectionDir = null;
+        _detectionVersion++; // one still being read is the previous run's
         // Blank the Organism box until a run loads; null-checked, as this can run before the XAML has.
         if (DiffOrganismCombo is not null)
             ShowDiffOrganism();
+    }
+
+    /// <summary>
+    /// Drop the loaded matrix and its metadata, and any still being read, so the next visit loads again.
+    /// All that another metadata file needs: the run is the same one, so its detection matrix and the
+    /// user's choice of prior stand.
+    /// </summary>
+    private void DropDiffDataset()
+    {
+        _diffLoaded = false;
+        _diffLoadedDir = null;
+        _diffDataset = null;
+        DiffRunAsSetButton.Visibility = Visibility.Collapsed;
+        _diffReadBeforeRun = false;
+        EnableDiffDataPickers();
+        _diffViewRequest++; // a contrast still running was asked for with this data
+        _diffRequest++;
+        _diffLoading = false;
     }
 
     /// <summary>
@@ -290,6 +324,26 @@ public partial class MainWindow
     private static void ShowRunWarning(System.Windows.Controls.TextBlock box, DifferentialDataset? ds)
     {
         box.Text = ds?.RunWarning is { } warning ? "WARNING: " + warning : "";
+        box.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Show what became of the additional metadata file
+    /// (<see cref="DifferentialDataset.AdditionalMetadataStatus"/>), on its own line for the same reason as
+    /// <see cref="ShowRunWarning"/>: its columns are in the Group by list only if the join worked, and a
+    /// sample it did not match is in no group, which has to stay readable after a contrast has run.
+    /// </summary>
+    private void ShowMetadataStatus(System.Windows.Controls.TextBlock box, DifferentialDataset? ds)
+    {
+        ShowMetadataText(box, ds?.AdditionalMetadataStatus);
+    }
+
+    private void ShowMetadataText(System.Windows.Controls.TextBlock box, string? text)
+    {
+        box.Text = _pendingClinicalCsvPath is { } pending
+            ? $"{Path.GetFileName(pending)} will be used once a PRISM run into this directory finishes: until then "
+                + $"its files are incomplete, and the results loaded before are kept. {text}".TrimEnd()
+            : text ?? "";
         box.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -379,7 +433,7 @@ public partial class MainWindow
 
         // Kept by LABEL, not by reference: the options are rebuilt from the metadata each time, so
         // the equal option is a different object and holding the old one would drop the selection.
-        var keep = (DiffTrendOverCombo.SelectedItem as TrendAxisOption)?.Label;
+        var keep = _diffAsked?.Axis ?? (DiffTrendOverCombo.SelectedItem as TrendAxisOption)?.Label;
         using (SuppressDiff())
         {
             DiffTrendOverCombo.ItemsSource = axes;
@@ -559,6 +613,8 @@ public partial class MainWindow
             ? Array.Empty<TrendAxisOption>()
             : TrendAxis.AllFor(_diffDataset.MetadataColumns, c => _diffDataset.MetadataValues(c));
 
+    private string? _diffRestrictValuesColumn; // the column the Restrict-to values were listed for
+
     /// <summary>
     /// Fill the Restrict-to pickers: every metadata column, and the ticked values of the chosen one.
     /// </summary>
@@ -579,7 +635,7 @@ public partial class MainWindow
             if (DiffRestrictColumnCombo.ItemsSource is not IEnumerable<string> have
                 || !have.SequenceEqual(columns, StringComparer.Ordinal))
             {
-                var keep = DiffRestrictColumnCombo.SelectedItem as string;
+                var keep = _diffAsked?.Restriction?.Column ?? DiffRestrictColumnCombo.SelectedItem as string;
                 using (SuppressDiff())
                 {
                     DiffRestrictColumnCombo.ItemsSource = columns;
@@ -597,15 +653,23 @@ public partial class MainWindow
         var distinct = _diffDataset.MetadataValues(col)
             .Where(v => !string.IsNullOrEmpty(v)).Select(v => v!)
             .Distinct(StringComparer.Ordinal).OrderBy(v => v, StringComparer.Ordinal).ToList();
-        if (DiffRestrictValuesCombo.ItemsSource is IEnumerable<QcGroupValue> existing
+        if (_diffRestrictValuesColumn == col
+            && DiffRestrictValuesCombo.ItemsSource is IEnumerable<QcGroupValue> existing
             && existing.Select(v => v.Name).SequenceEqual(distinct, StringComparer.Ordinal))
             return;
 
+        // The same column with other values - a corrected metadata file, another run - keeps its ticks.
+        var ticked = _diffAsked?.Restriction is { } asked && asked.Column == col ? asked.Values
+            : _diffRestrictValuesColumn == col ? DiffRestrictValues() : null;
+        _diffRestrictValuesColumn = col;
         using (SuppressDiff())
         {
             // Changed refreshes the closed-state text as boxes are ticked, the way the arm lists do.
             DiffRestrictValuesCombo.ItemsSource = distinct
-                .Select(v => new QcGroupValue { Name = v, Changed = UpdateDiffArmSummaries })
+                .Select(v => new QcGroupValue
+                {
+                    Name = v, IsSelected = ticked?.Contains(v) == true, Changed = UpdateDiffArmSummaries,
+                })
                 .ToList();
             UpdateDiffArmSummaries();
         }
@@ -618,6 +682,7 @@ public partial class MainWindow
             if (!IsInitialized || _diffSuppress || _diffDataset is null)
                 return;
             UpdateDiffControls();
+            _diffNotRun = false; // a choice, also where it leaves every sample in, as no ticked value does
             await RunCurrentViewAsync();
         }
         catch (Exception ex)
@@ -827,11 +892,16 @@ public partial class MainWindow
         // Grayed rather than collapsed: collapsed, the entries were on screen when the window opened
         // (nothing had applied this rule yet) and vanished at the first click, with nothing to say
         // they existed or how to get them back.
-        var axes = DiffTrendAxes();
-        PopulateTrendColumns(axes);
-        GrayUnlessTrendable(DiffDesignTrendItem, axes.Count > 0);
-        GrayUnlessTrendable(DiffDesignTrendSubjectItem, axes.Count > 0);
-        GrayUnlessTrendable(DiffDesignInteractionItem, axes.Count > 0);
+        // Not while data is being read: that there are no columns yet says nothing about what is coming.
+        if (_diffDataset is not null || !_diffLoading)
+        {
+            var axes = DiffTrendAxes();
+            PopulateTrendColumns(axes);
+            GrayUnlessTrendable(DiffDesignTrendItem, axes.Count > 0);
+            GrayUnlessTrendable(DiffDesignTrendSubjectItem, axes.Count > 0);
+            GrayUnlessTrendable(DiffDesignInteractionItem, axes.Count > 0);
+        }
+
         if (DiffDesignCombo.SelectedItem is ListBoxItem { IsEnabled: false })
         {
             using (SuppressDiff())
@@ -841,6 +911,9 @@ public partial class MainWindow
             UpdateDiffControls();
             return;
         }
+
+        RefreshDiffCovariateOffer();
+        EnableDiffDataPickers();
 
         // The subject column is meaningful under a paired design, a blocked one and a within-subject
         // trend, and - optional there, "(none)" to leave it out - an interaction; nowhere else.
@@ -953,7 +1026,8 @@ public partial class MainWindow
               + "trend takes its shape from the contrast groups."
               + Environment.NewLine + Environment.NewLine + PriorFromControlsHelp;
         if (controls is null && DiffPriorFromControlsCheck.IsChecked == true)
-            DiffPriorFromControlsCheck.IsChecked = false;
+            using (SuppressDiff())
+                DiffPriorFromControlsCheck.IsChecked = false;
 
         // DEFAULT ON wherever the run has controls to fit on. The controls give the trend's SHAPE
         // cleanly - noise against intensity with no biology mixed in - and they are not the samples
@@ -969,12 +1043,12 @@ public partial class MainWindow
         if (!_diffPriorSourceDefaulted && controls is not null)
         {
             _diffPriorSourceDefaulted = true;
-            DiffPriorFromControlsCheck.IsChecked = true;
+            using (SuppressDiff()) // a default, not the user's click, which would run a contrast
+                DiffPriorFromControlsCheck.IsChecked = true;
         }
 
         DiffCovariatesLabel.IsEnabled = moderated;
-        DiffCovariatesCombo.IsEnabled = moderated;
-        DiffCovariateRows.IsEnabled = moderated;
+        DiffCovariatesCombo.IsEnabled = DiffCovariateRows.IsEnabled = moderated && _diffDataset is not null;
         RefreshDiffCovariateRows();
     }
 
@@ -1148,6 +1222,7 @@ public partial class MainWindow
             InvalidateDifferential();
             ClearDiffOutput();
             ShowRunWarning(DiffRunWarningText, null);
+            ShowMetadataStatus(DiffMetadataText, null);
             ClearDiffPickers();
             // Applied now, not at the first click: until something ran it the Trend entries looked
             // available, and then grayed the moment anything was clicked.
@@ -1161,6 +1236,9 @@ public partial class MainWindow
         // invalidates this pane when it finishes, so the next visit loads the finished files.
         if (_isRunning && SameRunDirectory(_incompleteRunDir, dir))
         {
+            if (_diffLoaded)
+                using (SuppressDiff())
+                    SelectLevel(DiffLevelCombo, _diffLoadedLevel); // what the pane still shows
             DiffStatusText.Text = "A PRISM run is writing this directory. The Differential pane loads "
                 + "its results once the run finishes.";
             return;
@@ -1200,10 +1278,23 @@ public partial class MainWindow
         if (_diffLoaded && _diffLoadedDir == dir && _diffLoadedLevel == level)
             return; // already current for this directory + level
 
+        // Nor one that a run left incomplete, while results from before that run are loaded.
+        if (RunDirectoryMustNotBeRead(dir))
+        {
+            if (_diffLoaded)
+                using (SuppressDiff())
+                    SelectLevel(DiffLevelCombo, _diffLoadedLevel);
+            DiffStatusText.Text = ResultsKeptText;
+            return;
+        }
+
         ClearDiffOutput();
         ShowRunWarning(DiffRunWarningText, null);
-        DiffStatusText.Text = "Loading...";
+        ShowMetadataStatus(DiffMetadataText, null);
+        DiffStatusText.Text = DiffLoadingText;
+        DiffRunAsSetButton.Visibility = Visibility.Collapsed;
         var request = ++_diffRequest;
+        _diffViewRequest++; // as in DropDiffDataset: the plot of the other level must not come up over this
 
         DifferentialDataset ds;
         string? inferredOrganism;
@@ -1235,6 +1326,10 @@ public partial class MainWindow
                 UpdateDiffControls();
                 DiffStatusText.Text = "Load failed: " + ex.Message;
             }
+            else
+            {
+                SayIfDiffLoadWasDropped();
+            }
 
             return;
         }
@@ -1243,9 +1338,14 @@ public partial class MainWindow
             _diffLoading = false;
 
         if (request != _diffRequest)
-            return; // a newer load superseded this one
+        {
+            SayIfDiffLoadWasDropped();
+            return;
+        }
 
         _diffDataset = ds;
+        // A run may have begun while this was read.
+        _diffReadBeforeRun = _isRunning && SameRunDirectory(_incompleteRunDir, dir);
         ShowRunWarning(DiffRunWarningText, ds);
         _diffLoaded = true;
         _diffLoadedDir = dir;
@@ -1259,22 +1359,14 @@ public partial class MainWindow
         SetDiffOrganismGuess(dir, inferredOrganism, organismSource);
 
         // Re-apply a previously attached clinical CSV to the freshly loaded dataset (best-effort).
-        var joinStatus = string.Empty;
-        if (_clinicalCsvPath is not null && File.Exists(_clinicalCsvPath))
-        {
-            try
-            {
-                var joined = ds.AttachClinical(_clinicalCsvPath);
-                joinStatus = joined.KeyColumn is null || joined.AddedColumns.Count == 0
-                    ? $" Additional metadata: nothing was added, because {joined.DescribeRefusal()}."
-                    : $" Additional metadata joined via key '{joined.KeyColumn}' ({joined.Describe()}).";
-            }
-            catch (Exception ex)
-            {
-                // A file that cannot be read adds nothing; not fatal.
-                joinStatus = $" Could not attach the additional metadata CSV: {ex.Message}";
-            }
-        }
+        if (_clinicalCsvPath is not null)
+            ds.TryAttachClinical(_clinicalCsvPath);
+        ShowMetadataStatus(DiffMetadataText, ds);
+        // Kept by name, then emptied: a tick for a column this data does not have would be looked up in it.
+        RememberDiffChoices();
+        _diffCovariateValues = new List<DiffCovariateChoice>();
+        ChooseDiffDesignAndGroup(ds);
+        RefreshMarkersGroupBy(ds);
 
         using (SuppressDiff())
         {
@@ -1287,21 +1379,145 @@ public partial class MainWindow
                     : DefaultContrastColumn(ds);
         }
 
-        var restored = PopulateDiffGroupValues();
-        UpdateDiffControls();
+        var priorDefaulted = _diffPriorSourceDefaulted;
+        // Nothing set here may start a run: whether one follows is decided below, once all of it is in place.
+        using (SuppressDiff())
+        {
+            PopulateDiffGroupValues();
+            UpdateDiffControls();
+        }
+
         DiffStatusText.Text =
             $"Loaded {ds.FeatureIds.Length} {level.ToString().ToLowerInvariant()} features x " +
-            $"{ds.SampleIds.Length} samples. Pick the arms to contrast; it runs as you choose.{joinStatus}";
+            $"{ds.SampleIds.Length} samples. "
+            + (DiffIsTrend() ? "Pick the column to fit the trend over" : "Pick the arms to contrast")
+            + "; it runs as you choose.";
 
-        // The same contrast at the new level is what switching level asked for, so it runs at once
-        // rather than leaving the restored pickers over an empty plot.
-        if (restored)
+        // The same analysis on the new data - the other level, a corrected file - is what the user asked
+        // for, so it runs at once rather than leaving its pickers over an empty plot. Another one is not.
+        if (_diffAsked is not { } asked)
         {
-            await RunCurrentViewAsync();
-            // The run writes its own status, and how the join went still has to be read.
-            if (joinStatus.Length > 0 && ReferenceEquals(_diffDataset, ds))
-                DiffStatusText.Text += joinStatus;
+            // Nothing asked for yet: a run with controls opens on the default contrast, once.
+            if (!priorDefaulted && _diffPriorSourceDefaulted)
+                await RunCurrentViewAsync();
+            return;
         }
+
+        if (CurrentDiffSetup().DifferencesFrom(asked, DiffGroupNames()) is { Count: > 0 } changes)
+        {
+            _diffNotRun = true;
+            _diffLeftOver = CurrentDiffSetup();
+            DiffStatusText.Text = $"Not run, because this data does not fit the last analysis: {string.Join("; ", changes)}. "
+                + "Change the settings, or run it as they are now.";
+            DiffRunAsSetButton.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _diffNotRun = false; // the data has all of it again
+        await RunCurrentViewAsync();
+    }
+
+    // The analysis last asked for, or null; and whether the last load did not run it because the data does
+    // not fit it. Until the user acts, the pickers then hold what was left of it, which nobody chose.
+    private DiffSetup? _diffAsked;
+    private bool _diffNotRun;
+    private DiffSetup? _diffLeftOver;
+
+    // The Group by column the user picked, as against one a load opened on.
+    private string? _diffGroupPicked;
+
+    private List<string> DiffGroupNames() => _diffAValues.Select(v => v.Name).ToList();
+
+    /// <summary>
+    /// The pickers that list what is in the data are off while there is none: a choice made in what the last
+    /// data left there would be undone by the load, without a word.
+    /// </summary>
+    private void EnableDiffDataPickers()
+    {
+        if (DiffRestrictValuesCombo is null)
+            return; // the window is still being built
+        foreach (var picker in new[]
+                 {
+                     DiffGroupByCombo, DiffACombo, DiffBCombo, DiffPairByCombo, DiffTrendOverCombo,
+                     DiffRestrictColumnCombo, DiffRestrictValuesCombo,
+                 })
+            picker.IsEnabled = _diffDataset is not null;
+        if (_diffDataset is null)
+            DiffCovariatesCombo.IsEnabled = DiffCovariateRows.IsEnabled = false; // else as the test allows
+    }
+
+    /// <summary>What the pickers say now, with only what the current design uses.</summary>
+    private DiffSetup CurrentDiffSetup()
+    {
+        var design = DiffSelectedDesign();
+        var (a, b) = DiffIsTrend() ? (new List<string>(), new List<string>()) : SelectedArmLevels();
+        return new DiffSetup(design,
+            DiffIsTrend() ? null : DiffGroupByCombo.SelectedItem as string, a, b,
+            design.AcceptsSubjects() ? DiffSubjectColumn() : null,
+            design.UsesAxis() ? DiffTrendColumn() : null,
+            _diffCovariateValues.Where(v => v.IsSelected).Select(v => (v.Name, v.Kind)).ToList(),
+            DiffIsTrend() ? DiffRestrictions().FirstOrDefault() : null);
+    }
+
+    /// <summary>Take what the pickers say as what the user asks for: an incomplete setup is no request.</summary>
+    private void NoteAskedAnalysis()
+    {
+        var setup = CurrentDiffSetup();
+        _diffAsked = setup.IsComplete ? setup : null;
+        _diffNotRun = false;
+        DiffRunAsSetButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void ForgetAskedAnalysis()
+    {
+        _diffAsked = null;
+        _diffNotRun = false;
+        DiffRunAsSetButton.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Before the pickers are filled from <paramref name="ds"/>: the design and Group by to open on. What was
+    /// asked for comes back wherever this data has it, also after a load between that did not.
+    /// </summary>
+    private void ChooseDiffDesignAndGroup(DifferentialDataset ds)
+    {
+        if (_diffAsked is { } asked && asked.Design != DiffSelectedDesign())
+            using (SuppressDiff())
+                DiffDesignCombo.SelectedItem = DiffDesignCombo.Items.OfType<ListBoxItem>()
+                    .FirstOrDefault(i => i.Tag as string == asked.Design.ToString()) ?? DiffDesignCombo.SelectedItem;
+
+        // A first file was chosen to group by. One that replaces another is a correction: keep the grouping.
+        // Not a column that cannot form two groups, such as a subject ID, which is often the first.
+        var fileChosen = _diffOpenOnJoined;
+        var firstFile = fileChosen && !_metadataFileReplaced;
+        _diffOpenOnJoined = false;
+        if ((_diffAsked?.GroupBy ?? _diffGroupPicked) is { } group && ds.MetadataColumns.Contains(group)
+            && (!firstFile || ds.JoinedColumns.Contains(group)))
+        {
+            _diffMemory.RememberGroupBy(group);
+        }
+        else if (fileChosen
+            && (_diffMemory.GroupBy is not { } inUse || !ds.JoinedColumns.Contains(inUse))
+            && FirstGroupingColumn(ds.JoinedColumns, ds.MetadataValues) is { } joined)
+        {
+            _diffMemory.RememberGroupBy(joined);
+            if (firstFile)
+                _diffGroupPicked = null;
+            if (firstFile && !DiffIsTrend())
+                ForgetAskedAnalysis();
+        }
+    }
+
+    private const string DiffLoadingText = "Loading...";
+
+    /// <summary>
+    /// A load that finished or failed after it was no longer wanted: a newer one speaks for itself, but a
+    /// change of directory drops a load without starting another, and "Loading..." must not stay up.
+    /// </summary>
+    private void SayIfDiffLoadWasDropped()
+    {
+        if (!_diffLoading && !_diffLoaded && DiffStatusText.Text == DiffLoadingText)
+            DiffStatusText.Text = "The output directory changed while this was loading. Open the pane again to load it.";
     }
 
     /// <summary>
@@ -1315,8 +1531,8 @@ public partial class MainWindow
     /// </remarks>
     private void RememberDiffChoices()
     {
-        if (_diffArmsColumn is null)
-            return; // nothing on the pickers to keep
+        if (_diffArmsColumn is null || _diffNotRun)
+            return; // nothing on the pickers to keep, or only what was left of the choices kept already
         var (a, b) = SelectedArmLevels();
         _diffMemory.RememberArms(_diffArmsColumn, a, b);
         _diffMemory.RememberSubject(DiffSubjectColumn());
@@ -1337,7 +1553,13 @@ public partial class MainWindow
         DefaultContrastColumn(ds.MetadataColumns, ds.MetadataValues);
 
     /// <inheritdoc cref="DefaultContrastColumn(DifferentialDataset)"/>
-    internal static string? DefaultContrastColumn(IReadOnlyList<string> columns, Func<string, string?[]> valuesOf)
+    internal static string? DefaultContrastColumn(IReadOnlyList<string> columns, Func<string, string?[]> valuesOf) =>
+        FirstGroupingColumn(columns, valuesOf)
+            ?? columns.FirstOrDefault(c => c == "sample_type")
+            ?? columns.FirstOrDefault();
+
+    /// <summary>The first column that can form two arms, one of them of two samples, or null.</summary>
+    internal static string? FirstGroupingColumn(IReadOnlyList<string> columns, Func<string, string?[]> valuesOf)
     {
         foreach (var col in columns)
         {
@@ -1352,23 +1574,24 @@ public partial class MainWindow
                 return col;
         }
 
-        return columns.FirstOrDefault(c => c == "sample_type")
-            ?? columns.FirstOrDefault();
+        return null;
     }
 
     /// <summary>
     /// Build the arm, Subject and Adjust-for pickers for the selected Group-by column, putting back
-    /// whatever the user last chose for it (<see cref="DiffContrastMemory"/>). Returns whether the
-    /// arms were restored rather than defaulted - the case worth re-running unasked after a load.
+    /// whatever the user last chose for it (<see cref="DiffContrastMemory"/>).
     /// </summary>
-    private bool PopulateDiffGroupValues()
+    private void PopulateDiffGroupValues()
     {
         if (_diffDataset is null || DiffGroupByCombo.SelectedItem is not string col)
-            return false;
+            return;
 
         // What the pickers hold now belongs to the column they were built for; keep it before they
         // are rebuilt, so coming back to that column brings its arms back.
         RememberDiffChoices();
+        // Rebuilt below. Until then a tick for a column this dataset does not have - from another run, or
+        // the metadata file before this one - would be looked up in it, and throw.
+        _diffCovariateValues = new List<DiffCovariateChoice>();
 
         // The column on screen is the remembered one even when nobody chose it: a load that opened on
         // the default and only had its arms changed must reopen on the same column, not on whatever a
@@ -1416,7 +1639,9 @@ public partial class MainWindow
             .ToList();
         // From memory too, not only the picker: a failed load empties the picker, and the retry
         // should not quietly lose the Subject a paired design needs.
-        var keepPair = DiffPairByCombo.SelectedItem as string ?? _diffMemory.Subject;
+        var keepPair = _diffAsked is { } asked && asked.Design.AcceptsSubjects()
+            ? asked.Subject ?? SubjectNone
+            : DiffPairByCombo.SelectedItem as string ?? _diffMemory.Subject;
         using (SuppressDiff())
         {
             DiffPairByCombo.ItemsSource = pairCandidates;
@@ -1426,7 +1651,6 @@ public partial class MainWindow
         }
 
         PopulateDiffCovariates(col);
-        return restored;
     }
 
     /// <summary>
@@ -1463,14 +1687,28 @@ public partial class MainWindow
         return on.Count == 0 ? "(pick one or more)" : string.Join(" + ", on);
     }
 
+    /// <summary>Offer the covariates again if the design has gained or lost its Group by since.</summary>
+    private void RefreshDiffCovariateOffer()
+    {
+        if (_diffCovariatesForTrend == DiffIsTrend() || _diffDataset is null || _diffArmsColumn is not { } col)
+            return;
+        RememberDiffChoices();
+        PopulateDiffCovariates(col);
+    }
+
+    private bool _diffCovariatesForTrend; // what the list was built for
+
     private void PopulateDiffCovariates(string groupByColumn)
     {
         if (_diffDataset is null)
             return;
 
-        // Any metadata column can be a covariate except the sample id itself and the contrast column.
+        // Any metadata column can be a covariate except the sample id itself and the contrast column, which
+        // a trend does not have: its Group by is hidden, and may be one the user adjusts for.
+        var contrast = DiffIsTrend() ? null : groupByColumn;
+        _diffCovariatesForTrend = DiffIsTrend();
         _diffCovariateValues = _diffDataset.MetadataColumns
-            .Where(c => c != groupByColumn && c != "sample")
+            .Where(c => c != contrast && c != "sample")
             .Select(c =>
             {
                 var inferred = CovariateTyping.Infer(c, _diffDataset.MetadataValues(c));
@@ -1575,7 +1813,8 @@ public partial class MainWindow
         {
             if (!IsInitialized || _diffSuppress || _diffDataset is null)
                 return;
-            _diffMemory.RememberGroupBy(DiffGroupByCombo.SelectedItem as string);
+            _diffGroupPicked = DiffGroupByCombo.SelectedItem as string;
+            _diffMemory.RememberGroupBy(_diffGroupPicked);
             PopulateDiffGroupValues();
             // A trend ignores the arms entirely, so changing the grouping column cannot move it.
             if (DiffIsTrend())
@@ -1593,7 +1832,7 @@ public partial class MainWindow
     /// path is remembered and applied whenever a differential dataset is loaded; if one is already
     /// loaded, it is joined immediately and the Differential pane's selectors refresh.
     /// </summary>
-    private void OnBrowseClinical(object sender, RoutedEventArgs e)
+    private async void OnBrowseClinical(object sender, RoutedEventArgs e)
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
@@ -1604,95 +1843,100 @@ public partial class MainWindow
         if (dlg.ShowDialog(this) != true)
             return;
 
-        _clinicalCsvPath = dlg.FileName;
-        ClinicalCsvBox.Text = dlg.FileName;
-
-        // If a differential dataset is already loaded, apply the join now; otherwise it will be applied
-        // the next time one loads (LoadDifferentialAsync re-applies _clinicalCsvPath).
-        if (_diffDataset is not null)
-            ApplyClinicalToLoadedDataset();
-    }
-
-    /// <summary>
-    /// Fold the clinical columns just joined to the differential dataset into the QC pane's
-    /// grouping sources, so every plot in the window can be grouped by them.
-    /// </summary>
-    /// <remarks>
-    /// Values are taken from the dataset rather than re-read from the CSV on purpose: the join
-    /// picked a key column by best match rate, and re-deriving it here could pick a different one
-    /// and color the plot by a slightly different assignment than the one the user is reading the
-    /// Volcano against.
-    /// </remarks>
-    private void PublishClinicalToQcPane(IReadOnlyList<string> addedColumns)
-    {
-        if (_diffDataset is null || addedColumns.Count == 0)
-            return;
-
-        var values = new Dictionary<string, string?[]>(StringComparer.Ordinal);
-        foreach (var c in addedColumns)
-            values[c] = _diffDataset.MetadataValues(c);
-
-        var byId = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = 0; i < _diffDataset.SampleIds.Length; i++)
-            byId[_diffDataset.SampleIds[i]] = i;
-
-        var clinical = SampleAnnotationTable.FromValues(
-            _diffDataset.SampleIds, addedColumns,
-            (id, col) => byId.TryGetValue(id, out var idx) ? values[col][idx] : null);
-
-        // MergedWith keeps what is already there on a name clash, so a clinical column sharing a
-        // name with one Skyline exported does not quietly replace it.
-        _qcExtraAnnotations = _qcExtraAnnotations.MergedWith(clinical);
-        PopulateGroupCombos();
-    }
-
-    /// <summary>Join the remembered clinical CSV to the loaded dataset and refresh the selectors.</summary>
-    private void ApplyClinicalToLoadedDataset()
-    {
-        if (_diffDataset is null || _clinicalCsvPath is null || !File.Exists(_clinicalCsvPath))
-            return;
-
         try
         {
-            var result = _diffDataset.AttachClinical(_clinicalCsvPath);
-            if (result.KeyColumn is null || result.AddedColumns.Count == 0)
-            {
-                DiffStatusText.Text =
-                    $"Additional metadata: nothing was added, because {result.DescribeRefusal()}.";
-                return;
-            }
-
-            // The QC pane draws the only sample PCA now, so its Group-by list has to learn about
-            // these columns too - otherwise attaching a clinical CSV would enrich the Volcano's
-            // covariates and leave the PCA unable to color by any of them, which is the split
-            // that put a second PCA in this pane in the first place.
-            PublishClinicalToQcPane(result.AddedColumns);
-
-            // The shared dataset cache (Markers pane, Dynamic Range detail window) holds the OTHER
-            // feature level, read before this join existed. GetCorrectedDatasetAsync reuses the
-            // Differential dataset when the directory and level both match - so the stale case is
-            // specifically the panes sitting on different levels, where the cached copy is returned
-            // as-is and the columns promised here never appear in it.
-            InvalidateMarkers();
-
-            // Refresh the group-by choices so the new clinical columns appear; select the first one.
-            using (SuppressDiff())
-            {
-                DiffGroupByCombo.ItemsSource = null;
-                DiffGroupByCombo.ItemsSource = _diffDataset.MetadataColumns;
-                DiffGroupByCombo.SelectedItem = result.AddedColumns[0];
-            }
-
-            _diffMemory.RememberGroupBy(result.AddedColumns[0]);
-            PopulateDiffGroupValues();
-            DiffStatusText.Text =
-                $"Attached {result.AddedColumns.Count} metadata column(s) via key '{result.KeyColumn}' " +
-                $"({result.Describe()}): {string.Join(", ", result.AddedColumns)}.";
+            await UseMetadataFileAsync(dlg.FileName);
         }
         catch (Exception ex)
         {
-            DiffStatusText.Text = $"Could not attach the additional metadata CSV: {ex.Message}";
+            ReportHandlerFailure(nameof(OnBrowseClinical), ex);
         }
+    }
+
+    /// <summary>Make <paramref name="path"/> the additional metadata file, in place of any chosen before.</summary>
+    private async Task UseMetadataFileAsync(string path)
+    {
+        ClinicalCsvBox.Text = path;
+        _pendingClinicalCsvPath = path;
+        if (RunDirectoryMustNotBeRead(OutputDirBox.Text))
+        {
+            ShowMetadataText(QcMetadataText, null);
+            ShowMetadataText(DiffMetadataText, null);
+            ShowMetadataText(MarkersMetadataText, null);
+            return;
+        }
+
+        TakePendingMetadataFile();
+        await ReloadForMetadataFileAsync();
+    }
+
+    /// <summary>
+    /// Whether <paramref name="dir"/> must not be read, by any pane, nor what was read from it dropped: a run
+    /// is writing it, or one stopped part way and left what was loaded before it as the only good copy.
+    /// Half-written files must not come up beside those, or be served to another pane in their place.
+    /// </summary>
+    private bool RunDirectoryMustNotBeRead(string? dir) =>
+        SameRunDirectory(_incompleteRunDir, dir)
+        && (_isRunning || _diffReadBeforeRun || _markersReadBeforeRun);
+
+    private const string ResultsKeptText =
+        "The last PRISM run into this directory did not finish, so its files are incomplete. The results loaded "
+        + "before that run are kept. To load others, run PRISM again, or enter the directory again to read it as it is.";
+
+    /// <summary>Make the file chosen last the one in use. The caller drops what was read with the other.</summary>
+    private void TakePendingMetadataFile()
+    {
+        if (_pendingClinicalCsvPath is not { } path)
+            return;
+        _pendingClinicalCsvPath = null;
+        _metadataFileReplaced = _clinicalCsvPath is not null;
+        _clinicalCsvPath = path;
+        _diffOpenOnJoined = true;
+    }
+
+    /// <summary>
+    /// When a run ends without finishing, or does not start: use the file chosen meanwhile, if nothing
+    /// loaded has to be kept from the incomplete directory. A run that finishes takes it itself.
+    /// </summary>
+    private async Task UsePendingMetadataFileAsync()
+    {
+        try
+        {
+            if (_pendingClinicalCsvPath is null || RunDirectoryMustNotBeRead(OutputDirBox.Text))
+                return;
+            TakePendingMetadataFile();
+            await ReloadForMetadataFileAsync();
+        }
+        catch (Exception ex)
+        {
+            ReportHandlerFailure(nameof(UsePendingMetadataFileAsync), ex);
+        }
+    }
+
+    /// <summary>
+    /// Drop everything read with the previous metadata file, and load the pane on screen again; the others
+    /// load on their next visit.
+    /// </summary>
+    /// <remarks>
+    /// Joining to the data already loaded instead would leave the previous file's columns on offer and its
+    /// contrast on screen under the new pickers. Only the panes that use the file are loaded: Spectrum
+    /// density reads merged_data through DuckDB, and starting that again while it is still being read is two
+    /// readers on two threads, which crashes the process (CLAUDE.md, the DuckDB.NET caution).
+    /// </remarks>
+    private async Task ReloadForMetadataFileAsync()
+    {
+        RememberDiffChoices();
+        DropDiffDataset();
+        InvalidateMarkers();
+
+        var pane = VizNavigation.Current(
+            ReferenceEquals(MainTabs.SelectedItem, VisualizationTab), VizNav.SelectedIndex);
+        if (pane == VizPane.Qc)
+            await EnsureQcLoadedAsync();
+        else if (pane == VizPane.Differential)
+            await LoadDifferentialAsync();
+        else if (pane == VizPane.Markers)
+            await LoadMarkersAsync();
     }
 
     private async void OnDiffViewChanged(object sender, SelectionChangedEventArgs e)
@@ -1721,6 +1965,12 @@ public partial class MainWindow
             DiffStatusText.Text = "Load a run first (point the output directory at a finished PRISM run).";
             return;
         }
+
+        // What is left of an analysis that was not run runs when the user changes it or clicks Run as set, not
+        // because focus left a box or a list was closed.
+        if (_diffNotRun && _diffLeftOver is { } left && CurrentDiffSetup().DifferencesFrom(left, DiffGroupNames()).Count == 0)
+            return;
+        NoteAskedAnalysis();
 
         // Anything already in flight is now stale, whatever order it finishes in.
         var request = ++_diffViewRequest;
@@ -2142,6 +2392,43 @@ public partial class MainWindow
     private static string UnpairedSuffix(UnpairedReason reason) =>
         DetectionAnalysis.UnpairedNote(reason) is { } note ? " " + note : string.Empty;
 
+    // The detection read in flight, if any, and which run's it is: InvalidateDifferential moves on the
+    // version, so a read that finishes after the run was replaced is not kept.
+    private Task<DetectionMatrixData>? _detectionReading;
+    private int _detectionVersion;
+
+    /// <summary>
+    /// The directory's detection matrix, read at most once at a time. The view can be asked for again while
+    /// the first read is going - another metadata file reloads the pane - and a second DuckDB read beside it
+    /// crashes the process (CLAUDE.md, the DuckDB.NET caution), so a later caller waits and takes that one.
+    /// </summary>
+    /// <returns>Null when the read was not started: the request is stale, or a run has begun.</returns>
+    private async Task<DetectionMatrixData?> GetDetectionAsync(string dir, int request)
+    {
+        while (_detectionReading is { IsCompleted: false } running)
+            await Task.WhenAny(running); // not awaited itself: its failure belongs to whoever started it
+        if (_detectionData is not null && _detectionDir == dir)
+            return _detectionData;
+        // Asked again after the wait: a run reads and writes through DuckDB too.
+        if (!StillCurrent(request) || _isRunning)
+            return null;
+
+        _detectionReading = ReadDetectionAsync(dir, _detectionVersion);
+        return await _detectionReading;
+    }
+
+    private async Task<DetectionMatrixData> ReadDetectionAsync(string dir, int version)
+    {
+        var det = await Task.Run(() => DetectionMatrix.Load(dir, 0.01, null));
+        if (version == _detectionVersion)
+        {
+            _detectionData = det;
+            _detectionDir = dir;
+        }
+
+        return det;
+    }
+
     private async Task RunDetectionAsync(int request)
     {
         if (!TryGetGroups(out _, out var a, out var b, out var aVal, out var bVal))
@@ -2166,27 +2453,41 @@ public partial class MainWindow
         }
         else
         {
+            const string runInProgress =
+                "A PRISM run is in progress - wait for it to finish before reading detection.";
             if (_isRunning)
             {
-                DiffStatusText.Text = "A PRISM run is in progress - wait for it to finish before reading detection.";
+                DiffStatusText.Text = runInProgress;
+                return;
+            }
+
+            if (RunDirectoryMustNotBeRead(dir))
+            {
+                DiffStatusText.Text = ResultsKeptText; // merged_data may be another run's than the arms and matrix
+                ClearDiffOutput();
                 return;
             }
 
             DiffStatusText.Text = "Loading detection matrix from merged_data...";
             try
             {
-                det = await Task.Run(() => DetectionMatrix.Load(dir!, 0.01, null));
+                var read = await GetDetectionAsync(dir, request);
                 if (!StillCurrent(request))
                     return;
+                if (read is null)
+                {
+                    DiffStatusText.Text = runInProgress;
+                    return;
+                }
+
+                det = read;
             }
             catch (Exception ex)
             {
-                DiffStatusText.Text = "Detection load failed (needs merged_data in the output dir): " + ex.Message;
+                if (StillCurrent(request))
+                    DiffStatusText.Text = "Detection load failed (needs merged_data in the output dir): " + ex.Message;
                 return;
             }
-
-            _detectionData = det;
-            _detectionDir = dir;
         }
 
         // Everything read off a WPF control is read here, on the UI thread, never inside the Task.Run:
@@ -2610,6 +2911,11 @@ public partial class MainWindow
         DiffGrid.ItemsSource = null;
         DiffPlot.Reset();
         DiffPlot.Refresh();
+        // With the points gone, a click or a selection in Skyline must not find the last contrast's.
+        _volcanoPoints = new List<(ScottPlot.Coordinates, string)>();
+        _volcanoRowById = new Dictionary<string, DifferentialRow>(StringComparer.Ordinal);
+        _volcanoGroupA = new List<int>();
+        _volcanoGroupB = new List<int>();
     }
 
     /// <summary>
@@ -2652,7 +2958,10 @@ public partial class MainWindow
             if (!IsInitialized)
                 return;
             UpdateDiffControls();
-            if (_diffSuppress || _diffDataset is null)
+            if (_diffSuppress)
+                return;
+            ForgetAskedAnalysis(); // another design is another question, also while the data is still loading
+            if (_diffDataset is null)
                 return;
             // A paired design with no pairing column yet is an incomplete request, not an error:
             // say what is missing and wait rather than throwing from the run.
@@ -2762,6 +3071,21 @@ public partial class MainWindow
         catch (Exception ex)
         {
             ReportHandlerFailure(nameof(OnDiffTickListClosed), ex);
+        }
+    }
+
+    /// <summary>Run after a reload that did not, because the new data lacks something that was chosen.</summary>
+    private async void OnDiffRunAsSet(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (_diffDataset is not null)
+                NoteAskedAnalysis();
+            await RunCurrentViewAsync();
+        }
+        catch (Exception ex)
+        {
+            ReportHandlerFailure(nameof(OnDiffRunAsSet), ex);
         }
     }
 

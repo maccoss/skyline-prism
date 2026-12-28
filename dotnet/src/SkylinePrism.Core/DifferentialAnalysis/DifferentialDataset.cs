@@ -122,9 +122,19 @@ public sealed record ClinicalAttachResult(
         return line;
     }
 
+    /// <summary>
+    /// The whole outcome as one sentence for a status line: joined and how completely, or not and why.
+    /// </summary>
+    public string DescribeOutcome()
+        => AddedColumns.Count == 0
+            ? $"Additional metadata: nothing was added, because {DescribeRefusal()}."
+            : $"Additional metadata joined via key '{KeyColumn}' ({Describe()}).";
+
     /// <summary>Why nothing was joined, and what would work - for the CLI and the pane alike.</summary>
     public string DescribeRefusal()
     {
+        if (KeyColumn is not null)
+            return $"the table has no column besides '{KeyColumn}', which identifies the samples";
         var rate = (MatchRate * 100).ToString("0", CultureInfo.InvariantCulture);
         var line = $"no column identifies the samples (the best matches {rate}% of them)";
         if (AmbiguousSamples.Count > 0)
@@ -146,6 +156,7 @@ public sealed class DifferentialDataset
 {
     private readonly Dictionary<string, string?[]> _metaByColumn;
     private readonly List<string> _metadataColumns;
+    private readonly int _runColumnCount; // the run's own metadata columns come first; joined ones follow
     private readonly string[] _featureGroups;
     private readonly string[] _featureAccessions;
     private readonly string[] _featureProteinNames;
@@ -170,6 +181,7 @@ public sealed class DifferentialDataset
         IdColumn = idColumn;
         LabelColumn = labelColumn;
         _metadataColumns = metadataColumns.ToList();
+        _runColumnCount = _metadataColumns.Count;
         _metaByColumn = metaByColumn;
     }
 
@@ -306,6 +318,9 @@ public sealed class DifferentialDataset
     /// <summary>Metadata columns available for building a contrast (e.g. sample_type, batch, ...).</summary>
     public IReadOnlyList<string> MetadataColumns => _metadataColumns;
 
+    /// <summary>The columns of <see cref="MetadataColumns"/> that came from additional metadata, not the run.</summary>
+    public IReadOnlyList<string> JoinedColumns => _metadataColumns.Skip(_runColumnCount).ToList();
+
     /// <summary>Metadata values for <paramref name="column"/>, aligned to <see cref="SampleIds"/>.</summary>
     public string?[] MetadataValues(string column) =>
         _metaByColumn.TryGetValue(column, out var v)
@@ -339,6 +354,31 @@ public sealed class DifferentialDataset
     public IReadOnlyList<string> AttachedClinicalCsvs => _attachedClinical;
 
     /// <summary>
+    /// What became of the last additional metadata CSV this dataset was given, in one sentence, or null
+    /// when it was given none. Kept with the data so that every pane drawing it can say so: a pane that
+    /// says nothing leaves a missing column looking like a table that never had it.
+    /// </summary>
+    public string? AdditionalMetadataStatus { get; private set; }
+
+    /// <summary>
+    /// <see cref="AttachClinical"/> for a pane, where a file that cannot be read adds nothing but must not
+    /// stop the data from loading. The outcome, the error included, is in
+    /// <see cref="AdditionalMetadataStatus"/>; the result is null after an error.
+    /// </summary>
+    public ClinicalAttachResult? TryAttachClinical(string clinicalCsvPath)
+    {
+        try
+        {
+            return AttachClinical(clinicalCsvPath);
+        }
+        catch (Exception ex)
+        {
+            AdditionalMetadataStatus = $"Could not attach the additional metadata CSV: {ex.Message}";
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Join a clinical metadata CSV to the samples, ported from the explorer's <c>attach_clinical</c>.
     /// The identifier column is auto-detected by value (<c>infer_clinical_key</c>): the column whose
     /// values best match the sample names, preferring near one-to-one columns so a low-cardinality
@@ -356,8 +396,15 @@ public sealed class DifferentialDataset
     /// </remarks>
     public ClinicalAttachResult AttachClinical(string clinicalCsvPath)
     {
+        var result = JoinClinical(clinicalCsvPath);
+        AdditionalMetadataStatus = result.DescribeOutcome();
+        return result;
+    }
+
+    private ClinicalAttachResult JoinClinical(string clinicalCsvPath)
+    {
         if (!File.Exists(clinicalCsvPath))
-            throw new FileNotFoundException($"Clinical CSV not found: {clinicalCsvPath}", clinicalCsvPath);
+            throw new FileNotFoundException($"Additional metadata CSV not found: {clinicalCsvPath}", clinicalCsvPath);
 
         var n = SampleIds.Length;
         var lines = SharedFile.ReadAllLines(clinicalCsvPath);
@@ -395,7 +442,12 @@ public sealed class DifferentialDataset
         {
             if (c == keyIdx)
                 continue;
-            var name = _metaByColumn.ContainsKey(header[c]) ? header[c] + "_clin" : header[c];
+            // A spreadsheet saved with empty columns to the right has headers that are blank.
+            if (string.IsNullOrWhiteSpace(header[c]))
+                continue;
+            var name = header[c];
+            for (var copy = 1; _metaByColumn.ContainsKey(name); copy++)
+                name = header[c] + (copy == 1 ? "_clin" : "_clin" + copy.ToString(CultureInfo.InvariantCulture));
             var values = new string?[n];
             for (var i = 0; i < n; i++)
             {

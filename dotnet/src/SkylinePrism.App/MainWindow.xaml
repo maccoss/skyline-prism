@@ -459,6 +459,8 @@
                                 <TextBlock Text="(toggle View for before/after; PCA/CV/Intensity are interactive)"
                                            VerticalAlignment="Center" Margin="16,0,0,0" Foreground="#888" />
                             </StackPanel>
+                            <TextBlock x:Name="QcMetadataText" DockPanel.Dock="Top" Foreground="#666"
+                                       TextWrapping="Wrap" Margin="8,2,8,2" Visibility="Collapsed" />
                             <Grid>
                                 <sp:WpfPlot x:Name="QcPlot" />
                                 <Image x:Name="QcImage" Visibility="Collapsed" Stretch="Uniform" Margin="4" />
@@ -998,12 +1000,19 @@
                             </DockPanel>
                             <TextBlock x:Name="DiffRunWarningText" DockPanel.Dock="Top" Foreground="#8A6D00"
                                        TextWrapping="Wrap" Margin="8,4,8,2" Visibility="Collapsed" />
+                            <TextBlock x:Name="DiffMetadataText" DockPanel.Dock="Top" Foreground="#666"
+                                       TextWrapping="Wrap" Margin="8,4,8,2" Visibility="Collapsed" />
                             <DockPanel DockPanel.Dock="Top" Margin="8,2,8,4">
                                 <!-- Shown only once work has run past a second (BeginDiffBusy). -->
                                 <ProgressBar x:Name="DiffProgress" DockPanel.Dock="Left" Width="120" Height="12"
                                              Margin="0,0,10,0" VerticalAlignment="Center" IsIndeterminate="True"
                                              Visibility="Collapsed"
                                              AutomationProperties.Name="Differential analysis running" />
+                                <!-- Only after a reload was not run because a chosen setting has gone. -->
+                                <Button x:Name="DiffRunAsSetButton" DockPanel.Dock="Right" Content="Run as set"
+                                        Padding="8,1" Margin="10,0,0,0" VerticalAlignment="Center"
+                                        Visibility="Collapsed" Click="OnDiffRunAsSet"
+                                        ToolTip="Run the analysis with the settings as they are now" />
                                 <TextBlock x:Name="DiffStatusText" Foreground="#888" TextWrapping="Wrap"
                                            VerticalAlignment="Center" />
                             </DockPanel>
@@ -1077,6 +1086,8 @@
                                     AutomationProperties.Name="Expand Markers settings"
                                     Click="OnMarkersSettingsExpand" ToolTip="Show the settings" />
                             <TextBlock x:Name="MarkersRunWarningText" DockPanel.Dock="Top" Foreground="#8A6D00"
+                                       TextWrapping="Wrap" Margin="8,6,8,0" Visibility="Collapsed" />
+                            <TextBlock x:Name="MarkersMetadataText" DockPanel.Dock="Top" Foreground="#666"
                                        TextWrapping="Wrap" Margin="8,6,8,0" Visibility="Collapsed" />
                             <TextBlock x:Name="MarkersStatusText"
                             Foreground="#888" TextWrapping="Wrap" Margin="8,6,8,2" DockPanel.Dock="Top" />
