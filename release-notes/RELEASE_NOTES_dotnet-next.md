@@ -10,9 +10,11 @@ as the GitHub Release description and fails if it is missing.
 
 - A replicate with no sample type or batch in its own Skyline document no longer takes them from a
   replicate of the same name in another document. A pool left as `Unknown` in one plate's document was
-  typed by a different plate's pool of that name, and the sample name patterns were never tried. If you set
-  the sample types in only one plate's document, set them in all of them: the run log now names each
-  replicate this affects. Only runs that give one metadata file per report are affected.
+  typed by a different plate's pool of that name, and the sample name patterns were never tried. The type
+  now comes from those patterns, and a missing batch is the one the rest of the replicate's document has,
+  if there is just one. If you set the sample types in only one plate's document, set them in all of them:
+  the run log now names each replicate this affects. Only runs that give one metadata file per report are
+  affected.
 
 ## Performance
 

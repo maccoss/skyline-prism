@@ -66,59 +66,91 @@ public sealed class ReplicateMetadata
         => replicate + SampleIdSeparator + documentLabel;
 
     /// <summary>
-    /// Sample type for a merged sample ID, or null when it has none and the name patterns decide. The
-    /// replicate's own document is the only one asked when it lists the replicate; see
-    /// <see cref="ListedByOwnDocument"/>.
+    /// Sample type for a merged sample ID, or null when it has none and the name patterns decide.
+    ///
+    /// <para>When the replicate's own document lists it in a file that has the column, that row settles it,
+    /// even unset. Falling back to the bare replicate name there took the value from a same-named replicate
+    /// in ANOTHER document: a plate whose "Pool_01" was never typed got the type of a different plate's
+    /// "Pool_01", and the name patterns were never tried. The bare name is still the answer when the
+    /// documents are unknown (one metadata file for several inputs), when the sample is missing from its
+    /// own file, and when that file has no such column - one file of types and one of batches, say.</para>
     /// </summary>
     public string? TypeFor(string sampleId, string replicate)
-        => ListedByOwnDocument(sampleId)
+        => _typeSettled.Contains(sampleId)
             ? TypeBySampleId.GetValueOrDefault(sampleId)
             : TypeByReplicate.GetValueOrDefault(replicate);
 
     /// <summary>Batch for a merged sample ID, by the same rule as <see cref="TypeFor"/>.</summary>
     public string? BatchFor(string sampleId, string replicate)
-        => ListedByOwnDocument(sampleId)
+        => _batchSettled.Contains(sampleId)
             ? BatchBySampleId.GetValueOrDefault(sampleId)
             : BatchByReplicate.GetValueOrDefault(replicate);
 
     /// <summary>Whether any batch annotation applies to this sample, by the same rule as <see cref="TypeFor"/>.</summary>
     public bool HasBatchFor(string sampleId, string replicate) => BatchFor(sampleId, replicate) is not null;
 
-    /// <summary>
-    /// Whether the metadata of the sample's own document has a row for it. Such a row settles the type and
-    /// batch even when it leaves them unset. Falling back to the bare replicate name there took the value
-    /// from a same-named replicate in ANOTHER document: a plate whose "Pool_01" was never typed got the
-    /// type of a different plate's "Pool_01", and the name patterns were never tried. The bare name is
-    /// still the answer when the documents are unknown (one metadata file for several inputs) or the
-    /// sample is missing from its own file.
-    /// </summary>
-    private bool ListedByOwnDocument(string sampleId) => ValuesBySampleId.ContainsKey(sampleId);
+    // Whether this file has the column at all, and - once documents are merged - the sample IDs whose own
+    // document's file has it. See TypeFor.
+    private bool _hasTypeColumn;
+    private bool _hasBatchColumn;
+    private readonly HashSet<string> _typeSettled = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _batchSettled = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Say which replicates have no sample type (or batch) in their own document while a same-named one in
-    /// another document has. Annotating the pools in one plate's document only is an easy mistake, and
-    /// those replicates are then typed by their names.
+    /// Handle and report the replicates whose own document leaves the type or batch unset while a same-named
+    /// one in another document has it - which is what annotating the pools in one plate's document only
+    /// looks like. The type is left to the name patterns. The batch is the one the rest of the replicate's
+    /// document agrees on, if it agrees: left unset it would become a batch of its own named after the
+    /// document, which ComBat refuses when it holds one sample and corrects as a plate when it holds more.
     /// </summary>
-    private void WarnOfValuesSetOnlyElsewhere(Action<string> log)
+    private void ResolveValuesSetOnlyElsewhere(Action<string>? log)
     {
-        Warn("sample type", TypeBySampleId, TypeByReplicate,
-            "Typed by the sample name patterns instead");
-        Warn("batch", BatchBySampleId, BatchByReplicate,
-            "Batched as if they had no batch annotation");
+        var untyped = SetOnlyElsewhere(_typeSettled, TypeBySampleId, TypeByReplicate);
+        if (untyped.Count > 0)
+            log?.Invoke(Warning(untyped, "sample type")
+                + " They are typed by the sample name patterns; set the sample type in each document to change that.");
 
-        void Warn(string what, Dictionary<string, string> own, Dictionary<string, string> anyDocument, string instead)
+        var batchesByDocument = BatchBySampleId
+            .GroupBy(kv => DocumentOf(kv.Key), kv => kv.Value, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Distinct(StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
+        var filled = new List<string>();
+        var left = new List<string>();
+        foreach (var id in SetOnlyElsewhere(_batchSettled, BatchBySampleId, BatchByReplicate))
         {
-            var names = ValuesBySampleId.Keys
-                .Where(id => !own.ContainsKey(id)
-                    && anyDocument.ContainsKey(id[..id.LastIndexOf(SampleIdSeparator, StringComparison.Ordinal)]))
-                .OrderBy(id => id, StringComparer.Ordinal)
-                .ToList();
-            if (names.Count > 0)
-                log($"Replicates metadata: WARNING - {names.Count} replicate(s) have no {what} in their own "
-                    + $"document, though a replicate of the same name in another document has one "
-                    + $"({NamePreview.Of(names, 3)}). {instead}; set the {what} in each document to change that.");
+            if (batchesByDocument.GetValueOrDefault(DocumentOf(id)) is [var only])
+            {
+                BatchBySampleId[id] = only;
+                filled.Add(id);
+            }
+            else
+            {
+                left.Add(id);
+            }
         }
+        if (filled.Count > 0)
+            log?.Invoke(Warning(filled, "batch") + " They are put in the batch the rest of their document has.");
+        if (left.Count > 0)
+            log?.Invoke(Warning(left, "batch")
+                + " Their document does not give one batch to use, so they are treated as having no batch "
+                + "annotation; set the batch in each document to change that.");
+
+        static string Warning(IReadOnlyList<string> ids, string what)
+            => $"Replicates metadata: WARNING - {ids.Count} replicate(s) have no {what} in their own document, "
+               + $"though a replicate of the same name in another document has one ({NamePreview.Of(ids, 3)}).";
     }
+
+    private static List<string> SetOnlyElsewhere(
+        HashSet<string> settled, Dictionary<string, string> own, Dictionary<string, string> anyDocument)
+        => settled
+            .Where(id => !own.ContainsKey(id) && anyDocument.ContainsKey(id[..SeparatorIndex(id)]))
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
+
+    private static string DocumentOf(string sampleId)
+        => sampleId[(SeparatorIndex(sampleId) + SampleIdSeparator.Length)..];
+
+    private static int SeparatorIndex(string sampleId)
+        => sampleId.LastIndexOf(SampleIdSeparator, StringComparison.Ordinal);
 
     private static readonly string[] ReplicateCols = { "Replicate", "Replicate Name", "ReplicateName", "ReplicateLocator" };
     private static readonly string[] SampleTypeCols = { "Sample Type", "SampleType" };
@@ -164,7 +196,14 @@ public sealed class ReplicateMetadata
                 foreach (var kv in md.BatchByReplicate)
                     md.BatchBySampleId[QualifiedKey(kv.Key, label!)] = kv.Value;
                 foreach (var kv in md.ValuesByReplicate)
-                    md.ValuesBySampleId[QualifiedKey(kv.Key, label!)] = kv.Value;
+                {
+                    var id = QualifiedKey(kv.Key, label!);
+                    md.ValuesBySampleId[id] = kv.Value;
+                    if (md._hasTypeColumn)
+                        md._typeSettled.Add(id);
+                    if (md._hasBatchColumn)
+                        md._batchSettled.Add(id);
+                }
             }
 
             if (merged is null)
@@ -184,14 +223,15 @@ public sealed class ReplicateMetadata
                 merged.ValuesByReplicate[kv.Key] = kv.Value;
             foreach (var kv in md.ValuesBySampleId)
                 merged.ValuesBySampleId[kv.Key] = kv.Value;
+            merged._typeSettled.UnionWith(md._typeSettled);
+            merged._batchSettled.UnionWith(md._batchSettled);
             // Union, in first-seen order: documents in one cohort normally share their annotations, but
             // a column present in only one of them is still that document's data and still goes out.
             foreach (var name in md.ColumnNames)
                 if (!merged.ColumnNames.Contains(name, StringComparer.Ordinal))
                     merged.ColumnNames.Add(name);
         }
-        if (log is not null)
-            merged?.WarnOfValuesSetOnlyElsewhere(log);
+        merged?.ResolveValuesSetOnlyElsewhere(log);
         return merged;
     }
 
@@ -307,6 +347,8 @@ public sealed class ReplicateMetadata
             }
         }
 
+        md._hasTypeColumn = typeIdx >= 0;
+        md._hasBatchColumn = batchIdx >= 0;
         log?.Invoke(
             $"Replicates metadata: replicate='{header[repIdx]}'"
             + (typeIdx >= 0 ? $", type='{header[typeIdx]}'" : ", type=(none)")

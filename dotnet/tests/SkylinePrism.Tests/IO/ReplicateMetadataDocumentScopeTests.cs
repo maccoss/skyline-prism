@@ -119,8 +119,8 @@ public class ReplicateMetadataDocumentScopeTests
             : ReplicateMetadata.TryLoad(new[] { b, a }, log.Add, batchColumn: "Plate", documentLabels: new[] { "plate_b", "plate_a" });
 
         Assert.Null(md!.TypeFor("Pool_A__@__plate_a", "Pool_A"));
-        Assert.Null(md.BatchFor("Pool_A__@__plate_a", "Pool_A"));
-        Assert.False(md.HasBatchFor("Pool_A__@__plate_a", "Pool_A"));
+        // Not plate B's P2, and not nothing: the rest of plate A is P1.
+        Assert.Equal("P1", md.BatchFor("Pool_A__@__plate_a", "Pool_A"));
         Assert.Equal("reference", md.TypeFor("Pool_A__@__plate_b", "Pool_A"));
         Assert.Equal("P2", md.BatchFor("Pool_A__@__plate_b", "Pool_A"));
 
@@ -130,6 +130,41 @@ public class ReplicateMetadataDocumentScopeTests
         Assert.Contains("1 replicate(s) have no sample type", warnings[0], StringComparison.Ordinal);
         Assert.Contains("1 replicate(s) have no batch", warnings[1], StringComparison.Ordinal);
         Assert.All(warnings, w => Assert.Contains("Pool_A__@__plate_a", w, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void BatchUnsetInADocumentOfSeveralBatches_IsLeftUnset()
+    {
+        var a = WriteCsv("plate_a.metadata.csv", "Replicate,Plate\nPool_A,\nStudy_01,P1\nStudy_03,P3\n");
+        var b = WriteCsv("plate_b.metadata.csv", "Replicate,Plate\nPool_A,P2\nStudy_02,P2\n");
+        var log = new List<string>();
+
+        var md = ReplicateMetadata.TryLoad(
+            new[] { a, b }, log.Add, batchColumn: "Plate", documentLabels: new[] { "plate_a", "plate_b" });
+
+        Assert.Null(md!.BatchFor("Pool_A__@__plate_a", "Pool_A"));
+        Assert.False(md.HasBatchFor("Pool_A__@__plate_a", "Pool_A"));
+        Assert.Contains(log, l => l.Contains("Pool_A__@__plate_a", StringComparison.Ordinal)
+            && l.Contains("does not give one batch to use", StringComparison.Ordinal));
+    }
+
+    // -i a.csv b.csv -m types.csv batches.csv: as many metadata files as reports, but each covers both
+    // documents and holds one of the two columns.
+    [Fact]
+    public void FilesSplitByColumn_StillCombine()
+    {
+        var types = WriteCsv("types.csv", "Replicate,Sample Type\nPool_1,Standard\nPool_2,Standard\n");
+        var log = new List<string>();
+        var batches = WriteCsv("batches.csv", "Replicate,Batch\nPool_1,P1\nPool_2,P2\n");
+        var md = ReplicateMetadata.TryLoad(
+            new[] { types, batches }, log.Add, documentLabels: new[] { "a", "b" });
+
+        foreach (var (id, rep, batch) in new[] { ("Pool_1__@__a", "Pool_1", "P1"), ("Pool_2__@__b", "Pool_2", "P2") })
+        {
+            Assert.Equal("reference", md!.TypeFor(id, rep));
+            Assert.Equal(batch, md.BatchFor(id, rep));
+        }
+        Assert.DoesNotContain(log, l => l.Contains("WARNING", StringComparison.Ordinal));
     }
 
     [Fact]
