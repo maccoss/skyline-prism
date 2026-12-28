@@ -96,7 +96,7 @@ public partial class MainWindow
 
         var level = MarkersSelectedLevel();
         // As in LoadDifferentialAsync: a read now would take files that are half written.
-        if (MarkersDataMustBeKept(dir) && !CorrectedDatasetIsLoaded(dir, level))
+        if (RunDirectoryMustNotBeRead(dir) && !CorrectedDatasetIsLoaded(dir, level))
         {
             if (_markersActive is { } shown)
             {
@@ -319,19 +319,12 @@ public partial class MainWindow
         _qcJoinedFor = null; // the QC pane's additional metadata comes from the same data
     }
 
-    /// <summary>
-    /// Whether <paramref name="dir"/> must not be read: a run is writing it, or one stopped part way and what
-    /// was loaded before it is the only good copy.
-    /// </summary>
-    private bool MarkersDataMustBeKept(string? dir) =>
-        SameRunDirectory(_incompleteRunDir, dir) && (_isRunning || _markersReadBeforeRun);
-
     private async void OnMarkersReload(object sender, System.Windows.RoutedEventArgs e)
     {
         try
         {
             // Only the panels are read again where the data could not be.
-            if (!MarkersDataMustBeKept(OutputDirBox.Text))
+            if (!RunDirectoryMustNotBeRead(OutputDirBox.Text))
                 InvalidateMarkers();
             await LoadMarkersAsync();
         }

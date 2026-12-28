@@ -51,6 +51,12 @@ public partial class MainWindow
             return;
         }
 
+        if (RunDirectoryMustNotBeRead(dir))
+        {
+            DiffStatusText.Text = ResultsKeptText; // the report reads the files again
+            return;
+        }
+
         if (!TryBuildQuantRequest(dir, out var request, out var problem))
         {
             DiffStatusText.Text = problem;
@@ -112,6 +118,12 @@ public partial class MainWindow
         if (_diffDataset is null)
         {
             problem = "Load a run and set up a contrast before writing a quant report.";
+            return false;
+        }
+
+        if (_diffNotRun)
+        {
+            problem = "The analysis was not run with this data. Change its settings, or click Run as set, first.";
             return false;
         }
 

@@ -2569,8 +2569,12 @@ public partial class MainWindow : Window
     /// </remarks>
     private async Task<bool> EnsureQcJoinedAsync(string dir)
     {
-        if (_clinicalCsvPath is not { } file || _qcJoinedFor == (dir, file)
-            || (_isRunning && SameRunDirectory(_incompleteRunDir, dir)))
+        if (_clinicalCsvPath is not { } file || _qcJoinedFor == (dir, file))
+            return false;
+        var level = File.Exists(Path.Combine(dir, "corrected_proteins.parquet"))
+            ? FeatureLevel.Protein
+            : FeatureLevel.Peptide;
+        if (RunDirectoryMustNotBeRead(dir) && !CorrectedDatasetIsLoaded(dir, level))
             return false;
 
         var joined = SampleAnnotationTable.Empty;
@@ -2580,9 +2584,6 @@ public partial class MainWindow : Window
         var request = ++_qcJoinRequest;
         try
         {
-            var level = File.Exists(Path.Combine(dir, "corrected_proteins.parquet"))
-                ? FeatureLevel.Protein
-                : FeatureLevel.Peptide;
             var ds = await GetCorrectedDatasetAsync(dir, level);
             joined = QcGroupColumns.JoinedAnnotations(ds);
             status = ds.AdditionalMetadataStatus;

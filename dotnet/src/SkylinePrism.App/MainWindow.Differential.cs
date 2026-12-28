@@ -283,6 +283,8 @@ public partial class MainWindow
     /// <summary>Forget the loaded matrix so the pane reloads on its next show (new dir / new run).</summary>
     private void InvalidateDifferential()
     {
+        if (_diffBusy?.IsBusy == true && DiffStatusText.Text != DiffLoadingText)
+            DiffStatusText.Text = "Stopped: the output directory changed, or a run finished. Open the pane again to load it.";
         DropDiffDataset();
         // A new directory is a new run with its own controls, so the prior-source default applies
         // again. Without this, opening a run WITHOUT controls and then one WITH them would leave
@@ -308,6 +310,8 @@ public partial class MainWindow
         _diffDataset = null;
         DiffRunAsSetButton.Visibility = Visibility.Collapsed;
         _diffReadBeforeRun = false;
+        EnableDiffDataPickers();
+        _diffViewRequest++; // a contrast still running was asked for with this data
         _diffRequest++;
         _diffLoading = false;
     }
@@ -678,6 +682,7 @@ public partial class MainWindow
             if (!IsInitialized || _diffSuppress || _diffDataset is null)
                 return;
             UpdateDiffControls();
+            _diffNotRun = false; // a choice, also where it leaves every sample in, as no ticked value does
             await RunCurrentViewAsync();
         }
         catch (Exception ex)
@@ -907,6 +912,9 @@ public partial class MainWindow
             return;
         }
 
+        RefreshDiffCovariateOffer();
+        EnableDiffDataPickers();
+
         // The subject column is meaningful under a paired design, a blocked one and a within-subject
         // trend, and - optional there, "(none)" to leave it out - an interaction; nowhere else.
         var pairVisibility = design.AcceptsSubjects() ? Visibility.Visible : Visibility.Collapsed;
@@ -1040,8 +1048,7 @@ public partial class MainWindow
         }
 
         DiffCovariatesLabel.IsEnabled = moderated;
-        DiffCovariatesCombo.IsEnabled = moderated;
-        DiffCovariateRows.IsEnabled = moderated;
+        DiffCovariatesCombo.IsEnabled = DiffCovariateRows.IsEnabled = moderated && _diffDataset is not null;
         RefreshDiffCovariateRows();
     }
 
@@ -1272,10 +1279,11 @@ public partial class MainWindow
             return; // already current for this directory + level
 
         // Nor one that a run left incomplete, while results from before that run are loaded.
-        if (_diffReadBeforeRun && SameRunDirectory(_incompleteRunDir, dir))
+        if (RunDirectoryMustNotBeRead(dir))
         {
-            using (SuppressDiff())
-                SelectLevel(DiffLevelCombo, _diffLoadedLevel);
+            if (_diffLoaded)
+                using (SuppressDiff())
+                    SelectLevel(DiffLevelCombo, _diffLoadedLevel);
             DiffStatusText.Text = ResultsKeptText;
             return;
         }
@@ -1286,6 +1294,7 @@ public partial class MainWindow
         DiffStatusText.Text = DiffLoadingText;
         DiffRunAsSetButton.Visibility = Visibility.Collapsed;
         var request = ++_diffRequest;
+        _diffViewRequest++; // as in DropDiffDataset: the plot of the other level must not come up over this
 
         DifferentialDataset ds;
         string? inferredOrganism;
@@ -1353,6 +1362,9 @@ public partial class MainWindow
         if (_clinicalCsvPath is not null)
             ds.TryAttachClinical(_clinicalCsvPath);
         ShowMetadataStatus(DiffMetadataText, ds);
+        // Kept by name, then emptied: a tick for a column this data does not have would be looked up in it.
+        RememberDiffChoices();
+        _diffCovariateValues = new List<DiffCovariateChoice>();
         ChooseDiffDesignAndGroup(ds);
         RefreshMarkersGroupBy(ds);
 
@@ -1391,15 +1403,17 @@ public partial class MainWindow
             return;
         }
 
-        if (CurrentDiffSetup().DifferencesFrom(asked, _diffAValues.Select(v => v.Name).ToList()) is { Count: > 0 } changes)
+        if (CurrentDiffSetup().DifferencesFrom(asked, DiffGroupNames()) is { Count: > 0 } changes)
         {
             _diffNotRun = true;
+            _diffLeftOver = CurrentDiffSetup();
             DiffStatusText.Text = $"Not run, because this data does not fit the last analysis: {string.Join("; ", changes)}. "
                 + "Change the settings, or run it as they are now.";
             DiffRunAsSetButton.Visibility = Visibility.Visible;
             return;
         }
 
+        _diffNotRun = false; // the data has all of it again
         await RunCurrentViewAsync();
     }
 
@@ -1407,6 +1421,30 @@ public partial class MainWindow
     // not fit it. Until the user acts, the pickers then hold what was left of it, which nobody chose.
     private DiffSetup? _diffAsked;
     private bool _diffNotRun;
+    private DiffSetup? _diffLeftOver;
+
+    // The Group by column the user picked, as against one a load opened on.
+    private string? _diffGroupPicked;
+
+    private List<string> DiffGroupNames() => _diffAValues.Select(v => v.Name).ToList();
+
+    /// <summary>
+    /// The pickers that list what is in the data are off while there is none: a choice made in what the last
+    /// data left there would be undone by the load, without a word.
+    /// </summary>
+    private void EnableDiffDataPickers()
+    {
+        if (DiffRestrictValuesCombo is null)
+            return; // the window is still being built
+        foreach (var picker in new[]
+                 {
+                     DiffGroupByCombo, DiffACombo, DiffBCombo, DiffPairByCombo, DiffTrendOverCombo,
+                     DiffRestrictColumnCombo, DiffRestrictValuesCombo,
+                 })
+            picker.IsEnabled = _diffDataset is not null;
+        if (_diffDataset is null)
+            DiffCovariatesCombo.IsEnabled = DiffCovariateRows.IsEnabled = false; // else as the test allows
+    }
 
     /// <summary>What the pickers say now, with only what the current design uses.</summary>
     private DiffSetup CurrentDiffSetup()
@@ -1453,7 +1491,7 @@ public partial class MainWindow
         var fileChosen = _diffOpenOnJoined;
         var firstFile = fileChosen && !_metadataFileReplaced;
         _diffOpenOnJoined = false;
-        if (_diffAsked?.GroupBy is { } group && ds.MetadataColumns.Contains(group)
+        if ((_diffAsked?.GroupBy ?? _diffGroupPicked) is { } group && ds.MetadataColumns.Contains(group)
             && (!firstFile || ds.JoinedColumns.Contains(group)))
         {
             _diffMemory.RememberGroupBy(group);
@@ -1463,6 +1501,8 @@ public partial class MainWindow
             && FirstGroupingColumn(ds.JoinedColumns, ds.MetadataValues) is { } joined)
         {
             _diffMemory.RememberGroupBy(joined);
+            if (firstFile)
+                _diffGroupPicked = null;
             if (firstFile && !DiffIsTrend())
                 ForgetAskedAnalysis();
         }
@@ -1647,14 +1687,28 @@ public partial class MainWindow
         return on.Count == 0 ? "(pick one or more)" : string.Join(" + ", on);
     }
 
+    /// <summary>Offer the covariates again if the design has gained or lost its Group by since.</summary>
+    private void RefreshDiffCovariateOffer()
+    {
+        if (_diffCovariatesForTrend == DiffIsTrend() || _diffDataset is null || _diffArmsColumn is not { } col)
+            return;
+        RememberDiffChoices();
+        PopulateDiffCovariates(col);
+    }
+
+    private bool _diffCovariatesForTrend; // what the list was built for
+
     private void PopulateDiffCovariates(string groupByColumn)
     {
         if (_diffDataset is null)
             return;
 
-        // Any metadata column can be a covariate except the sample id itself and the contrast column.
+        // Any metadata column can be a covariate except the sample id itself and the contrast column, which
+        // a trend does not have: its Group by is hidden, and may be one the user adjusts for.
+        var contrast = DiffIsTrend() ? null : groupByColumn;
+        _diffCovariatesForTrend = DiffIsTrend();
         _diffCovariateValues = _diffDataset.MetadataColumns
-            .Where(c => c != groupByColumn && c != "sample")
+            .Where(c => c != contrast && c != "sample")
             .Select(c =>
             {
                 var inferred = CovariateTyping.Infer(c, _diffDataset.MetadataValues(c));
@@ -1759,7 +1813,8 @@ public partial class MainWindow
         {
             if (!IsInitialized || _diffSuppress || _diffDataset is null)
                 return;
-            _diffMemory.RememberGroupBy(DiffGroupByCombo.SelectedItem as string);
+            _diffGroupPicked = DiffGroupByCombo.SelectedItem as string;
+            _diffMemory.RememberGroupBy(_diffGroupPicked);
             PopulateDiffGroupValues();
             // A trend ignores the arms entirely, so changing the grouping column cannot move it.
             if (DiffIsTrend())
@@ -1803,7 +1858,7 @@ public partial class MainWindow
     {
         ClinicalCsvBox.Text = path;
         _pendingClinicalCsvPath = path;
-        if (MetadataFileMustWait())
+        if (RunDirectoryMustNotBeRead(OutputDirBox.Text))
         {
             ShowMetadataText(QcMetadataText, null);
             ShowMetadataText(DiffMetadataText, null);
@@ -1816,11 +1871,12 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Whether using another metadata file now would lose results that cannot be read back: a run is
-    /// writing this directory, or one stopped part way and left what was loaded before it as the only copy.
+    /// Whether <paramref name="dir"/> must not be read, by any pane, nor what was read from it dropped: a run
+    /// is writing it, or one stopped part way and left what was loaded before it as the only good copy.
+    /// Half-written files must not come up beside those, or be served to another pane in their place.
     /// </summary>
-    private bool MetadataFileMustWait() =>
-        SameRunDirectory(_incompleteRunDir, OutputDirBox.Text)
+    private bool RunDirectoryMustNotBeRead(string? dir) =>
+        SameRunDirectory(_incompleteRunDir, dir)
         && (_isRunning || _diffReadBeforeRun || _markersReadBeforeRun);
 
     private const string ResultsKeptText =
@@ -1846,7 +1902,7 @@ public partial class MainWindow
     {
         try
         {
-            if (_pendingClinicalCsvPath is null || MetadataFileMustWait())
+            if (_pendingClinicalCsvPath is null || RunDirectoryMustNotBeRead(OutputDirBox.Text))
                 return;
             TakePendingMetadataFile();
             await ReloadForMetadataFileAsync();
@@ -1872,7 +1928,6 @@ public partial class MainWindow
         RememberDiffChoices();
         DropDiffDataset();
         InvalidateMarkers();
-        _diffViewRequest++; // a contrast still running was asked for with the previous file
 
         var pane = VizNavigation.Current(
             ReferenceEquals(MainTabs.SelectedItem, VisualizationTab), VizNav.SelectedIndex);
@@ -1911,6 +1966,10 @@ public partial class MainWindow
             return;
         }
 
+        // What is left of an analysis that was not run runs when the user changes it or clicks Run as set, not
+        // because focus left a box or a list was closed.
+        if (_diffNotRun && _diffLeftOver is { } left && CurrentDiffSetup().DifferencesFrom(left, DiffGroupNames()).Count == 0)
+            return;
         NoteAskedAnalysis();
 
         // Anything already in flight is now stale, whatever order it finishes in.
@@ -2399,6 +2458,13 @@ public partial class MainWindow
             if (_isRunning)
             {
                 DiffStatusText.Text = runInProgress;
+                return;
+            }
+
+            if (RunDirectoryMustNotBeRead(dir))
+            {
+                DiffStatusText.Text = ResultsKeptText; // merged_data may be another run's than the arms and matrix
+                ClearDiffOutput();
                 return;
             }
 
@@ -3013,6 +3079,8 @@ public partial class MainWindow
     {
         try
         {
+            if (_diffDataset is not null)
+                NoteAskedAnalysis();
             await RunCurrentViewAsync();
         }
         catch (Exception ex)
