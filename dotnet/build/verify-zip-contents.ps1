@@ -14,8 +14,8 @@
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Zip,
-    # The instrument-file reader is deliberately absent from the CI pack job, which packages with
-    # AllowNoPwiz to avoid checking out and building pwiz on every push. Every PUBLISHED zip has it.
+    # Fail if the instrument-file reader is missing. CI, the release workflow and the local ship gate
+    # all pass it; leave it off only for a zip packaged with AllowNoPwiz on purpose.
     [switch]$RequireReader
 )
 $ErrorActionPreference = 'Stop'
