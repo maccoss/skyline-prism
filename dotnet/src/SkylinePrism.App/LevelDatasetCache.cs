@@ -55,6 +55,9 @@ internal sealed class LevelDatasetCache<T> where T : class
         string.Equals(dir, _dir, StringComparison.OrdinalIgnoreCase)
         && _loads.TryGetValue(level, out var load) && load.IsCompletedSuccessfully;
 
+    /// <summary>Whether anything has been read, or is being read.</summary>
+    public bool Any => _loads.Count > 0;
+
     /// <summary>
     /// Forget everything: a re-run into the same directory, or a metadata table joined since the
     /// matrices were read. A read still running completes for whoever awaits it, but is not reused.

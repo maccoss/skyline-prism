@@ -38,6 +38,8 @@ public class DiffContrastMemoryTests
 
         Assert.True(memory.TryGetArms("Purpose", PurposeValues, out var a, out _));
         Assert.Equal(new[] { "KI_control" }, a);
+        Assert.Equal(new[] { "Retired" }, memory.ArmsNotFound("Purpose", PurposeValues)); // so it is not rerun unasked
+        Assert.Empty(memory.ArmsNotFound("Sex", new[] { "Male" }));
     }
 
     /// <summary>

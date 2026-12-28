@@ -73,6 +73,14 @@ public partial class MainWindow
     // still loaded. Until it can be used, _clinicalCsvPath stays the file those results were joined to.
     private string? _pendingClinicalCsvPath;
 
+    // Whether a run has begun into this directory since the loaded results were read, so that they can no
+    // longer be read back from it.
+    private bool _diffReadBeforeRun;
+    private bool _markersReadBeforeRun;
+
+    // The arm values last ticked under the Group by column on screen that its data does not have.
+    private IReadOnlyList<string> _diffArmsNotFound = Array.Empty<string>();
+
     // Set when a file is chosen: the next load opens on its first column rather than on the last one used.
     private bool _diffOpenOnJoined;
     private List<DiffCovariateChoice> _diffCovariateValues = new();
@@ -298,6 +306,8 @@ public partial class MainWindow
         _diffLoaded = false;
         _diffLoadedDir = null;
         _diffDataset = null;
+        DiffRunAsSetButton.Visibility = Visibility.Collapsed;
+        _diffReadBeforeRun = false;
         _diffRequest++;
         _diffLoading = false;
     }
@@ -1255,7 +1265,8 @@ public partial class MainWindow
         ClearDiffOutput();
         ShowRunWarning(DiffRunWarningText, null);
         ShowMetadataStatus(DiffMetadataText, null);
-        DiffStatusText.Text = "Loading...";
+        DiffStatusText.Text = DiffLoadingText;
+        DiffRunAsSetButton.Visibility = Visibility.Collapsed;
         var request = ++_diffRequest;
 
         DifferentialDataset ds;
@@ -1305,8 +1316,9 @@ public partial class MainWindow
             return;
         }
 
-        var restriction = DiffIsTrend() ? DiffRestrictions() : Array.Empty<QuantRestriction>();
+        var before = DiffChoicesInUse();
         _diffDataset = ds;
+        _diffReadBeforeRun = false;
         ShowRunWarning(DiffRunWarningText, ds);
         _diffLoaded = true;
         _diffLoadedDir = dir;
@@ -1349,21 +1361,67 @@ public partial class MainWindow
             + (DiffIsTrend() ? "Pick the column to fit the trend over" : "Pick the arms to contrast")
             + "; it runs as you choose.";
 
-        // Not over more samples than the user chose: the values ticked under Restrict to may be gone.
-        var keptValues = DiffRestrictValues() ?? new List<string>();
-        if (restriction.FirstOrDefault() is { } was
-            && (DiffRestrictColumn() != was.Column || was.Values.Any(v => !keptValues.Contains(v))))
+        // The same contrast at the new level is what switching level asked for, so it runs at once
+        // rather than leaving the restored pickers over an empty plot. A trend has no arms to restore.
+        if (!restored && !(DiffIsTrend() && DiffTrendColumn() is not null))
+            return;
+
+        // Without something the user chose it would be another analysis, so that does not run by itself.
+        if (DiffChoicesNotIn(before, ds) is { Count: > 0 } missing)
         {
-            DiffStatusText.Text = $"Not run: the trend was restricted to {was.Column} = {string.Join(", ", was.Values)}, "
-                + "and this data does not have all of that. Check Restrict to; it runs as you choose.";
+            DiffStatusText.Text = $"Not run, because this data does not have: {string.Join("; ", missing)}. "
+                + "Change the settings, or run it as they are now.";
+            DiffRunAsSetButton.Visibility = Visibility.Visible;
             return;
         }
 
-        // The same contrast at the new level is what switching level asked for, so it runs at once
-        // rather than leaving the restored pickers over an empty plot. A trend has no arms to restore.
-        if (restored || (DiffIsTrend() && DiffTrendColumn() is not null))
-            await RunCurrentViewAsync();
+        await RunCurrentViewAsync();
     }
+
+    /// <summary>What the pickers have the current design use, by name: null or empty where it uses none.</summary>
+    private sealed record DiffChoices(string? GroupBy, string? Subject, string? Axis,
+        IReadOnlyList<string> Covariates, QuantRestriction? Restriction);
+
+    /// <remarks>Read from the pickers, which still show the choices once the dataset they came from is dropped.</remarks>
+    private DiffChoices DiffChoicesInUse()
+    {
+        var design = DiffSelectedDesign();
+        return new DiffChoices(
+            DiffIsTrend() ? null : DiffGroupByCombo.SelectedItem as string,
+            design.AcceptsSubjects() && DiffPairByCombo.SelectedItem is string s && s != SubjectNone ? s : null,
+            design.UsesAxis() ? DiffTrendColumn() : null,
+            SelectedCovariateNames(),
+            DiffIsTrend() ? DiffRestrictions().FirstOrDefault() : null);
+    }
+
+    /// <summary>
+    /// The choices of <paramref name="before"/> that <paramref name="ds"/> does not have, named for the
+    /// status line. Asked once the pickers have been filled from it.
+    /// </summary>
+    private List<string> DiffChoicesNotIn(DiffChoices before, DifferentialDataset ds)
+    {
+        bool Gone(string? column) => column is not null && !ds.MetadataColumns.Contains(column);
+        var missing = new List<string>();
+        if (Gone(before.GroupBy))
+            missing.Add($"the Group by column {before.GroupBy}");
+        if (!DiffIsTrend())
+            missing.AddRange(_diffArmsNotFound.Select(v => $"{DiffGroupByCombo.SelectedItem} = {v}"));
+        if (Gone(before.Subject))
+            missing.Add($"the Subject column {before.Subject}");
+        if (before.Axis is not null && DiffTrendColumn() != before.Axis)
+            missing.Add($"the trend column {before.Axis}");
+        missing.AddRange(before.Covariates.Where(Gone).Select(c => $"the covariate {c}"));
+        if (before.Restriction is { } r)
+        {
+            var ticked = DiffRestrictColumn() == r.Column ? DiffRestrictValues() : null;
+            missing.AddRange(r.Values.Where(v => ticked?.Contains(v) != true)
+                .Select(v => $"{r.Column} = {v}, which the trend was restricted to"));
+        }
+
+        return missing;
+    }
+
+    private const string DiffLoadingText = "Loading...";
 
     /// <summary>
     /// A load that finished or failed after it was no longer wanted: a newer one speaks for itself, but a
@@ -1371,7 +1429,7 @@ public partial class MainWindow
     /// </summary>
     private void SayIfDiffLoadWasDropped()
     {
-        if (!_diffLoading && !_diffLoaded)
+        if (!_diffLoading && !_diffLoaded && DiffStatusText.Text == DiffLoadingText)
             DiffStatusText.Text = "The output directory changed while this was loading. Open the pane again to load it.";
     }
 
@@ -1466,6 +1524,7 @@ public partial class MainWindow
 
         // The arms last ticked under this column; else the first two values, which is what the
         // single pickers did - anything more is an explicit choice by the user.
+        _diffArmsNotFound = _diffMemory.ArmsNotFound(col, values);
         var restored = _diffMemory.TryGetArms(col, values, out var keptA, out var keptB);
         _diffAValues = values
             .Select((v, i) => new QcGroupValue
@@ -1716,7 +1775,7 @@ public partial class MainWindow
     /// </summary>
     private bool MetadataFileMustWait() =>
         SameRunDirectory(_incompleteRunDir, OutputDirBox.Text)
-        && (_isRunning || _diffDataset is not null || _markersActive is not null);
+        && (_isRunning || _diffReadBeforeRun || _markersReadBeforeRun);
 
     /// <summary>Make the file chosen last the one in use. The caller drops what was read with the other.</summary>
     private void TakePendingMetadataFile()
@@ -1794,6 +1853,7 @@ public partial class MainWindow
 
     private async Task RunCurrentViewAsync()
     {
+        DiffRunAsSetButton.Visibility = Visibility.Collapsed;
         UpdateDiffMethodSummary();
         if (_diffDataset is null)
         {
@@ -2885,6 +2945,19 @@ public partial class MainWindow
         catch (Exception ex)
         {
             ReportHandlerFailure(nameof(OnDiffTickListClosed), ex);
+        }
+    }
+
+    /// <summary>Run after a reload that did not, because the new data lacks something that was chosen.</summary>
+    private async void OnDiffRunAsSet(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await RunCurrentViewAsync();
+        }
+        catch (Exception ex)
+        {
+            ReportHandlerFailure(nameof(OnDiffRunAsSet), ex);
         }
     }
 

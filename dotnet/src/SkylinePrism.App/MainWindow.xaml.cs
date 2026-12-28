@@ -1482,6 +1482,8 @@ public partial class MainWindow : Window
         // files may be half rewritten - so a stop or failure leaves them unopenable (see
         // UpdateReportButtonsAsync). Cleared only by finishing.
         _incompleteRunDir = outputDir.Trim();
+        _diffReadBeforeRun = _diffDataset is not null;
+        _markersReadBeforeRun = _markersActive is not null || _datasetCache?.Any == true;
 
         // Set by a locked-file failure the user chose to retry; acted on once the run is released.
         var retry = false;

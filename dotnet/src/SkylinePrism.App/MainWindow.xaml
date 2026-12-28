@@ -1008,6 +1008,11 @@
                                              Margin="0,0,10,0" VerticalAlignment="Center" IsIndeterminate="True"
                                              Visibility="Collapsed"
                                              AutomationProperties.Name="Differential analysis running" />
+                                <!-- Only after a reload was not run because a chosen setting has gone. -->
+                                <Button x:Name="DiffRunAsSetButton" DockPanel.Dock="Right" Content="Run as set"
+                                        Padding="8,1" Margin="10,0,0,0" VerticalAlignment="Center"
+                                        Visibility="Collapsed" Click="OnDiffRunAsSet"
+                                        ToolTip="Run the analysis with the settings as they are now" />
                                 <TextBlock x:Name="DiffStatusText" Foreground="#888" TextWrapping="Wrap"
                                            VerticalAlignment="Center" />
                             </DockPanel>

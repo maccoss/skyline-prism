@@ -127,6 +127,7 @@ public partial class MainWindow
             return; // another level, directory or metadata file was asked for while this one was read
 
         _markersActive = ds;
+        _markersReadBeforeRun |= _isRunning; // only what was already loaded is shown during a run
         ShowRunWarning(MarkersRunWarningText, ds);
         ShowMetadataStatus(MarkersMetadataText, ds);
 
@@ -311,6 +312,7 @@ public partial class MainWindow
     {
         _datasetCache?.Clear();
         _markersActive = null;
+        _markersReadBeforeRun = false;
         _markersRequest++; // one still being read is for the previous directory or metadata file
         _qcJoinedFor = null; // the QC pane's additional metadata comes from the same data
     }
@@ -319,7 +321,9 @@ public partial class MainWindow
     {
         try
         {
-            InvalidateMarkers();
+            // During a run into this directory only the panels are read again: the data could not be.
+            if (!(_isRunning && SameRunDirectory(_incompleteRunDir, OutputDirBox.Text)))
+                InvalidateMarkers();
             await LoadMarkersAsync();
         }
         catch (Exception ex)
