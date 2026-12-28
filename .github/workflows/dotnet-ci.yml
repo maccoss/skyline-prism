@@ -1,14 +1,16 @@
 # C# (.NET 10) CI - cross-platform CLI matrix + Windows tool packaging.
-# Scoped to dotnet/**: a docs-only change does not need the full matrix.
+# Scoped to what goes into a build, so a docs-only change does not run the full matrix. Besides
+# dotnet/**, that is .github/actions/** (the pwiz commit the reader builds from) and images/** (the
+# logo and screenshots packed into SkylinePrism.zip). Keep both path lists below the same.
 name: dotnet-ci
 
 on:
   push:
     branches: [main, develop, csharp-port]
-    paths: ['dotnet/**', 'global.json', '.github/workflows/dotnet-ci.yml']
+    paths: ['dotnet/**', 'global.json', 'images/**', '.github/actions/**', '.github/workflows/dotnet-ci.yml']
   pull_request:
     branches: [main]
-    paths: ['dotnet/**', 'global.json', '.github/workflows/dotnet-ci.yml']
+    paths: ['dotnet/**', 'global.json', 'images/**', '.github/actions/**', '.github/workflows/dotnet-ci.yml']
 
 defaults:
   run:
