@@ -797,6 +797,9 @@ because a change is small or because an agent is confident about it.
 1. **CI is green.** `dotnet-ci.yml`, every job. A PR from a fork does not run CI until a maintainer
    approves it (`gh api -X POST repos/maccoss/skyline-prism/actions/runs/<id>/approve`) - an
    unapproved run shows as `action_required` with a 0s duration, which is not a pass.
+   The workflow runs only when a PR touches `dotnet/**`, `global.json` or the workflow file itself.
+   A PR that touches none of them has no checks, and this gate does not apply to it: confirm that
+   from the PR's file list, not from the missing checks.
 2. **You ran `/code-review xhigh` on your branch before opening the PR, and its findings are
    addressed or answered.** A draft PR counts as opened. Name the level: without one, the command
    reuses whichever level was typed last. Run it again before merging if the PR has gained commits
@@ -1479,9 +1482,10 @@ Steps:
    `{version}` exactly - no trailing `.0` (it printed one up to v26.24.2; see `PrismVersion`).
 4. Commit, run `/code-review xhigh` and address its findings, open a PR to `main`, let CI go green
    (`dotnet-ci.yml`), review again if gate 2 calls for it, then **squash-merge** it with
-   the command under "Review and merge", which names the commit you checked. Always squash, for every PR, not just releases - `main`
-   keeps one commit per change. Write the squash commit message deliberately; it is the permanent
-   record, and the default (a concatenation of the branch's commits) is not.
+   the command under "Review and merge", which names the commit you checked. Always squash, for every
+   PR, not just releases - `main` keeps one commit per change. Write the squash commit message
+   deliberately; it is the permanent record, and the default (a concatenation of the branch's
+   commits) is not.
 5. Tag the squashed commit on `main` and push the tag:
    ```bash
    git tag dotnet-v{version} origin/main
