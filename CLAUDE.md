@@ -797,9 +797,11 @@ because a change is small or because an agent is confident about it.
 1. **CI is green.** `dotnet-ci.yml`, every job. A PR from a fork does not run CI until a maintainer
    approves it (`gh api -X POST repos/maccoss/skyline-prism/actions/runs/<id>/approve`) - an
    unapproved run shows as `action_required` with a 0s duration, which is not a pass.
-   The workflow runs only when a PR touches `dotnet/**`, `global.json` or the workflow file itself.
-   A PR that touches none of them has no checks, and this gate does not apply to it: confirm that
-   from the PR's file list, not from the missing checks.
+   The workflow is limited by path, so some PRs get no checks. That is a pass only when the PR's
+   file list shows nothing but documentation. If anything else that affects a build or a release gets
+   no checks, run the ship gate, `dotnet/build/package-and-verify.ps1`, on the branch and put the
+   result in the PR. `dotnet-release.yml` runs only on a tag, which the ship gate does not test, so
+   say in the PR how you checked a change to it.
 2. **You ran `/code-review xhigh` on your branch before opening the PR, and its findings are
    addressed or answered.** A draft PR counts as opened. Name the level: without one, the command
    reuses whichever level was typed last. Run it again before merging if the PR has gained commits
@@ -807,6 +809,8 @@ because a change is small or because an agent is confident about it.
    For Dependabot, or a contributor who cannot run the command, the maintainer runs
    `/code-review xhigh <PR number>` before merging, from an up-to-date `main` and not from the PR's
    branch: a branch can change the `.claude/` settings and the `CLAUDE.md` that the review loads.
+   The files on disk are then `main`'s, so first run `git fetch origin pull/<PR number>/head` and tell
+   the review to read the PR's files with `git show FETCH_HEAD:<path>`.
    "Addressed" means fixed or explicitly rejected with a reason in the PR or the commit message - a
    finding that is simply not mentioned reads as one nobody looked at. Reviews are wrong sometimes:
    verify before acting, and say so when you reject one.
@@ -928,9 +932,10 @@ The golden is covered above and is a gate. The rest of what a measurement change
 - Gates 1 and 2 above - green CI, `/code-review xhigh` run and answered, and run again if gate 2
   calls for it - are checked here, not assumed.
 - **Squash-merge, always**, and name the commit you checked:
-  `gh pr merge <PR number> --squash --delete-branch --match-head-commit <sha>`. Take the full SHA
-  from what gates 1 and 2 were checked on, not from the PR at merge time. Without it the command
-  merges whatever is newest, including a commit pushed after the review; with it, the merge is
+  `gh pr merge <PR number> --squash --delete-branch --match-head-commit <sha>`. Use the full
+  SHA of the newest commit you checked: the one CI passed on (or, with no CI, the last one you read),
+  once you have confirmed that every commit after the reviewed one only fixes its findings. Without
+  it the command merges whatever is newest, including a commit nobody checked; with it, the merge is
   refused if the PR has moved.
 - Write the squash message deliberately - it is the permanent record, and the default concatenation
   of branch commits is not a description of the change.
