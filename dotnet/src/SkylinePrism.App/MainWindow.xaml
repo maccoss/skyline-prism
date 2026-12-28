@@ -998,6 +998,8 @@
                             </DockPanel>
                             <TextBlock x:Name="DiffRunWarningText" DockPanel.Dock="Top" Foreground="#8A6D00"
                                        TextWrapping="Wrap" Margin="8,4,8,2" Visibility="Collapsed" />
+                            <TextBlock x:Name="DiffMetadataText" DockPanel.Dock="Top" Foreground="#666"
+                                       TextWrapping="Wrap" Margin="8,4,8,2" Visibility="Collapsed" />
                             <DockPanel DockPanel.Dock="Top" Margin="8,2,8,4">
                                 <!-- Shown only once work has run past a second (BeginDiffBusy). -->
                                 <ProgressBar x:Name="DiffProgress" DockPanel.Dock="Left" Width="120" Height="12"
@@ -1077,6 +1079,8 @@
                                     AutomationProperties.Name="Expand Markers settings"
                                     Click="OnMarkersSettingsExpand" ToolTip="Show the settings" />
                             <TextBlock x:Name="MarkersRunWarningText" DockPanel.Dock="Top" Foreground="#8A6D00"
+                                       TextWrapping="Wrap" Margin="8,6,8,0" Visibility="Collapsed" />
+                            <TextBlock x:Name="MarkersMetadataText" DockPanel.Dock="Top" Foreground="#666"
                                        TextWrapping="Wrap" Margin="8,6,8,0" Visibility="Collapsed" />
                             <TextBlock x:Name="MarkersStatusText"
                             Foreground="#888" TextWrapping="Wrap" Margin="8,6,8,2" DockPanel.Dock="Top" />

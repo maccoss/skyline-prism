@@ -293,6 +293,18 @@ public partial class MainWindow
         box.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>
+    /// Show what became of the additional metadata file
+    /// (<see cref="DifferentialDataset.AdditionalMetadataStatus"/>), on its own line for the same reason as
+    /// <see cref="ShowRunWarning"/>: its columns are in the Group by list only if the join worked, and a
+    /// sample it did not match is in no group, which has to stay readable after a contrast has run.
+    /// </summary>
+    private static void ShowMetadataStatus(System.Windows.Controls.TextBlock box, DifferentialDataset? ds)
+    {
+        box.Text = ds?.AdditionalMetadataStatus ?? "";
+        box.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private FeatureLevel DiffSelectedLevel() =>
         (DiffLevelCombo.SelectedItem as ListBoxItem)?.Content as string == "Peptide"
             ? FeatureLevel.Peptide
@@ -1148,6 +1160,7 @@ public partial class MainWindow
             InvalidateDifferential();
             ClearDiffOutput();
             ShowRunWarning(DiffRunWarningText, null);
+            ShowMetadataStatus(DiffMetadataText, null);
             ClearDiffPickers();
             // Applied now, not at the first click: until something ran it the Trend entries looked
             // available, and then grayed the moment anything was clicked.
@@ -1202,6 +1215,7 @@ public partial class MainWindow
 
         ClearDiffOutput();
         ShowRunWarning(DiffRunWarningText, null);
+        ShowMetadataStatus(DiffMetadataText, null);
         DiffStatusText.Text = "Loading...";
         var request = ++_diffRequest;
 
@@ -1259,22 +1273,9 @@ public partial class MainWindow
         SetDiffOrganismGuess(dir, inferredOrganism, organismSource);
 
         // Re-apply a previously attached clinical CSV to the freshly loaded dataset (best-effort).
-        var joinStatus = string.Empty;
-        if (_clinicalCsvPath is not null && File.Exists(_clinicalCsvPath))
-        {
-            try
-            {
-                var joined = ds.AttachClinical(_clinicalCsvPath);
-                joinStatus = joined.KeyColumn is null || joined.AddedColumns.Count == 0
-                    ? $" Additional metadata: nothing was added, because {joined.DescribeRefusal()}."
-                    : $" Additional metadata joined via key '{joined.KeyColumn}' ({joined.Describe()}).";
-            }
-            catch (Exception ex)
-            {
-                // A file that cannot be read adds nothing; not fatal.
-                joinStatus = $" Could not attach the additional metadata CSV: {ex.Message}";
-            }
-        }
+        if (_clinicalCsvPath is not null)
+            ds.TryAttachClinical(_clinicalCsvPath);
+        ShowMetadataStatus(DiffMetadataText, ds);
 
         using (SuppressDiff())
         {
@@ -1291,17 +1292,12 @@ public partial class MainWindow
         UpdateDiffControls();
         DiffStatusText.Text =
             $"Loaded {ds.FeatureIds.Length} {level.ToString().ToLowerInvariant()} features x " +
-            $"{ds.SampleIds.Length} samples. Pick the arms to contrast; it runs as you choose.{joinStatus}";
+            $"{ds.SampleIds.Length} samples. Pick the arms to contrast; it runs as you choose.";
 
         // The same contrast at the new level is what switching level asked for, so it runs at once
         // rather than leaving the restored pickers over an empty plot.
         if (restored)
-        {
             await RunCurrentViewAsync();
-            // The run writes its own status, and how the join went still has to be read.
-            if (joinStatus.Length > 0 && ReferenceEquals(_diffDataset, ds))
-                DiffStatusText.Text += joinStatus;
-        }
     }
 
     /// <summary>
@@ -1607,6 +1603,11 @@ public partial class MainWindow
         _clinicalCsvPath = dlg.FileName;
         ClinicalCsvBox.Text = dlg.FileName;
 
+        // The shared dataset cache (Markers pane, Dynamic Range detail window) was read with the previous
+        // file, or with none. Dropped here, whatever comes of the join below: a refused file, or one chosen
+        // before this pane has loaded, must not leave those panes on the old columns.
+        InvalidateMarkers();
+
         // If a differential dataset is already loaded, apply the join now; otherwise it will be applied
         // the next time one loads (LoadDifferentialAsync re-applies _clinicalCsvPath).
         if (_diffDataset is not null)
@@ -1649,50 +1650,32 @@ public partial class MainWindow
     /// <summary>Join the remembered clinical CSV to the loaded dataset and refresh the selectors.</summary>
     private void ApplyClinicalToLoadedDataset()
     {
-        if (_diffDataset is null || _clinicalCsvPath is null || !File.Exists(_clinicalCsvPath))
+        if (_diffDataset is null || _clinicalCsvPath is null)
             return;
 
-        try
+        var result = _diffDataset.TryAttachClinical(_clinicalCsvPath);
+        ShowMetadataStatus(DiffMetadataText, _diffDataset);
+        if (result is null || result.AddedColumns.Count == 0)
+            return;
+
+        // The QC pane draws the only sample PCA now, so its Group-by list has to learn about
+        // these columns too - otherwise attaching a clinical CSV would enrich the Volcano's
+        // covariates and leave the PCA unable to color by any of them, which is the split
+        // that put a second PCA in this pane in the first place.
+        PublishClinicalToQcPane(result.AddedColumns);
+
+        // Refresh the group-by choices so the new clinical columns appear; select the first one.
+        using (SuppressDiff())
         {
-            var result = _diffDataset.AttachClinical(_clinicalCsvPath);
-            if (result.KeyColumn is null || result.AddedColumns.Count == 0)
-            {
-                DiffStatusText.Text =
-                    $"Additional metadata: nothing was added, because {result.DescribeRefusal()}.";
-                return;
-            }
-
-            // The QC pane draws the only sample PCA now, so its Group-by list has to learn about
-            // these columns too - otherwise attaching a clinical CSV would enrich the Volcano's
-            // covariates and leave the PCA unable to color by any of them, which is the split
-            // that put a second PCA in this pane in the first place.
-            PublishClinicalToQcPane(result.AddedColumns);
-
-            // The shared dataset cache (Markers pane, Dynamic Range detail window) holds the OTHER
-            // feature level, read before this join existed. GetCorrectedDatasetAsync reuses the
-            // Differential dataset when the directory and level both match - so the stale case is
-            // specifically the panes sitting on different levels, where the cached copy is returned
-            // as-is and the columns promised here never appear in it.
-            InvalidateMarkers();
-
-            // Refresh the group-by choices so the new clinical columns appear; select the first one.
-            using (SuppressDiff())
-            {
-                DiffGroupByCombo.ItemsSource = null;
-                DiffGroupByCombo.ItemsSource = _diffDataset.MetadataColumns;
-                DiffGroupByCombo.SelectedItem = result.AddedColumns[0];
-            }
-
-            _diffMemory.RememberGroupBy(result.AddedColumns[0]);
-            PopulateDiffGroupValues();
-            DiffStatusText.Text =
-                $"Attached {result.AddedColumns.Count} metadata column(s) via key '{result.KeyColumn}' " +
-                $"({result.Describe()}): {string.Join(", ", result.AddedColumns)}.";
+            DiffGroupByCombo.ItemsSource = null;
+            DiffGroupByCombo.ItemsSource = _diffDataset.MetadataColumns;
+            DiffGroupByCombo.SelectedItem = result.AddedColumns[0];
         }
-        catch (Exception ex)
-        {
-            DiffStatusText.Text = $"Could not attach the additional metadata CSV: {ex.Message}";
-        }
+
+        _diffMemory.RememberGroupBy(result.AddedColumns[0]);
+        PopulateDiffGroupValues();
+        DiffStatusText.Text =
+            $"Added {result.AddedColumns.Count} metadata column(s): {string.Join(", ", result.AddedColumns)}.";
     }
 
     private async void OnDiffViewChanged(object sender, SelectionChangedEventArgs e)

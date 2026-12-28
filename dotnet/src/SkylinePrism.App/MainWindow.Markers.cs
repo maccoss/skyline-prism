@@ -106,6 +106,7 @@ public partial class MainWindow
 
         _markersActive = ds;
         ShowRunWarning(MarkersRunWarningText, ds);
+        ShowMetadataStatus(MarkersMetadataText, ds);
 
         _markersSuppress = true;
         try
@@ -145,20 +146,11 @@ public partial class MainWindow
     /// Read a level and join an additional metadata CSV to it. Runs on a worker thread. Attaching a
     /// new file clears the cache (InvalidateMarkers), so nothing read with the old one is reused.
     /// </summary>
-    private static DifferentialDataset LoadWithMetadata(string dir, FeatureLevel level, string? metadataCsv)
+    internal static DifferentialDataset LoadWithMetadata(string dir, FeatureLevel level, string? metadataCsv)
     {
         var ds = DifferentialDataset.Load(dir, level);
-        if (metadataCsv is not null && File.Exists(metadataCsv))
-        {
-            try
-            {
-                ds.AttachClinical(metadataCsv);
-            }
-            catch
-            {
-                // a mismatched metadata file just adds nothing; not fatal
-            }
-        }
+        if (metadataCsv is not null)
+            ds.TryAttachClinical(metadataCsv);
         return ds;
     }
 

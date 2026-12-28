@@ -257,6 +257,38 @@ public class DifferentialDatasetTests
         }
     }
 
+    // The status a pane shows. It is kept with the data so that no pane can load a table and stay silent
+    // about a join that added nothing.
+    [Theory]
+    [InlineData("Unrelated,Value\nZZZ-999,foo\n", "nothing was added, because no column identifies the samples")]
+    [InlineData("PatientName\n{names}", "nothing was added, because the table has no column besides 'PatientName'")]
+    [InlineData("PatientName,Diagnosis\n{names}", "joined via key 'PatientName' (matched ")]
+    [InlineData(null, "Could not attach the additional metadata CSV: Additional metadata CSV not found")]
+    public void TryAttachClinical_KeepsTheOutcomeWithTheData(string? table, string expected)
+    {
+        var d = DifferentialDataset.Load(MiniOutput, FeatureLevel.Protein);
+        Assert.Null(d.AdditionalMetadataStatus);
+
+        var path = Path.Combine(Path.GetTempPath(), $"prism-clin-{Guid.NewGuid():N}.csv");
+        try
+        {
+            if (table is not null)
+            {
+                var rows = d.MetadataValues("sample").Distinct()
+                    .Select(n => table.Contains("Diagnosis", StringComparison.Ordinal) ? n + ",AD" : n);
+                File.WriteAllText(path, table.Replace("{names}", string.Join("\n", rows), StringComparison.Ordinal));
+            }
+
+            d.TryAttachClinical(path);
+
+            Assert.Contains(expected, d.AdditionalMetadataStatus, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void AttachClinical_NoMatch_AddsNothing()
     {
