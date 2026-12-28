@@ -279,6 +279,14 @@ public sealed class PrismPipeline
             : batches.Count > 1 ? "acquisition-time estimation"
             : "single label (no batch annotation)";
         report($"Batches: {batches.Count} from {batchSource} ({string.Join(", ", batches)}); ComBat {combatNote}.");
+        // Now rather than when ComBat runs, which is after a rollup that can take most of an hour. Not when
+        // Stage 2a may drop samples: the only one in a batch may go, and its batch with it.
+        var mayDropSamples = config.SampleOutlierDetection.Enabled
+            && config.SampleOutlierDetection.Action == "exclude";
+        if ((peptideCombat || proteinCombat) && !mayDropSamples)
+            ComBat.ValidateBatchSizes(batches, batches
+                .Select(b => Enumerable.Range(0, batchLabels.Count).Where(i => batchLabels[i] == b).ToList())
+                .ToList());
 
         // Stage 2: transition -> peptide.
         report("============================================================");
