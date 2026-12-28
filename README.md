@@ -32,7 +32,10 @@ PRISM ships two ways to run the same pipeline:
 > If you still need it, every Python release remains downloadable:
 >
 > - **Source:** the [`v26.4.4` tag](https://github.com/maccoss/skyline-prism/releases/tag/v26.4.4)
->   (or any earlier `v*` tag) — `git checkout v26.4.4`, or the source archive on that release page.
+>   (or any earlier `v*` tag) — the source archive on that release page, or, in a clone, `git worktree add ../skyline-prism-python v26.4.4`.
+>   Use a separate folder as shown: checking an old tag out over a current clone replaces, then deletes,
+>   your own `.claude/settings.local.json`, and those versions carry one that lets Claude Code run Python
+>   without asking.
 > - **PyPI:** `pip install skyline-prism==26.4.4`.
 >
 > Those versions are unsupported and frozen at the behavior of that release. Anything newer —

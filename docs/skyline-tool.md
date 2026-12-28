@@ -866,7 +866,16 @@ gives the true matched count and names the first few unmatched samples. A sample
 name or by a whole ID within it, never by part of an ID, and one that fits more than one row is left
 unmatched. If no column matches at least half the samples or half of the table's rows, nothing is added
 and the status line says so. [The matching rules](differential-analysis.md) are described with the command
-line; the surest key is a column of the replicate names. The same join runs headless as `prism differential --additional-metadata <csv>`, and a quant report records which file it
+line; the surest key is a column of the replicate names.
+
+Choosing another file replaces the one before, and the pane on screen reloads with it. The Differential pane
+runs its analysis again if the new data still has everything it used. If a group, covariate, Subject, trend
+column or **Restrict to** value has gone, it names what is missing and does not run until you change the
+settings or click **Run as set**. A file chosen while a run is writing the output directory is used when the
+run finishes. If the run stops part way, the results loaded before it are kept, with the metadata file they
+were joined to, until a run into that directory finishes.
+
+The same join runs headless as `prism differential --additional-metadata <csv>`, and a quant report records which file it
 used.
 
 ---
