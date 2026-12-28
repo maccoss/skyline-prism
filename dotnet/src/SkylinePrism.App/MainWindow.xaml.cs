@@ -1436,6 +1436,7 @@ public partial class MainWindow : Window
             {
                 _isRunning = false;
                 UpdateRunEnabled();
+                await UsePendingMetadataFileAsync(); // chosen during the checks, or the run this retried
             }
         }
 
@@ -1498,7 +1499,7 @@ public partial class MainWindow : Window
             Log("Loading QC data for the plots...");
             _incompleteRunDir = null;
             await LoadQcAsync(outputDir);
-            _metadataFileDeferred = false; // everything below is read with it
+            TakePendingMetadataFile(); // chosen during the run; everything is read again below
             // No button state here: Open QC Report and Publish follow the Output directory box, and the
             // finally below re-checks it once _isRunning is cleared - which is when the report the run
             // just wrote becomes openable.
@@ -1551,18 +1552,8 @@ public partial class MainWindow : Window
             UpdateRunEnabled();
         }
 
-        if (_metadataFileDeferred && !retry)
-        {
-            // The run stopped or failed, so nothing above has read the file chosen while it went on.
-            try
-            {
-                await ReloadForMetadataFileAsync();
-            }
-            catch (Exception ex)
-            {
-                ReportHandlerFailure(nameof(OnRun), ex);
-            }
-        }
+        if (!retry)
+            await UsePendingMetadataFileAsync();
 
         if (retry)
         {
@@ -1695,6 +1686,7 @@ public partial class MainWindow : Window
         // The shared dataset cache too: keyed by directory it would never serve the old run, but it
         // would keep both of its levels' matrices in memory until something else was read.
         InvalidateMarkers();
+        TakePendingMetadataFile(); // nothing read with the other file is left to keep it for
 
         // Whether the Ion accounting pane exists AT ALL depends on this directory carrying measured
         // ion accounting, so the rail has to be re-checked here and not only when a pane changes -

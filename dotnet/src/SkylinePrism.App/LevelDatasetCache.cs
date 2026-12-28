@@ -50,6 +50,11 @@ internal sealed class LevelDatasetCache<T> where T : class
         return started;
     }
 
+    /// <summary>Whether the level has been read, so <see cref="GetAsync"/> would not start a read.</summary>
+    public bool Has(string dir, FeatureLevel level) =>
+        string.Equals(dir, _dir, StringComparison.OrdinalIgnoreCase)
+        && _loads.TryGetValue(level, out var load) && load.IsCompletedSuccessfully;
+
     /// <summary>
     /// Forget everything: a re-run into the same directory, or a metadata table joined since the
     /// matrices were read. A read still running completes for whoever awaits it, but is not reused.

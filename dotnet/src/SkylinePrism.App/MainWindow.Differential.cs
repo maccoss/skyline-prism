@@ -69,6 +69,10 @@ public partial class MainWindow
     private string? _detectionDir;
     private string? _clinicalCsvPath;
 
+    // One chosen while the output directory's files are incomplete and results read from them before are
+    // still loaded. Until it can be used, _clinicalCsvPath stays the file those results were joined to.
+    private string? _pendingClinicalCsvPath;
+
     // Set when a file is chosen: the next load opens on its first column rather than on the last one used.
     private bool _diffOpenOnJoined;
     private List<DiffCovariateChoice> _diffCovariateValues = new();
@@ -315,14 +319,17 @@ public partial class MainWindow
     /// <see cref="ShowRunWarning"/>: its columns are in the Group by list only if the join worked, and a
     /// sample it did not match is in no group, which has to stay readable after a contrast has run.
     /// </summary>
-    private static void ShowMetadataStatus(System.Windows.Controls.TextBlock box, DifferentialDataset? ds)
+    private void ShowMetadataStatus(System.Windows.Controls.TextBlock box, DifferentialDataset? ds)
     {
         ShowMetadataText(box, ds?.AdditionalMetadataStatus);
     }
 
-    private static void ShowMetadataText(System.Windows.Controls.TextBlock box, string? text)
+    private void ShowMetadataText(System.Windows.Controls.TextBlock box, string? text)
     {
-        box.Text = text ?? "";
+        box.Text = _pendingClinicalCsvPath is { } pending
+            ? $"{Path.GetFileName(pending)} will be used once a PRISM run into this directory finishes: until then "
+                + $"its files are incomplete, and the results loaded before are kept. {text}".TrimEnd()
+            : text ?? "";
         box.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -592,6 +599,8 @@ public partial class MainWindow
             ? Array.Empty<TrendAxisOption>()
             : TrendAxis.AllFor(_diffDataset.MetadataColumns, c => _diffDataset.MetadataValues(c));
 
+    private string? _diffRestrictValuesColumn; // the column the Restrict-to values were listed for
+
     /// <summary>
     /// Fill the Restrict-to pickers: every metadata column, and the ticked values of the chosen one.
     /// </summary>
@@ -634,11 +643,17 @@ public partial class MainWindow
             && existing.Select(v => v.Name).SequenceEqual(distinct, StringComparer.Ordinal))
             return;
 
+        // The same column with other values - a corrected metadata file, another run - keeps its ticks.
+        var ticked = _diffRestrictValuesColumn == col ? DiffRestrictValues() : null;
+        _diffRestrictValuesColumn = col;
         using (SuppressDiff())
         {
             // Changed refreshes the closed-state text as boxes are ticked, the way the arm lists do.
             DiffRestrictValuesCombo.ItemsSource = distinct
-                .Select(v => new QcGroupValue { Name = v, Changed = UpdateDiffArmSummaries })
+                .Select(v => new QcGroupValue
+                {
+                    Name = v, IsSelected = ticked?.Contains(v) == true, Changed = UpdateDiffArmSummaries,
+                })
                 .ToList();
             UpdateDiffArmSummaries();
         }
@@ -1195,6 +1210,9 @@ public partial class MainWindow
         // invalidates this pane when it finishes, so the next visit loads the finished files.
         if (_isRunning && SameRunDirectory(_incompleteRunDir, dir))
         {
+            if (_diffLoaded)
+                using (SuppressDiff())
+                    SelectLevel(DiffLevelCombo, _diffLoadedLevel); // what the pane still shows
             DiffStatusText.Text = "A PRISM run is writing this directory. The Differential pane loads "
                 + "its results once the run finishes.";
             return;
@@ -1270,6 +1288,10 @@ public partial class MainWindow
                 UpdateDiffControls();
                 DiffStatusText.Text = "Load failed: " + ex.Message;
             }
+            else
+            {
+                SayIfDiffLoadWasDropped();
+            }
 
             return;
         }
@@ -1279,12 +1301,11 @@ public partial class MainWindow
 
         if (request != _diffRequest)
         {
-            // Superseded by a newer load, or dropped because the directory changed, which starts none.
-            if (!_diffLoading && !_diffLoaded)
-                DiffStatusText.Text = "The output directory changed while this was loading. Open the pane again to load it.";
+            SayIfDiffLoadWasDropped();
             return;
         }
 
+        var restriction = DiffIsTrend() ? DiffRestrictions() : Array.Empty<QuantRestriction>();
         _diffDataset = ds;
         ShowRunWarning(DiffRunWarningText, ds);
         _diffLoaded = true;
@@ -1324,12 +1345,34 @@ public partial class MainWindow
         UpdateDiffControls();
         DiffStatusText.Text =
             $"Loaded {ds.FeatureIds.Length} {level.ToString().ToLowerInvariant()} features x " +
-            $"{ds.SampleIds.Length} samples. Pick the arms to contrast; it runs as you choose.";
+            $"{ds.SampleIds.Length} samples. "
+            + (DiffIsTrend() ? "Pick the column to fit the trend over" : "Pick the arms to contrast")
+            + "; it runs as you choose.";
+
+        // Not over more samples than the user chose: the values ticked under Restrict to may be gone.
+        var keptValues = DiffRestrictValues() ?? new List<string>();
+        if (restriction.FirstOrDefault() is { } was
+            && (DiffRestrictColumn() != was.Column || was.Values.Any(v => !keptValues.Contains(v))))
+        {
+            DiffStatusText.Text = $"Not run: the trend was restricted to {was.Column} = {string.Join(", ", was.Values)}, "
+                + "and this data does not have all of that. Check Restrict to; it runs as you choose.";
+            return;
+        }
 
         // The same contrast at the new level is what switching level asked for, so it runs at once
-        // rather than leaving the restored pickers over an empty plot.
-        if (restored)
+        // rather than leaving the restored pickers over an empty plot. A trend has no arms to restore.
+        if (restored || (DiffIsTrend() && DiffTrendColumn() is not null))
             await RunCurrentViewAsync();
+    }
+
+    /// <summary>
+    /// A load that finished or failed after it was no longer wanted: a newer one speaks for itself, but a
+    /// change of directory drops a load without starting another, and "Loading..." must not stay up.
+    /// </summary>
+    private void SayIfDiffLoadWasDropped()
+    {
+        if (!_diffLoading && !_diffLoaded)
+            DiffStatusText.Text = "The output directory changed while this was loading. Open the pane again to load it.";
     }
 
     /// <summary>
@@ -1653,26 +1696,56 @@ public partial class MainWindow
     /// <summary>Make <paramref name="path"/> the additional metadata file, in place of any chosen before.</summary>
     private async Task UseMetadataFileAsync(string path)
     {
-        _clinicalCsvPath = path;
         ClinicalCsvBox.Text = path;
-        _diffOpenOnJoined = true;
-
-        // Not while a run is writing this directory: what is loaded could not be read back until it ends.
-        _metadataFileDeferred = _isRunning && SameRunDirectory(_incompleteRunDir, OutputDirBox.Text);
-        if (_metadataFileDeferred)
+        _pendingClinicalCsvPath = path;
+        if (MetadataFileMustWait())
         {
-            var waiting = $"Additional metadata: {Path.GetFileName(path)} will be used when the PRISM run finishes.";
-            ShowMetadataText(QcMetadataText, waiting);
-            ShowMetadataText(DiffMetadataText, waiting);
-            ShowMetadataText(MarkersMetadataText, waiting);
+            ShowMetadataText(QcMetadataText, null);
+            ShowMetadataText(DiffMetadataText, null);
+            ShowMetadataText(MarkersMetadataText, null);
             return;
         }
 
+        TakePendingMetadataFile();
         await ReloadForMetadataFileAsync();
     }
 
-    // Set when a file is chosen during a run into this directory; acted on when the run ends.
-    private bool _metadataFileDeferred;
+    /// <summary>
+    /// Whether using another metadata file now would lose results that cannot be read back: a run is
+    /// writing this directory, or one stopped part way and left what was loaded before it as the only copy.
+    /// </summary>
+    private bool MetadataFileMustWait() =>
+        SameRunDirectory(_incompleteRunDir, OutputDirBox.Text)
+        && (_isRunning || _diffDataset is not null || _markersActive is not null);
+
+    /// <summary>Make the file chosen last the one in use. The caller drops what was read with the other.</summary>
+    private void TakePendingMetadataFile()
+    {
+        if (_pendingClinicalCsvPath is not { } path)
+            return;
+        _pendingClinicalCsvPath = null;
+        _clinicalCsvPath = path;
+        _diffOpenOnJoined = true;
+    }
+
+    /// <summary>
+    /// When a run ends without finishing, or does not start: use the file chosen meanwhile, if nothing
+    /// loaded has to be kept from the incomplete directory. A run that finishes takes it itself.
+    /// </summary>
+    private async Task UsePendingMetadataFileAsync()
+    {
+        try
+        {
+            if (_pendingClinicalCsvPath is null || MetadataFileMustWait())
+                return;
+            TakePendingMetadataFile();
+            await ReloadForMetadataFileAsync();
+        }
+        catch (Exception ex)
+        {
+            ReportHandlerFailure(nameof(UsePendingMetadataFileAsync), ex);
+        }
+    }
 
     /// <summary>
     /// Drop everything read with the previous metadata file, and load the pane on screen again; the others
@@ -1686,7 +1759,6 @@ public partial class MainWindow
     /// </remarks>
     private async Task ReloadForMetadataFileAsync()
     {
-        _metadataFileDeferred = false;
         RememberDiffChoices();
         DropDiffDataset();
         InvalidateMarkers();
@@ -2159,12 +2231,16 @@ public partial class MainWindow
     /// the first read is going - another metadata file reloads the pane - and a second DuckDB read beside it
     /// crashes the process (CLAUDE.md, the DuckDB.NET caution), so a later caller waits and takes that one.
     /// </summary>
-    private async Task<DetectionMatrixData> GetDetectionAsync(string dir)
+    /// <returns>Null when the read was not started: the request is stale, or a run has begun.</returns>
+    private async Task<DetectionMatrixData?> GetDetectionAsync(string dir, int request)
     {
         while (_detectionReading is { IsCompleted: false } running)
             await Task.WhenAny(running); // not awaited itself: its failure belongs to whoever started it
         if (_detectionData is not null && _detectionDir == dir)
             return _detectionData;
+        // Asked again after the wait: a run reads and writes through DuckDB too.
+        if (!StillCurrent(request) || _isRunning)
+            return null;
 
         _detectionReading = ReadDetectionAsync(dir, _detectionVersion);
         return await _detectionReading;
@@ -2206,18 +2282,27 @@ public partial class MainWindow
         }
         else
         {
+            const string runInProgress =
+                "A PRISM run is in progress - wait for it to finish before reading detection.";
             if (_isRunning)
             {
-                DiffStatusText.Text = "A PRISM run is in progress - wait for it to finish before reading detection.";
+                DiffStatusText.Text = runInProgress;
                 return;
             }
 
             DiffStatusText.Text = "Loading detection matrix from merged_data...";
             try
             {
-                det = await GetDetectionAsync(dir);
+                var read = await GetDetectionAsync(dir, request);
                 if (!StillCurrent(request))
                     return;
+                if (read is null)
+                {
+                    DiffStatusText.Text = runInProgress;
+                    return;
+                }
+
+                det = read;
             }
             catch (Exception ex)
             {

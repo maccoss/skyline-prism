@@ -81,14 +81,6 @@ public partial class MainWindow
             return;
         }
 
-        // As in LoadDifferentialAsync: a read now would take files that are half written.
-        if (_isRunning && SameRunDirectory(_incompleteRunDir, dir))
-        {
-            MarkersStatusText.Text = "A PRISM run is writing this directory. The Markers pane loads its "
-                + "results once the run finishes.";
-            return;
-        }
-
         _markersSuppress = true;
         try
         {
@@ -103,6 +95,21 @@ public partial class MainWindow
         }
 
         var level = MarkersSelectedLevel();
+        // As in LoadDifferentialAsync: a read now would take files that are half written.
+        if (_isRunning && SameRunDirectory(_incompleteRunDir, dir) && !CorrectedDatasetIsLoaded(dir, level))
+        {
+            if (_markersActive is { } shown)
+            {
+                _markersSuppress = true;
+                SelectLevel(MarkersLevelCombo, shown.Level); // what the plots below still show
+                _markersSuppress = false;
+            }
+
+            MarkersStatusText.Text = $"A PRISM run is writing this directory. The {level.ToString().ToLowerInvariant()} "
+                + "data loads here once the run finishes.";
+            return;
+        }
+
         var request = ++_markersRequest;
         DifferentialDataset ds;
         try
@@ -161,6 +168,16 @@ public partial class MainWindow
             _markersSuppress = false;
         }
     }
+
+    /// <summary>Whether <see cref="GetCorrectedDatasetAsync"/> would answer without reading a file.</summary>
+    private bool CorrectedDatasetIsLoaded(string dir, FeatureLevel level) =>
+        (_diffDataset is not null && _diffLoadedDir == dir && _diffLoadedLevel == level)
+        || _datasetCache?.Has(dir, level) == true;
+
+    /// <summary>Point a Protein / Peptide picker at <paramref name="level"/>. Suppress its handler first.</summary>
+    private static void SelectLevel(ListBox picker, FeatureLevel level) =>
+        picker.SelectedItem = picker.Items.OfType<ListBoxItem>()
+            .FirstOrDefault(i => i.Content as string == level.ToString()) ?? picker.SelectedItem;
 
     /// <summary>
     /// One level of a directory's corrected matrix, for the Markers pane and the Dynamic Range
