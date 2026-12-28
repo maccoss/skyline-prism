@@ -1498,6 +1498,7 @@ public partial class MainWindow : Window
             Log("Loading QC data for the plots...");
             _incompleteRunDir = null;
             await LoadQcAsync(outputDir);
+            _metadataFileDeferred = false; // everything below is read with it
             // No button state here: Open QC Report and Publish follow the Output directory box, and the
             // finally below re-checks it once _isRunning is cleared - which is when the report the run
             // just wrote becomes openable.
@@ -1548,6 +1549,19 @@ public partial class MainWindow : Window
             _runCancellation = null;
             StopButton.IsEnabled = false;
             UpdateRunEnabled();
+        }
+
+        if (_metadataFileDeferred && !retry)
+        {
+            // The run stopped or failed, so nothing above has read the file chosen while it went on.
+            try
+            {
+                await ReloadForMetadataFileAsync();
+            }
+            catch (Exception ex)
+            {
+                ReportHandlerFailure(nameof(OnRun), ex);
+            }
         }
 
         if (retry)
@@ -2566,6 +2580,8 @@ public partial class MainWindow : Window
             return false;
 
         var joined = SampleAnnotationTable.Empty;
+        string? status;
+        var failed = false;
         _qcJoinedFor = (dir, file);
         var request = ++_qcJoinRequest;
         try
@@ -2573,16 +2589,22 @@ public partial class MainWindow : Window
             var level = File.Exists(Path.Combine(dir, "corrected_proteins.parquet"))
                 ? FeatureLevel.Protein
                 : FeatureLevel.Peptide;
-            joined = QcGroupColumns.JoinedAnnotations(await GetCorrectedDatasetAsync(dir, level));
+            var ds = await GetCorrectedDatasetAsync(dir, level);
+            joined = QcGroupColumns.JoinedAnnotations(ds);
+            status = ds.AdditionalMetadataStatus;
         }
         catch (Exception ex)
         {
-            Log("(Additional metadata not added to the QC plots: " + ex.Message + ")");
+            status = "Additional metadata: not added to these plots, because the run could not be read: " + ex.Message;
+            failed = true;
         }
 
         if (request != _qcJoinRequest || _qcJoinedFor != (dir, file))
             return false; // another file or directory was chosen while this was read
         _qcJoinedAnnotations = joined;
+        ShowMetadataText(QcMetadataText, status);
+        if (failed)
+            _qcJoinedFor = null; // tried again on the next visit
         return true;
     }
 

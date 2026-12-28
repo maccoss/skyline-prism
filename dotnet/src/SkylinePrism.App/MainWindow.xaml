@@ -459,6 +459,8 @@
                                 <TextBlock Text="(toggle View for before/after; PCA/CV/Intensity are interactive)"
                                            VerticalAlignment="Center" Margin="16,0,0,0" Foreground="#888" />
                             </StackPanel>
+                            <TextBlock x:Name="QcMetadataText" DockPanel.Dock="Top" Foreground="#666"
+                                       TextWrapping="Wrap" Margin="8,2,8,2" Visibility="Collapsed" />
                             <Grid>
                                 <sp:WpfPlot x:Name="QcPlot" />
                                 <Image x:Name="QcImage" Visibility="Collapsed" Stretch="Uniform" Margin="4" />

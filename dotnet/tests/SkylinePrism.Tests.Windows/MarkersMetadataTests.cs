@@ -51,6 +51,20 @@ public class MarkersMetadataTests
         }
     }
 
+    // The first column of a clinical table is often a subject ID, which cannot form an arm of two.
+    [Fact]
+    public void AChosenFileOpensOnItsFirstColumnThatCanFormTwoGroups()
+    {
+        var values = new Dictionary<string, string?[]>
+        {
+            ["SubjectID"] = new[] { "S1", "S2", "S3", "S4" },
+            ["Diagnosis"] = new[] { "AD", "AD", "Control", "Control" },
+        };
+
+        Assert.Equal("Diagnosis", MainWindow.FirstGroupingColumn(new[] { "SubjectID", "Diagnosis" }, c => values[c]));
+        Assert.Null(MainWindow.FirstGroupingColumn(new[] { "SubjectID" }, c => values[c]));
+    }
+
     [Fact]
     public void NoMetadataFile_HasNothingToReport()
         => Assert.Null(MainWindow.LoadWithMetadata(OutputDir, FeatureLevel.Protein, null).AdditionalMetadataStatus);

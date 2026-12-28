@@ -271,18 +271,31 @@ public partial class MainWindow
     /// <summary>Forget the loaded matrix so the pane reloads on its next show (new dir / new run).</summary>
     private void InvalidateDifferential()
     {
-        _diffLoaded = false;
-        _diffLoadedDir = null;
-        _diffDataset = null;
+        DropDiffDataset();
         // A new directory is a new run with its own controls, so the prior-source default applies
         // again. Without this, opening a run WITHOUT controls and then one WITH them would leave
         // the second fitting its prior on design groups with nothing said.
         _diffPriorSourceDefaulted = false;
         _detectionData = null;
         _detectionDir = null;
+        _detectionVersion++; // one still being read is the previous run's
         // Blank the Organism box until a run loads; null-checked, as this can run before the XAML has.
         if (DiffOrganismCombo is not null)
             ShowDiffOrganism();
+    }
+
+    /// <summary>
+    /// Drop the loaded matrix and its metadata, and any still being read, so the next visit loads again.
+    /// All that another metadata file needs: the run is the same one, so its detection matrix and the
+    /// user's choice of prior stand.
+    /// </summary>
+    private void DropDiffDataset()
+    {
+        _diffLoaded = false;
+        _diffLoadedDir = null;
+        _diffDataset = null;
+        _diffRequest++;
+        _diffLoading = false;
     }
 
     /// <summary>
@@ -304,7 +317,12 @@ public partial class MainWindow
     /// </summary>
     private static void ShowMetadataStatus(System.Windows.Controls.TextBlock box, DifferentialDataset? ds)
     {
-        box.Text = ds?.AdditionalMetadataStatus ?? "";
+        ShowMetadataText(box, ds?.AdditionalMetadataStatus);
+    }
+
+    private static void ShowMetadataText(System.Windows.Controls.TextBlock box, string? text)
+    {
+        box.Text = text ?? "";
         box.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1260,7 +1278,12 @@ public partial class MainWindow
             _diffLoading = false;
 
         if (request != _diffRequest)
-            return; // a newer load superseded this one
+        {
+            // Superseded by a newer load, or dropped because the directory changed, which starts none.
+            if (!_diffLoading && !_diffLoaded)
+                DiffStatusText.Text = "The output directory changed while this was loading. Open the pane again to load it.";
+            return;
+        }
 
         _diffDataset = ds;
         ShowRunWarning(DiffRunWarningText, ds);
@@ -1280,9 +1303,9 @@ public partial class MainWindow
             ds.TryAttachClinical(_clinicalCsvPath);
         ShowMetadataStatus(DiffMetadataText, ds);
         // A file just chosen was chosen to group by; a corrected one keeps the column already in use.
-        if (_diffOpenOnJoined && ds.JoinedColumns.Count > 0
-            && (_diffMemory.GroupBy is not { } inUse || !ds.JoinedColumns.Contains(inUse)))
-            _diffMemory.RememberGroupBy(ds.JoinedColumns[0]);
+        // Not a column that cannot form two groups, such as a subject ID, which is often the first.
+        if (_diffOpenOnJoined && (_diffMemory.GroupBy is not { } inUse || !ds.JoinedColumns.Contains(inUse)))
+            _diffMemory.RememberGroupBy(FirstGroupingColumn(ds.JoinedColumns, ds.MetadataValues));
         _diffOpenOnJoined = false;
         RefreshMarkersGroupBy(ds);
 
@@ -1342,7 +1365,13 @@ public partial class MainWindow
         DefaultContrastColumn(ds.MetadataColumns, ds.MetadataValues);
 
     /// <inheritdoc cref="DefaultContrastColumn(DifferentialDataset)"/>
-    internal static string? DefaultContrastColumn(IReadOnlyList<string> columns, Func<string, string?[]> valuesOf)
+    internal static string? DefaultContrastColumn(IReadOnlyList<string> columns, Func<string, string?[]> valuesOf) =>
+        FirstGroupingColumn(columns, valuesOf)
+            ?? columns.FirstOrDefault(c => c == "sample_type")
+            ?? columns.FirstOrDefault();
+
+    /// <summary>The first column that can form two arms, one of them of two samples, or null.</summary>
+    internal static string? FirstGroupingColumn(IReadOnlyList<string> columns, Func<string, string?[]> valuesOf)
     {
         foreach (var col in columns)
         {
@@ -1357,8 +1386,7 @@ public partial class MainWindow
                 return col;
         }
 
-        return columns.FirstOrDefault(c => c == "sample_type")
-            ?? columns.FirstOrDefault();
+        return null;
     }
 
     /// <summary>
@@ -1374,6 +1402,9 @@ public partial class MainWindow
         // What the pickers hold now belongs to the column they were built for; keep it before they
         // are rebuilt, so coming back to that column brings its arms back.
         RememberDiffChoices();
+        // Rebuilt below. Until then a tick for a column this dataset does not have - from another run, or
+        // the metadata file before this one - would be looked up in it, and throw.
+        _diffCovariateValues = new List<DiffCovariateChoice>();
 
         // The column on screen is the remembered one even when nobody chose it: a load that opened on
         // the default and only had its arms changed must reopen on the same column, not on whatever a
@@ -1624,16 +1655,51 @@ public partial class MainWindow
     {
         _clinicalCsvPath = path;
         ClinicalCsvBox.Text = path;
+        _diffOpenOnJoined = true;
 
-        // Everything read with the previous file goes, and the pane on screen loads again by its own
-        // path; the others do on their next visit. Joining to the data already loaded instead would
-        // leave the previous file's columns on offer and its contrast on screen under the new pickers.
+        // Not while a run is writing this directory: what is loaded could not be read back until it ends.
+        _metadataFileDeferred = _isRunning && SameRunDirectory(_incompleteRunDir, OutputDirBox.Text);
+        if (_metadataFileDeferred)
+        {
+            var waiting = $"Additional metadata: {Path.GetFileName(path)} will be used when the PRISM run finishes.";
+            ShowMetadataText(QcMetadataText, waiting);
+            ShowMetadataText(DiffMetadataText, waiting);
+            ShowMetadataText(MarkersMetadataText, waiting);
+            return;
+        }
+
+        await ReloadForMetadataFileAsync();
+    }
+
+    // Set when a file is chosen during a run into this directory; acted on when the run ends.
+    private bool _metadataFileDeferred;
+
+    /// <summary>
+    /// Drop everything read with the previous metadata file, and load the pane on screen again; the others
+    /// load on their next visit.
+    /// </summary>
+    /// <remarks>
+    /// Joining to the data already loaded instead would leave the previous file's columns on offer and its
+    /// contrast on screen under the new pickers. Only the panes that use the file are loaded: Spectrum
+    /// density reads merged_data through DuckDB, and starting that again while it is still being read is two
+    /// readers on two threads, which crashes the process (CLAUDE.md, the DuckDB.NET caution).
+    /// </remarks>
+    private async Task ReloadForMetadataFileAsync()
+    {
+        _metadataFileDeferred = false;
         RememberDiffChoices();
-        InvalidateDifferential();
+        DropDiffDataset();
         InvalidateMarkers();
         _diffViewRequest++; // a contrast still running was asked for with the previous file
-        _diffOpenOnJoined = true;
-        await ShowSelectedVizPaneAsync();
+
+        var pane = VizNavigation.Current(
+            ReferenceEquals(MainTabs.SelectedItem, VisualizationTab), VizNav.SelectedIndex);
+        if (pane == VizPane.Qc)
+            await EnsureQcLoadedAsync();
+        else if (pane == VizPane.Differential)
+            await LoadDifferentialAsync();
+        else if (pane == VizPane.Markers)
+            await LoadMarkersAsync();
     }
 
     private async void OnDiffViewChanged(object sender, SelectionChangedEventArgs e)
@@ -2083,6 +2149,39 @@ public partial class MainWindow
     private static string UnpairedSuffix(UnpairedReason reason) =>
         DetectionAnalysis.UnpairedNote(reason) is { } note ? " " + note : string.Empty;
 
+    // The detection read in flight, if any, and which run's it is: InvalidateDifferential moves on the
+    // version, so a read that finishes after the run was replaced is not kept.
+    private Task<DetectionMatrixData>? _detectionReading;
+    private int _detectionVersion;
+
+    /// <summary>
+    /// The directory's detection matrix, read at most once at a time. The view can be asked for again while
+    /// the first read is going - another metadata file reloads the pane - and a second DuckDB read beside it
+    /// crashes the process (CLAUDE.md, the DuckDB.NET caution), so a later caller waits and takes that one.
+    /// </summary>
+    private async Task<DetectionMatrixData> GetDetectionAsync(string dir)
+    {
+        while (_detectionReading is { IsCompleted: false } running)
+            await Task.WhenAny(running); // not awaited itself: its failure belongs to whoever started it
+        if (_detectionData is not null && _detectionDir == dir)
+            return _detectionData;
+
+        _detectionReading = ReadDetectionAsync(dir, _detectionVersion);
+        return await _detectionReading;
+    }
+
+    private async Task<DetectionMatrixData> ReadDetectionAsync(string dir, int version)
+    {
+        var det = await Task.Run(() => DetectionMatrix.Load(dir, 0.01, null));
+        if (version == _detectionVersion)
+        {
+            _detectionData = det;
+            _detectionDir = dir;
+        }
+
+        return det;
+    }
+
     private async Task RunDetectionAsync(int request)
     {
         if (!TryGetGroups(out _, out var a, out var b, out var aVal, out var bVal))
@@ -2116,18 +2215,16 @@ public partial class MainWindow
             DiffStatusText.Text = "Loading detection matrix from merged_data...";
             try
             {
-                det = await Task.Run(() => DetectionMatrix.Load(dir!, 0.01, null));
+                det = await GetDetectionAsync(dir);
                 if (!StillCurrent(request))
                     return;
             }
             catch (Exception ex)
             {
-                DiffStatusText.Text = "Detection load failed (needs merged_data in the output dir): " + ex.Message;
+                if (StillCurrent(request))
+                    DiffStatusText.Text = "Detection load failed (needs merged_data in the output dir): " + ex.Message;
                 return;
             }
-
-            _detectionData = det;
-            _detectionDir = dir;
         }
 
         // Everything read off a WPF control is read here, on the UI thread, never inside the Task.Run:

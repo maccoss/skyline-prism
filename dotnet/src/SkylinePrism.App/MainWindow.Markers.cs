@@ -81,6 +81,14 @@ public partial class MainWindow
             return;
         }
 
+        // As in LoadDifferentialAsync: a read now would take files that are half written.
+        if (_isRunning && SameRunDirectory(_incompleteRunDir, dir))
+        {
+            MarkersStatusText.Text = "A PRISM run is writing this directory. The Markers pane loads its "
+                + "results once the run finishes.";
+            return;
+        }
+
         _markersSuppress = true;
         try
         {
@@ -119,7 +127,9 @@ public partial class MainWindow
         try
         {
             PopulateMarkersPanels();
-            SetMarkersGroupBy(ds);
+            MarkersGroupByCombo.ItemsSource = ds.MetadataColumns;
+            if (MarkersGroupByCombo.SelectedItem is null)
+                MarkersGroupByCombo.SelectedItem = DefaultContrastColumn(ds);
         }
         finally
         {
@@ -129,16 +139,11 @@ public partial class MainWindow
         RenderMarkers();
     }
 
-    private void SetMarkersGroupBy(DifferentialDataset ds)
-    {
-        MarkersGroupByCombo.ItemsSource = ds.MetadataColumns;
-        if (MarkersGroupByCombo.SelectedItem is null)
-            MarkersGroupByCombo.SelectedItem = DefaultContrastColumn(ds);
-    }
-
     /// <summary>
     /// Keep a Group by list that has been filled in step with newly loaded data, without drawing. A quant
     /// report reads this picker, so a column that has gone with its metadata file must not stay selected.
+    /// Nothing is chosen in its place: the report then groups its panels as the contrast does, and the
+    /// Markers pane picks its default when it is next opened.
     /// </summary>
     private void RefreshMarkersGroupBy(DifferentialDataset ds)
     {
@@ -147,7 +152,9 @@ public partial class MainWindow
         _markersSuppress = true;
         try
         {
-            SetMarkersGroupBy(ds);
+            var chosen = MarkersGroupByCombo.SelectedItem as string;
+            MarkersGroupByCombo.ItemsSource = ds.MetadataColumns;
+            MarkersGroupByCombo.SelectedItem = chosen is not null && ds.MetadataColumns.Contains(chosen) ? chosen : null;
         }
         finally
         {
@@ -287,6 +294,7 @@ public partial class MainWindow
     {
         _datasetCache?.Clear();
         _markersActive = null;
+        _markersRequest++; // one still being read is for the previous directory or metadata file
         _qcJoinedFor = null; // the QC pane's additional metadata comes from the same data
     }
 

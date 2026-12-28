@@ -243,6 +243,7 @@ public partial class MainWindow
                 _qcExtraAnnotations = SampleAnnotationTable.Empty;
                 _qcJoinedAnnotations = SampleAnnotationTable.Empty;
                 _qcJoinedFor = null;
+                ShowMetadataText(QcMetadataText, null);
                 PopulateGroupCombos();
                 RenderQc();
             }
@@ -252,6 +253,7 @@ public partial class MainWindow
         {
             _qcJoinedAnnotations = SampleAnnotationTable.Empty; // the previous directory's
             _qcJoinedFor = null;
+            ShowMetadataText(QcMetadataText, null);
             // Off the UI thread: the same reads the run path already backgrounds, for the same reason -
             // an output directory on OneDrive or scanned by Defender can block for a long time.
             await LoadQcAsync(outputDir);
