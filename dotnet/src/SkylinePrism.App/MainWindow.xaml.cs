@@ -2369,8 +2369,8 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Grouping columns that do NOT come from a Skyline Replicates report: the run's own
-    /// <c>sample_metadata.csv</c> (which contributes <c>batch</c>), plus any clinical CSV the
-    /// Differential pane has joined.
+    /// <c>sample_metadata.csv</c> (which contributes <c>batch</c>). The additional metadata the
+    /// Differential pane has joined is <see cref="QcJoinedAnnotations"/>.
     ///
     /// <para>This is what let the QC PCA be used at all on a CLI-produced run. The Replicates
     /// report is written only when PRISM exported it from a Skyline document, so without it the
@@ -2379,6 +2379,20 @@ public partial class MainWindow : Window
     /// window partly to work around exactly this.</para>
     /// </summary>
     private SampleAnnotationTable _qcExtraAnnotations = SampleAnnotationTable.Empty;
+
+    // The additional metadata file's columns, that file, and the output directory they were joined for. Apart from
+    // the run's own, so that another file replaces them and a reload of this pane does not lose them.
+    private SampleAnnotationTable _joinedAnnotations = SampleAnnotationTable.Empty;
+    private string? _joinedAnnotationsFile;
+    private string? _joinedAnnotationsDir;
+
+    /// <summary>The additional metadata's columns, when they were joined for the run this pane shows.</summary>
+    private SampleAnnotationTable QcJoinedAnnotations =>
+        _qcOutputDir is not null
+        && string.Equals(_joinedAnnotationsDir, _qcOutputDir, StringComparison.OrdinalIgnoreCase)
+            ? _joinedAnnotations
+            : SampleAnnotationTable.Empty;
+
     private bool _suppressQcRender;
 
     /// <summary>
@@ -2515,6 +2529,9 @@ public partial class MainWindow : Window
         value = _qcExtraAnnotations.ValueOf(sampleId, column);
         if (!string.IsNullOrEmpty(value))
             return value;
+        value = QcJoinedAnnotations.ValueOf(sampleId, column);
+        if (!string.IsNullOrEmpty(value))
+            return value;
         if (column.Replace(" ", "").Equals("SampleType", StringComparison.OrdinalIgnoreCase))
             return _qcTypes.GetValueOrDefault(sampleId, "");
         return "";
@@ -2527,7 +2544,8 @@ public partial class MainWindow : Window
         // QcGroupColumns, not inline: which columns this offers is the whole point of reading
         // sample_metadata.csv and of publishing a clinical join here, and both are silent when
         // wrong. See QcGroupColumnsTests.
-        var columns = QcGroupColumns.Offer(_qcAnnotations.Columns, _qcExtraAnnotations.Columns);
+        var columns = QcGroupColumns.Offer(_qcAnnotations.Columns,
+            _qcExtraAnnotations.Columns.Concat(QcJoinedAnnotations.Columns).Distinct(StringComparer.Ordinal).ToList());
         QcGroupByCombo.Items.Clear();
         foreach (var c in columns)
             QcGroupByCombo.Items.Add(c);

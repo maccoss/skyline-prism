@@ -13,8 +13,10 @@ as the GitHub Release description and fails if it is missing.
   with nothing said, and its columns were just missing from Group by. The Differential pane now also
   reports a file that has been moved, and keeps the message on its own line: it used to be lost as soon as
   a contrast ran.
-- Choosing a different additional metadata file now always reaches the Markers pane. It kept the previous
-  file's columns when the new file matched nothing, or was chosen before the Differential pane had loaded.
+- Choosing another additional metadata file in the tool now replaces the one before, in the Differential,
+  Markers and QC panes. Its columns were added to the previous file's, so a corrected table's `Diagnosis`
+  came in as `Diagnosis_clin` beside the old one. The Markers pane could also miss the new file entirely,
+  and the QC pane lost the columns when it was reloaded.
 
 ## Performance
 

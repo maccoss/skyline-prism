@@ -156,6 +156,7 @@ public sealed class DifferentialDataset
 {
     private readonly Dictionary<string, string?[]> _metaByColumn;
     private readonly List<string> _metadataColumns;
+    private readonly int _runColumnCount; // the run's own metadata columns come first; joined ones follow
     private readonly string[] _featureGroups;
     private readonly string[] _featureAccessions;
     private readonly string[] _featureProteinNames;
@@ -180,6 +181,7 @@ public sealed class DifferentialDataset
         IdColumn = idColumn;
         LabelColumn = labelColumn;
         _metadataColumns = metadataColumns.ToList();
+        _runColumnCount = _metadataColumns.Count;
         _metaByColumn = metaByColumn;
     }
 
@@ -354,6 +356,28 @@ public sealed class DifferentialDataset
     /// says nothing leaves a missing column looking like a table that never had it.
     /// </summary>
     public string? AdditionalMetadataStatus { get; private set; }
+
+    /// <summary>
+    /// This dataset with <paramref name="clinicalCsvPath"/> as its only additional metadata: the columns of
+    /// any file joined before are gone, whether or not the new one matches. The tool shows one file, so
+    /// adding the new file's columns to the old one's would offer columns from a file no longer named, and
+    /// would rename a corrected table's to "_clin". A new object sharing the matrix, because a contrast may
+    /// be reading this one on another thread. The join itself is <see cref="TryAttachClinical"/>'s.
+    /// </summary>
+    public DifferentialDataset WithOnlyClinical(string clinicalCsvPath, out ClinicalAttachResult? result)
+    {
+        var runColumns = _metadataColumns.Take(_runColumnCount).ToList();
+        var copy = new DifferentialDataset(Level, ExprLog2, FeatureIds, FeatureLabels, FeatureGenes,
+            _featureGroups, _featureAccessions, _featureProteinNames, FeatureUniProtAccessions.ToArray(), PeptideCounts,
+            SampleIds, IdColumn, LabelColumn, runColumns,
+            runColumns.ToDictionary(c => c, c => _metaByColumn[c], _metaByColumn.Comparer))
+        {
+            FastaPath = FastaPath,
+            RunWarning = RunWarning,
+        };
+        result = copy.TryAttachClinical(clinicalCsvPath);
+        return copy;
+    }
 
     /// <summary>
     /// <see cref="AttachClinical"/> for a pane, where a file that cannot be read adds nothing but must not
