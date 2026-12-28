@@ -654,7 +654,9 @@ public partial class MainWindow
         // Scanning a large merged report takes a moment, so a user clicking down the run list can have
         // several queries in flight. Only the newest one may touch the plot.
         var request = ++_densityRequest;
-        DensityStatusText.Text = "Loading " + DensitySampleCombo.SelectedItem + "...";
+        DensityStatusText.Text = "Loading " + DensitySampleCombo.SelectedItem + (DuckDbGate.IsBusy
+            ? "... Another pane or a PRISM run is reading merged data; this starts when that read is done."
+            : "...");
         try
         {
             var precursors = await Task.Run(() => PrecursorDensity.Load(dataset, cols, sample, qCutoff));

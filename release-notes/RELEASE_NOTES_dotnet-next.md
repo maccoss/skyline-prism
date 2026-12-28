@@ -31,6 +31,9 @@ as the GitHub Release description and fails if it is missing.
   if there is one. A replicate that is a blank in the other document is still taken as a blank. If you set
   the sample types in only one plate's document, set them in all of them: the run log now names each
   replicate this affects. Only runs that give one metadata file per report are affected.
+- The tool no longer closes without a message when two panes, or a pane and a run, read the merged data at
+  the same time, such as Spectrum density while Detection is loading. The second read now waits for the
+  first.
 - A batch of one sample, which ComBat cannot correct, now stops the run before the rollup, not after it.
 
 ## Performance

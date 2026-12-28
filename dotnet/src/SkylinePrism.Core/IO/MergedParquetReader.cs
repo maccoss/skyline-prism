@@ -307,8 +307,7 @@ public static class MergedParquetReader
     {
         try
         {
-            using var conn = new DuckDBConnection("Data Source=:memory:");
-            conn.Open();
+            using var conn = DuckDbGate.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText =
                 $"SELECT column_type FROM (DESCRIBE SELECT * FROM {Scan(dataset.Partitions[0])}) "
@@ -394,8 +393,7 @@ public static class MergedParquetReader
         // memory_limit (a database-level setting, not a connection one). Two threads opening and
         // closing these independently can tear the instance down under each other. See
         // TransitionRollup.RunParallel.
-        var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        var conn = DuckDbGate.Open();
         DuckDbTuning.Apply(
             conn,
             memoryBudgetMb > 0 ? memoryBudgetMb : DuckDbMerge.AutoMemoryBudgetMb(),

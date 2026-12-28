@@ -274,8 +274,7 @@ public static class DuckDbMerge
         var merged = false;
         try
         {
-            using var conn = new DuckDBConnection("Data Source=:memory:");
-            conn.Open();
+            using var conn = DuckDbGate.Open();
             DuckDbTuning.Apply(conn, memoryBudgetMb, tempDir);
 
             partitions = partitionsOverride > 0
@@ -683,8 +682,7 @@ public static class DuckDbMerge
         if (suffix == ".parquet")
         {
             // DESCRIBE gives column names without materializing rows.
-            using var conn = new DuckDBConnection("Data Source=:memory:");
-            conn.Open();
+            using var conn = DuckDbGate.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText =
                 $"SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet('{SqlEscape(Path.GetFullPath(filePath))}'))";

@@ -122,8 +122,7 @@ public static class BatchEstimator
         MergedDataset dataset, string sampleCol, string acqCol)
     {
         var rows = new List<(string, DateTime)>();
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         DuckDbTuning.Apply(
             conn, DuckDbMerge.AutoMemoryBudgetMb(), DuckDbMerge.ResolveTempDirectory(dataset.Root));
         using var cmd = DuckDbTuning.StreamingCommand(conn,
