@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using SkylinePrism.Core.IO;
 using Xunit;
 
@@ -99,6 +101,50 @@ public class ReplicateMetadataDocumentScopeTests
 
         Assert.True(md!.HasBatchFor("Study_01__@__plate_a", "Study_01"));
         Assert.False(md.HasBatchFor("Never_Seen__@__plate_a", "Never_Seen"));
+    }
+
+    // Plate A never set the type or the batch of the pool; plate B did. In both file orders, because the
+    // bare map keeps the last file's value.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ValueUnsetInItsOwnDocument_IsNotTakenFromAnother(bool unsetFirst)
+    {
+        var a = WriteCsv("plate_a.metadata.csv", "Replicate,Sample Type,Plate\nPool_A,Unknown,\nStudy_01,Unknown,P1\n");
+        var b = WriteCsv("plate_b.metadata.csv", "Replicate,Sample Type,Plate\nPool_A,Standard,P2\nStudy_02,Unknown,P2\n");
+        var log = new List<string>();
+
+        var md = unsetFirst
+            ? ReplicateMetadata.TryLoad(new[] { a, b }, log.Add, batchColumn: "Plate", documentLabels: new[] { "plate_a", "plate_b" })
+            : ReplicateMetadata.TryLoad(new[] { b, a }, log.Add, batchColumn: "Plate", documentLabels: new[] { "plate_b", "plate_a" });
+
+        Assert.Null(md!.TypeFor("Pool_A__@__plate_a", "Pool_A"));
+        Assert.Null(md.BatchFor("Pool_A__@__plate_a", "Pool_A"));
+        Assert.False(md.HasBatchFor("Pool_A__@__plate_a", "Pool_A"));
+        Assert.Equal("reference", md.TypeFor("Pool_A__@__plate_b", "Pool_A"));
+        Assert.Equal("P2", md.BatchFor("Pool_A__@__plate_b", "Pool_A"));
+
+        // Named once for each, and only the pool: Study_01 has no type in any document.
+        var warnings = log.Where(l => l.Contains("WARNING", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, warnings.Count);
+        Assert.Contains("1 replicate(s) have no sample type", warnings[0], StringComparison.Ordinal);
+        Assert.Contains("1 replicate(s) have no batch", warnings[1], StringComparison.Ordinal);
+        Assert.All(warnings, w => Assert.Contains("Pool_A__@__plate_a", w, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ReplicateMissingFromItsOwnFile_StillFallsBackToTheBareName()
+    {
+        var (a, b) = TwoPlates();
+        var log = new List<string>();
+
+        // The two files the wrong way round: no study sample is in its own document's file.
+        var md = ReplicateMetadata.TryLoad(
+            new[] { b, a }, log.Add, batchColumn: "Plate", documentLabels: new[] { "plate_a", "plate_b" });
+
+        Assert.Equal("P1", md!.BatchFor("Study_01__@__plate_a", "Study_01"));
+        Assert.Equal("P2", md.BatchFor("Study_02__@__plate_b", "Study_02"));
+        Assert.DoesNotContain(log, l => l.Contains("WARNING", StringComparison.Ordinal));
     }
 
     [Fact]

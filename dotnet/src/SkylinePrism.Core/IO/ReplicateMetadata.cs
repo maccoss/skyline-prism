@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using SkylinePrism.Core.DifferentialAnalysis;
 
 namespace SkylinePrism.Core.IO;
 
@@ -64,17 +65,60 @@ public sealed class ReplicateMetadata
     public static string QualifiedKey(string replicate, string documentLabel)
         => replicate + SampleIdSeparator + documentLabel;
 
-    /// <summary>Sample type for a merged sample ID: the document-qualified entry wins over the bare replicate.</summary>
+    /// <summary>
+    /// Sample type for a merged sample ID, or null when it has none and the name patterns decide. The
+    /// replicate's own document is the only one asked when it lists the replicate; see
+    /// <see cref="ListedByOwnDocument"/>.
+    /// </summary>
     public string? TypeFor(string sampleId, string replicate)
-        => TypeBySampleId.GetValueOrDefault(sampleId) ?? TypeByReplicate.GetValueOrDefault(replicate);
+        => ListedByOwnDocument(sampleId)
+            ? TypeBySampleId.GetValueOrDefault(sampleId)
+            : TypeByReplicate.GetValueOrDefault(replicate);
 
-    /// <summary>Batch for a merged sample ID: the document-qualified entry wins over the bare replicate.</summary>
+    /// <summary>Batch for a merged sample ID, by the same rule as <see cref="TypeFor"/>.</summary>
     public string? BatchFor(string sampleId, string replicate)
-        => BatchBySampleId.GetValueOrDefault(sampleId) ?? BatchByReplicate.GetValueOrDefault(replicate);
+        => ListedByOwnDocument(sampleId)
+            ? BatchBySampleId.GetValueOrDefault(sampleId)
+            : BatchByReplicate.GetValueOrDefault(replicate);
 
-    /// <summary>Whether any batch annotation applies to this sample (qualified or bare).</summary>
-    public bool HasBatchFor(string sampleId, string replicate)
-        => BatchBySampleId.ContainsKey(sampleId) || BatchByReplicate.ContainsKey(replicate);
+    /// <summary>Whether any batch annotation applies to this sample, by the same rule as <see cref="TypeFor"/>.</summary>
+    public bool HasBatchFor(string sampleId, string replicate) => BatchFor(sampleId, replicate) is not null;
+
+    /// <summary>
+    /// Whether the metadata of the sample's own document has a row for it. Such a row settles the type and
+    /// batch even when it leaves them unset. Falling back to the bare replicate name there took the value
+    /// from a same-named replicate in ANOTHER document: a plate whose "Pool_01" was never typed got the
+    /// type of a different plate's "Pool_01", and the name patterns were never tried. The bare name is
+    /// still the answer when the documents are unknown (one metadata file for several inputs) or the
+    /// sample is missing from its own file.
+    /// </summary>
+    private bool ListedByOwnDocument(string sampleId) => ValuesBySampleId.ContainsKey(sampleId);
+
+    /// <summary>
+    /// Say which replicates have no sample type (or batch) in their own document while a same-named one in
+    /// another document has. Annotating the pools in one plate's document only is an easy mistake, and
+    /// those replicates are then typed by their names.
+    /// </summary>
+    private void WarnOfValuesSetOnlyElsewhere(Action<string> log)
+    {
+        Warn("sample type", TypeBySampleId, TypeByReplicate,
+            "Typed by the sample name patterns instead");
+        Warn("batch", BatchBySampleId, BatchByReplicate,
+            "Batched as if they had no batch annotation");
+
+        void Warn(string what, Dictionary<string, string> own, Dictionary<string, string> anyDocument, string instead)
+        {
+            var names = ValuesBySampleId.Keys
+                .Where(id => !own.ContainsKey(id)
+                    && anyDocument.ContainsKey(id[..id.LastIndexOf(SampleIdSeparator, StringComparison.Ordinal)]))
+                .OrderBy(id => id, StringComparer.Ordinal)
+                .ToList();
+            if (names.Count > 0)
+                log($"Replicates metadata: WARNING - {names.Count} replicate(s) have no {what} in their own "
+                    + $"document, though a replicate of the same name in another document has one "
+                    + $"({NamePreview.Of(names, 3)}). {instead}; set the {what} in each document to change that.");
+        }
+    }
 
     private static readonly string[] ReplicateCols = { "Replicate", "Replicate Name", "ReplicateName", "ReplicateLocator" };
     private static readonly string[] SampleTypeCols = { "Sample Type", "SampleType" };
@@ -146,6 +190,8 @@ public sealed class ReplicateMetadata
                 if (!merged.ColumnNames.Contains(name, StringComparer.Ordinal))
                     merged.ColumnNames.Add(name);
         }
+        if (log is not null)
+            merged?.WarnOfValuesSetOnlyElsewhere(log);
         return merged;
     }
 

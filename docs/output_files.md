@@ -644,7 +644,9 @@ Notes:
   named `batch` is written as `batch (report)`, so nothing is dropped and no duplicate header appears.
 - Multi-document cohorts: each document's Replicates grid has its own columns, so the header is their
   **union** in first-seen order, and a replicate from a document that lacks a column gets an empty cell.
-  A replicate name reused across documents keeps its own document's values.
+  A replicate name reused across documents keeps its own document's values. That includes a sample type or
+  batch its document leaves unset: PRISM falls back for that replicate rather than taking the value from
+  the other document, and names it in the run log. Set the sample types in every document.
 - Values are CSV-quoted when they contain commas or quotes; parse it as CSV, not with `split(',')`.
 
 **Sample types**:
