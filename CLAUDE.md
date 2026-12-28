@@ -797,11 +797,23 @@ because a change is small or because an agent is confident about it.
 1. **CI is green.** `dotnet-ci.yml`, every job. A PR from a fork does not run CI until a maintainer
    approves it (`gh api -X POST repos/maccoss/skyline-prism/actions/runs/<id>/approve`) - an
    unapproved run shows as `action_required` with a 0s duration, which is not a pass.
-2. **`/code-review` has been run on the branch, and its findings are addressed or answered.**
-   Run it yourself before asking anyone else to look. "Addressed" means fixed or explicitly
-   rejected with a reason in the PR or the commit message - a finding that is simply not mentioned
-   reads as one nobody looked at. Reviews are wrong sometimes: verify before acting, and say so
-   when you reject one.
+   The workflow is limited by path, so some PRs get no checks. That is a pass only when the PR's
+   file list shows nothing but documentation. If anything else that affects a build or a release gets
+   no checks, run the ship gate, `dotnet/build/package-and-verify.ps1`, on the branch and put the
+   result in the PR. `dotnet-release.yml` runs only on a tag, which the ship gate does not test, so
+   say in the PR how you checked a change to it.
+2. **You ran `/code-review xhigh` on your branch before opening the PR, and its findings are
+   addressed or answered.** A draft PR counts as opened. Name the level: without one, the command
+   reuses whichever level was typed last. Run it again before merging if the PR has gained commits
+   since the last review, other than ones that only fix what that review found.
+   For Dependabot, or a contributor who cannot run the command, the maintainer runs
+   `/code-review xhigh <PR number>` before merging, from an up-to-date `main` and not from the PR's
+   branch: a branch can change the `.claude/` settings and the `CLAUDE.md` that the review loads.
+   The files on disk are then `main`'s, so first run `git fetch origin pull/<PR number>/head` and tell
+   the review to read the PR's files with `git show FETCH_HEAD:<path>`.
+   "Addressed" means fixed or explicitly rejected with a reason in the PR or the commit message - a
+   finding that is simply not mentioned reads as one nobody looked at. Reviews are wrong sometimes:
+   verify before acting, and say so when you reject one.
 3. **A new algorithm is pinned to a golden, and the golden names its source.** See below - this is
    the gate that exists because this is a measurement tool.
 
@@ -917,10 +929,16 @@ The golden is covered above and is a gate. The rest of what a measurement change
 
 ### Review and merge
 
-- Gates 1 and 2 above - green CI, `/code-review` run and answered - are checked here, not assumed.
-- **Squash-merge, always** (`gh pr merge --squash --delete-branch`), and write the squash message
-  deliberately - it is the permanent record, and the default concatenation of branch commits is not
-  a description of the change.
+- Gates 1 and 2 above - green CI, `/code-review xhigh` run and answered, and run again if gate 2
+  calls for it - are checked here, not assumed.
+- **Squash-merge, always**, and name the commit you checked:
+  `gh pr merge <PR number> --squash --delete-branch --match-head-commit <sha>`. Use the full
+  SHA of the newest commit you checked: the one CI passed on (or, with no CI, the last one you read),
+  once you have confirmed that every commit after the reviewed one only fixes its findings. Without
+  it the command merges whatever is newest, including a commit nobody checked; with it, the merge is
+  refused if the PR has moved.
+- Write the squash message deliberately - it is the permanent record, and the default concatenation
+  of branch commits is not a description of the change.
 
 ### Working on PRISM with an agent
 
@@ -1467,10 +1485,11 @@ Steps:
    `pwsh -File dotnet/build/package-and-verify.ps1 -Configuration Release` (tests -> packages
    `SkylinePrism.zip` -> extracts and launch-verifies the exe). Confirm `prism --version` prints
    `{version}` exactly - no trailing `.0` (it printed one up to v26.24.2; see `PrismVersion`).
-4. Commit, open a PR to `main`, let CI go green (`dotnet-ci.yml`), run
-   `/code-review`, then **squash-merge** it (`gh pr merge --squash --delete-branch`). Always squash,
-   for every PR, not just releases - `main` keeps one commit per change. Write the squash commit
-   message deliberately; it is the permanent record, and the default (a concatenation of the branch's
+4. Commit, run `/code-review xhigh` and address its findings, open a PR to `main`, let CI go green
+   (`dotnet-ci.yml`), review again if gate 2 calls for it, then **squash-merge** it with
+   the command under "Review and merge", which names the commit you checked. Always squash, for every
+   PR, not just releases - `main` keeps one commit per change. Write the squash commit message
+   deliberately; it is the permanent record, and the default (a concatenation of the branch's
    commits) is not.
 5. Tag the squashed commit on `main` and push the tag:
    ```bash
