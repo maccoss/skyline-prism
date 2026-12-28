@@ -924,9 +924,13 @@ The golden is covered above and is a gate. The rest of what a measurement change
 
 - Gates 1 and 2 above - green CI, `/code-review xhigh` run and answered, and run again if gate 2
   calls for it - are checked here, not assumed.
-- **Squash-merge, always** (`gh pr merge --squash --delete-branch`), and write the squash message
-  deliberately - it is the permanent record, and the default concatenation of branch commits is not
-  a description of the change.
+- **Squash-merge, always**, and name the commit you checked:
+  `gh pr merge <PR number> --squash --delete-branch --match-head-commit <sha>`. Take the full SHA
+  from what gates 1 and 2 were checked on, not from the PR at merge time. Without it the command
+  merges whatever is newest, including a commit pushed after the review; with it, the merge is
+  refused if the PR has moved.
+- Write the squash message deliberately - it is the permanent record, and the default concatenation
+  of branch commits is not a description of the change.
 
 ### Working on PRISM with an agent
 
@@ -1474,8 +1478,8 @@ Steps:
    `SkylinePrism.zip` -> extracts and launch-verifies the exe). Confirm `prism --version` prints
    `{version}` exactly - no trailing `.0` (it printed one up to v26.24.2; see `PrismVersion`).
 4. Commit, run `/code-review xhigh` and address its findings, open a PR to `main`, let CI go green
-   (`dotnet-ci.yml`), review again if gate 2 calls for it, then **squash-merge** it
-   (`gh pr merge --squash --delete-branch`). Always squash, for every PR, not just releases - `main`
+   (`dotnet-ci.yml`), review again if gate 2 calls for it, then **squash-merge** it with
+   the command under "Review and merge", which names the commit you checked. Always squash, for every PR, not just releases - `main`
    keeps one commit per change. Write the squash commit message deliberately; it is the permanent
    record, and the default (a concatenation of the branch's commits) is not.
 5. Tag the squashed commit on `main` and push the tag:
