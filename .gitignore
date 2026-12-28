@@ -40,6 +40,9 @@ var/
 # VS Code
 .vscode/
 
+# Claude Code: one person's own command approvals. The shared .claude/settings.json is tracked.
+.claude/settings.local.json
+
 # Data files
 *.parquet
 *.csv

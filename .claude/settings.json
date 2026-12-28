@@ -1,8 +1,7 @@
 {
   "permissions": {
     "allow": [
-      "Bash(grep:*)",
-      "Bash(git -C /mnt/d/GitHub-Repo/maccoss/skyline-prism commit -m ' *)"
+      "Bash(grep:*)"
     ]
   }
 }
