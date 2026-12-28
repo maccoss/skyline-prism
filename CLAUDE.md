@@ -797,8 +797,9 @@ because a change is small or because an agent is confident about it.
 1. **CI is green.** `dotnet-ci.yml`, every job. A PR from a fork does not run CI until a maintainer
    approves it (`gh api -X POST repos/maccoss/skyline-prism/actions/runs/<id>/approve`) - an
    unapproved run shows as `action_required` with a 0s duration, which is not a pass.
-2. **`/code-review` has been run on the branch, and its findings are addressed or answered.**
-   Run it yourself before asking anyone else to look. "Addressed" means fixed or explicitly
+2. **`/code-review xhigh` has been run on the branch before the PR is opened, and its findings are
+   addressed or answered.** Name the level: without one, the command reuses whichever level was
+   typed last. Opening the PR as a draft does not postpone this. "Addressed" means fixed or explicitly
    rejected with a reason in the PR or the commit message - a finding that is simply not mentioned
    reads as one nobody looked at. Reviews are wrong sometimes: verify before acting, and say so
    when you reject one.
@@ -917,7 +918,7 @@ The golden is covered above and is a gate. The rest of what a measurement change
 
 ### Review and merge
 
-- Gates 1 and 2 above - green CI, `/code-review` run and answered - are checked here, not assumed.
+- Gates 1 and 2 above - green CI, `/code-review xhigh` run and answered - are checked here, not assumed.
 - **Squash-merge, always** (`gh pr merge --squash --delete-branch`), and write the squash message
   deliberately - it is the permanent record, and the default concatenation of branch commits is not
   a description of the change.
@@ -1467,8 +1468,8 @@ Steps:
    `pwsh -File dotnet/build/package-and-verify.ps1 -Configuration Release` (tests -> packages
    `SkylinePrism.zip` -> extracts and launch-verifies the exe). Confirm `prism --version` prints
    `{version}` exactly - no trailing `.0` (it printed one up to v26.24.2; see `PrismVersion`).
-4. Commit, open a PR to `main`, let CI go green (`dotnet-ci.yml`), run
-   `/code-review`, then **squash-merge** it (`gh pr merge --squash --delete-branch`). Always squash,
+4. Commit, run `/code-review xhigh` and address its findings, open a PR to `main`, let CI go green
+   (`dotnet-ci.yml`), then **squash-merge** it (`gh pr merge --squash --delete-branch`). Always squash,
    for every PR, not just releases - `main` keeps one commit per change. Write the squash commit
    message deliberately; it is the permanent record, and the default (a concatenation of the branch's
    commits) is not.
