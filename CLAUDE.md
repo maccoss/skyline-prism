@@ -797,11 +797,13 @@ because a change is small or because an agent is confident about it.
 1. **CI is green.** `dotnet-ci.yml`, every job. A PR from a fork does not run CI until a maintainer
    approves it (`gh api -X POST repos/maccoss/skyline-prism/actions/runs/<id>/approve`) - an
    unapproved run shows as `action_required` with a 0s duration, which is not a pass.
-2. **`/code-review xhigh` has been run on the branch before the PR is opened, and its findings are
-   addressed or answered.** Name the level: without one, the command reuses whichever level was
-   typed last. Opening the PR as a draft does not postpone this. Commits pushed after the PR is open
-   need another `/code-review xhigh` before merging. A PR that was opened without a review
-   (Dependabot, a fork) gets one on its branch before merging instead.
+2. **You ran `/code-review xhigh` on your branch before opening the PR, and its findings are
+   addressed or answered.** A draft PR counts as opened. Name the level: without one, the command
+   reuses whichever level was typed last. Run it again before merging if the PR has gained commits
+   since the last review, other than ones that only fix what that review found.
+   For Dependabot, or a contributor who cannot run the command, the maintainer runs
+   `/code-review xhigh <PR number>` before merging, from an up-to-date `main` and not from the PR's
+   branch: a branch can change the `.claude/` settings and the `CLAUDE.md` that the review loads.
    "Addressed" means fixed or explicitly rejected with a reason in the PR or the commit message - a
    finding that is simply not mentioned reads as one nobody looked at. Reviews are wrong sometimes:
    verify before acting, and say so when you reject one.
@@ -920,8 +922,8 @@ The golden is covered above and is a gate. The rest of what a measurement change
 
 ### Review and merge
 
-- Gates 1 and 2 above - green CI, `/code-review xhigh` run and answered for every commit in the PR -
-  are checked here, not assumed.
+- Gates 1 and 2 above - green CI, `/code-review xhigh` run and answered, and run again if gate 2
+  calls for it - are checked here, not assumed.
 - **Squash-merge, always** (`gh pr merge --squash --delete-branch`), and write the squash message
   deliberately - it is the permanent record, and the default concatenation of branch commits is not
   a description of the change.
@@ -1472,7 +1474,7 @@ Steps:
    `SkylinePrism.zip` -> extracts and launch-verifies the exe). Confirm `prism --version` prints
    `{version}` exactly - no trailing `.0` (it printed one up to v26.24.2; see `PrismVersion`).
 4. Commit, run `/code-review xhigh` and address its findings, open a PR to `main`, let CI go green
-   (`dotnet-ci.yml`), review again if you pushed more commits, then **squash-merge** it
+   (`dotnet-ci.yml`), review again if gate 2 calls for it, then **squash-merge** it
    (`gh pr merge --squash --delete-branch`). Always squash, for every PR, not just releases - `main`
    keeps one commit per change. Write the squash commit message deliberately; it is the permanent
    record, and the default (a concatenation of the branch's commits) is not.
