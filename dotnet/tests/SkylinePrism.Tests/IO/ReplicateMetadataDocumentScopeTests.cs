@@ -145,7 +145,54 @@ public class ReplicateMetadataDocumentScopeTests
         Assert.Null(md!.BatchFor("Pool_A__@__plate_a", "Pool_A"));
         Assert.False(md.HasBatchFor("Pool_A__@__plate_a", "Pool_A"));
         Assert.Contains(log, l => l.Contains("Pool_A__@__plate_a", StringComparison.Ordinal)
-            && l.Contains("does not give one batch to use", StringComparison.Ordinal));
+            && l.Contains("holds only one sample", StringComparison.Ordinal));
+    }
+
+    // One of plate A's 3 other replicates has a batch. The pool goes with the two that have none, not with
+    // the one that does.
+    [Fact]
+    public void BatchUnsetInAMostlyUnannotatedDocument_IsLeftUnset()
+    {
+        var a = WriteCsv("plate_a.metadata.csv", "Replicate,Plate\nPool_A,\nStudy_01,P1\nStudy_02,\nStudy_03,\n");
+        var b = WriteCsv("plate_b.metadata.csv", "Replicate,Plate\nPool_A,P2\nStudy_04,P2\n");
+
+        var md = ReplicateMetadata.TryLoad(
+            new[] { a, b }, batchColumn: "Plate", documentLabels: new[] { "plate_a", "plate_b" });
+
+        Assert.Null(md!.BatchFor("Pool_A__@__plate_a", "Pool_A"));
+        Assert.Null(md.BatchFor("Study_02__@__plate_a", "Study_02"));
+        Assert.Equal("P1", md.BatchFor("Study_01__@__plate_a", "Study_01"));
+    }
+
+    // The name patterns have none for a blank, so without this it would count as a study sample.
+    [Fact]
+    public void BlankTypedInOneDocument_IsABlankInTheOther()
+    {
+        var a = WriteCsv("plate_a.metadata.csv", "Replicate,Sample Type\nBlank_01,Unknown\nStudy_01,Unknown\nRef_01,Standard\n");
+        var b = WriteCsv("plate_b.metadata.csv", "Replicate,Sample Type\nBlank_01,Solvent\nStudy_02,Unknown\n");
+        var log = new List<string>();
+
+        var md = ReplicateMetadata.TryLoad(new[] { a, b }, log.Add, documentLabels: new[] { "plate_a", "plate_b" });
+
+        Assert.Equal("blank", md!.TypeFor("Blank_01__@__plate_a", "Blank_01"));
+        Assert.Contains(log, l => l.Contains("taken as blanks", StringComparison.Ordinal)
+            && l.Contains("Blank_01__@__plate_a", StringComparison.Ordinal));
+        Assert.DoesNotContain(log, l => l.Contains("name patterns", StringComparison.Ordinal));
+    }
+
+    // The batches file is a Skyline Replicates report, which has a Sample Type column even with no type set.
+    [Fact]
+    public void CohortWideFiles_AnEmptyTypeColumnDoesNotHideTheOtherFilesTypes()
+    {
+        var batches = WriteCsv("replicates.csv", "Replicate,Sample Type,Batch\nPool_1,Unknown,P1\nPool_2,Unknown,P2\n");
+        var types = WriteCsv("types.csv", "Replicate,Sample Type\nPool_1,Standard\nPool_2,Quality Control\n");
+
+        var md = ReplicateMetadata.TryLoad(new[] { batches, types }, documentLabels: new[] { "a", "b" });
+
+        Assert.Equal("reference", md!.TypeFor("Pool_1__@__a", "Pool_1"));
+        Assert.Equal("P1", md.BatchFor("Pool_1__@__a", "Pool_1"));
+        Assert.Equal("qc", md.TypeFor("Pool_2__@__b", "Pool_2"));
+        Assert.Equal("P2", md.BatchFor("Pool_2__@__b", "Pool_2"));
     }
 
     // -i a.csv b.csv -m types.csv batches.csv: as many metadata files as reports, but each covers both

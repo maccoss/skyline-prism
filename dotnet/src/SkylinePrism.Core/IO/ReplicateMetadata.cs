@@ -73,7 +73,8 @@ public sealed class ReplicateMetadata
     /// in ANOTHER document: a plate whose "Pool_01" was never typed got the type of a different plate's
     /// "Pool_01", and the name patterns were never tried. The bare name is still the answer when the
     /// documents are unknown (one metadata file for several inputs), when the sample is missing from its
-    /// own file, and when that file has no such column - one file of types and one of batches, say.</para>
+    /// own file, and when that file has no such column, or nothing in it while another file covers all of
+    /// its replicates - one file of types and one of batches for the whole cohort, say.</para>
     /// </summary>
     public string? TypeFor(string sampleId, string replicate)
         => _typeSettled.Contains(sampleId)
@@ -99,25 +100,41 @@ public sealed class ReplicateMetadata
     /// <summary>
     /// Handle and report the replicates whose own document leaves the type or batch unset while a same-named
     /// one in another document has it - which is what annotating the pools in one plate's document only
-    /// looks like. The type is left to the name patterns. The batch is the one the rest of the replicate's
-    /// document agrees on, if it agrees: left unset it would become a batch of its own named after the
-    /// document, which ComBat refuses when it holds one sample and corrects as a plate when it holds more.
+    /// looks like. The type is left to the name patterns, except a blank's, which they cannot give: it would
+    /// count as a study sample. The batch is the one every other replicate in the document has, if there is
+    /// one. Otherwise it stays unset, and the sample goes in the batch named after its document, with any
+    /// others there that have none.
     /// </summary>
     private void ResolveValuesSetOnlyElsewhere(Action<string>? log)
     {
         var untyped = SetOnlyElsewhere(_typeSettled, TypeBySampleId, TypeByReplicate);
+        var typesElsewhere = TypeBySampleId.ToLookup(
+            kv => kv.Key[..SeparatorIndex(kv.Key)], kv => kv.Value, StringComparer.Ordinal);
+        var blanks = untyped
+            .Where(id => typesElsewhere[id[..SeparatorIndex(id)]].DefaultIfEmpty("").All(t => t == "blank"))
+            .ToList();
+        foreach (var id in blanks)
+            TypeBySampleId[id] = "blank";
+        untyped = untyped.Except(blanks, StringComparer.Ordinal).ToList();
+        if (blanks.Count > 0)
+            log?.Invoke(Warning(blanks, "sample type")
+                + " It is a blank there, so they are taken as blanks too; set the sample type in each document "
+                + "to change that.");
         if (untyped.Count > 0)
             log?.Invoke(Warning(untyped, "sample type")
                 + " They are typed by the sample name patterns; set the sample type in each document to change that.");
 
-        var batchesByDocument = BatchBySampleId
-            .GroupBy(kv => DocumentOf(kv.Key), kv => kv.Value, StringComparer.Ordinal)
+        var unbatched = SetOnlyElsewhere(_batchSettled, BatchBySampleId, BatchByReplicate);
+        // Null for a replicate with no batch in any document: those go in the document's own batch, so the
+        // document does not have just one.
+        var batchesByDocument = _batchSettled.Except(unbatched, StringComparer.Ordinal)
+            .GroupBy(DocumentOf, id => BatchBySampleId.GetValueOrDefault(id), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Distinct(StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
         var filled = new List<string>();
         var left = new List<string>();
-        foreach (var id in SetOnlyElsewhere(_batchSettled, BatchBySampleId, BatchByReplicate))
+        foreach (var id in unbatched)
         {
-            if (batchesByDocument.GetValueOrDefault(DocumentOf(id)) is [var only])
+            if (batchesByDocument.GetValueOrDefault(DocumentOf(id)) is [{ } only])
             {
                 BatchBySampleId[id] = only;
                 filled.Add(id);
@@ -131,8 +148,9 @@ public sealed class ReplicateMetadata
             log?.Invoke(Warning(filled, "batch") + " They are put in the batch the rest of their document has.");
         if (left.Count > 0)
             log?.Invoke(Warning(left, "batch")
-                + " Their document does not give one batch to use, so they are treated as having no batch "
-                + "annotation; set the batch in each document to change that.");
+                + " Their document does not give one batch to use, so they go in a batch named after the "
+                + "document, which ComBat cannot correct if it holds only one sample; set the batch in each "
+                + "document to change that.");
 
         static string Warning(IReadOnlyList<string> ids, string what)
             => $"Replicates metadata: WARNING - {ids.Count} replicate(s) have no {what} in their own document, "
@@ -180,12 +198,21 @@ public sealed class ReplicateMetadata
             throw new ArgumentException(
                 "documentLabels must have the same length as paths.", nameof(documentLabels));
 
+        var files = paths.Select(p => TryLoad(p, log, sampleTypeColumn, batchColumn)).ToList();
         ReplicateMetadata? merged = null;
-        for (var i = 0; i < paths.Count; i++)
+        for (var i = 0; i < files.Count; i++)
         {
-            var md = TryLoad(paths[i], log, sampleTypeColumn, batchColumn);
+            var md = files[i];
             if (md is null)
                 continue;
+
+            // A column with nothing in it settles nothing when another file lists every one of these
+            // replicates: that is two files for the whole cohort, and Skyline's report has a Sample Type
+            // column even when the types are in the other one.
+            var covered = files.Any(o => o is not null && !ReferenceEquals(o, md)
+                && md.ValuesByReplicate.Keys.All(o.ValuesByReplicate.ContainsKey));
+            var typesSettled = md._hasTypeColumn && (md.TypeByReplicate.Count > 0 || !covered);
+            var batchesSettled = md._hasBatchColumn && (md.BatchByReplicate.Count > 0 || !covered);
 
             // Qualify this file's rows with its source document, so same-named replicates stay distinct.
             var label = documentLabels?[i];
@@ -199,9 +226,9 @@ public sealed class ReplicateMetadata
                 {
                     var id = QualifiedKey(kv.Key, label!);
                     md.ValuesBySampleId[id] = kv.Value;
-                    if (md._hasTypeColumn)
+                    if (typesSettled)
                         md._typeSettled.Add(id);
-                    if (md._hasBatchColumn)
+                    if (batchesSettled)
                         md._batchSettled.Add(id);
                 }
             }

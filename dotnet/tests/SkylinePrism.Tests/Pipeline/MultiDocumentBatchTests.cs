@@ -369,6 +369,28 @@ public class MultiDocumentBatchTests
         Assert.Equal(AllReplicates.Count() * 3, result.NSamples);
     }
 
+    // Plate A holds two batches and leaves one replicate's blank, so that one is a batch by itself.
+    [Fact]
+    public void BatchOfOneSample_StopsTheRunBeforeTheRollup()
+    {
+        using var ws = new Workspace();
+        var a = WriteTransitionReport(ws, "PlateA", 1.0, 1);
+        var b = WriteTransitionReport(ws, "PlateB", 1.8, 2);
+        var metaA = ws.Path("PlateA.metadata.csv");
+        File.WriteAllLines(metaA, AllReplicates
+            .Select((r, i) => r + "," + (r == "Ref_01" ? "" : i % 2 == 0 ? "P1" : "P3"))
+            .Prepend("Replicate,Plate"));
+        var metaB = WriteMetadata(ws, "PlateB", "P2");
+        var outDir = ws.Path("out");
+
+        var ex = Assert.Throws<InvalidOperationException>(() => PrismPipeline.Run(
+            new[] { a, b }, outDir, Config(batchColumn: "Plate"), new[] { metaA, metaB }));
+
+        Assert.Contains("single sample", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("PlateA", ex.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(outDir, "peptides_rollup.parquet")));
+    }
+
     [Fact]
     public void MetadataCountMismatch_FallsBackToBareReplicateKeys_WithoutCrashing()
     {
