@@ -318,6 +318,9 @@ public sealed class DifferentialDataset
     /// <summary>Metadata columns available for building a contrast (e.g. sample_type, batch, ...).</summary>
     public IReadOnlyList<string> MetadataColumns => _metadataColumns;
 
+    /// <summary>The columns of <see cref="MetadataColumns"/> that came from additional metadata, not the run.</summary>
+    public IReadOnlyList<string> JoinedColumns => _metadataColumns.Skip(_runColumnCount).ToList();
+
     /// <summary>Metadata values for <paramref name="column"/>, aligned to <see cref="SampleIds"/>.</summary>
     public string?[] MetadataValues(string column) =>
         _metaByColumn.TryGetValue(column, out var v)
@@ -356,28 +359,6 @@ public sealed class DifferentialDataset
     /// says nothing leaves a missing column looking like a table that never had it.
     /// </summary>
     public string? AdditionalMetadataStatus { get; private set; }
-
-    /// <summary>
-    /// This dataset with <paramref name="clinicalCsvPath"/> as its only additional metadata: the columns of
-    /// any file joined before are gone, whether or not the new one matches. The tool shows one file, so
-    /// adding the new file's columns to the old one's would offer columns from a file no longer named, and
-    /// would rename a corrected table's to "_clin". A new object sharing the matrix, because a contrast may
-    /// be reading this one on another thread. The join itself is <see cref="TryAttachClinical"/>'s.
-    /// </summary>
-    public DifferentialDataset WithOnlyClinical(string clinicalCsvPath, out ClinicalAttachResult? result)
-    {
-        var runColumns = _metadataColumns.Take(_runColumnCount).ToList();
-        var copy = new DifferentialDataset(Level, ExprLog2, FeatureIds, FeatureLabels, FeatureGenes,
-            _featureGroups, _featureAccessions, _featureProteinNames, FeatureUniProtAccessions.ToArray(), PeptideCounts,
-            SampleIds, IdColumn, LabelColumn, runColumns,
-            runColumns.ToDictionary(c => c, c => _metaByColumn[c], _metaByColumn.Comparer))
-        {
-            FastaPath = FastaPath,
-            RunWarning = RunWarning,
-        };
-        result = copy.TryAttachClinical(clinicalCsvPath);
-        return copy;
-    }
 
     /// <summary>
     /// <see cref="AttachClinical"/> for a pane, where a file that cannot be read adds nothing but must not
@@ -461,7 +442,12 @@ public sealed class DifferentialDataset
         {
             if (c == keyIdx)
                 continue;
-            var name = _metaByColumn.ContainsKey(header[c]) ? header[c] + "_clin" : header[c];
+            // A spreadsheet saved with empty columns to the right has headers that are blank.
+            if (string.IsNullOrWhiteSpace(header[c]))
+                continue;
+            var name = header[c];
+            for (var copy = 1; _metaByColumn.ContainsKey(name); copy++)
+                name = header[c] + (copy == 1 ? "_clin" : "_clin" + copy.ToString(CultureInfo.InvariantCulture));
             var values = new string?[n];
             for (var i = 0; i < n; i++)
             {

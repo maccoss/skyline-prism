@@ -70,6 +70,8 @@ public partial class MainWindow
         public override string ToString() => Display;
     }
 
+    private int _markersRequest;
+
     private async Task LoadMarkersAsync()
     {
         var dir = OutputDirBox.Text?.Trim();
@@ -93,6 +95,7 @@ public partial class MainWindow
         }
 
         var level = MarkersSelectedLevel();
+        var request = ++_markersRequest;
         DifferentialDataset ds;
         try
         {
@@ -100,9 +103,13 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MarkersStatusText.Text = "Load failed: " + ex.Message;
+            if (request == _markersRequest)
+                MarkersStatusText.Text = "Load failed: " + ex.Message;
             return;
         }
+
+        if (request != _markersRequest)
+            return; // another level, directory or metadata file was asked for while this one was read
 
         _markersActive = ds;
         ShowRunWarning(MarkersRunWarningText, ds);
@@ -112,9 +119,7 @@ public partial class MainWindow
         try
         {
             PopulateMarkersPanels();
-            MarkersGroupByCombo.ItemsSource = ds.MetadataColumns;
-            if (MarkersGroupByCombo.SelectedItem is null)
-                MarkersGroupByCombo.SelectedItem = DefaultContrastColumn(ds);
+            SetMarkersGroupBy(ds);
         }
         finally
         {
@@ -122,6 +127,32 @@ public partial class MainWindow
         }
 
         RenderMarkers();
+    }
+
+    private void SetMarkersGroupBy(DifferentialDataset ds)
+    {
+        MarkersGroupByCombo.ItemsSource = ds.MetadataColumns;
+        if (MarkersGroupByCombo.SelectedItem is null)
+            MarkersGroupByCombo.SelectedItem = DefaultContrastColumn(ds);
+    }
+
+    /// <summary>
+    /// Keep a Group by list that has been filled in step with newly loaded data, without drawing. A quant
+    /// report reads this picker, so a column that has gone with its metadata file must not stay selected.
+    /// </summary>
+    private void RefreshMarkersGroupBy(DifferentialDataset ds)
+    {
+        if (MarkersGroupByCombo.ItemsSource is null)
+            return;
+        _markersSuppress = true;
+        try
+        {
+            SetMarkersGroupBy(ds);
+        }
+        finally
+        {
+            _markersSuppress = false;
+        }
     }
 
     /// <summary>
@@ -256,6 +287,7 @@ public partial class MainWindow
     {
         _datasetCache?.Clear();
         _markersActive = null;
+        _qcJoinedFor = null; // the QC pane's additional metadata comes from the same data
     }
 
     private async void OnMarkersReload(object sender, System.Windows.RoutedEventArgs e)

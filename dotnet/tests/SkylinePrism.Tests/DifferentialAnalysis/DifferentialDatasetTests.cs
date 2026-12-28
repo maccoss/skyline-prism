@@ -289,44 +289,28 @@ public class DifferentialDatasetTests
         }
     }
 
+    // What a spreadsheet saves: a repeated header, and empty columns to the right.
     [Fact]
-    public void WithOnlyClinical_ReplacesTheColumnsOfTheFileBefore()
+    public void AttachClinical_GivesRepeatedHeadersTheirOwnNames_AndSkipsBlankOnes()
     {
         var d = DifferentialDataset.Load(MiniOutput, FeatureLevel.Protein);
-        var runColumns = d.MetadataColumns.ToList();
-        var names = d.MetadataValues("sample").Select(n => n!).Distinct().ToList();
-        var dir = Directory.CreateTempSubdirectory("prism-clin-").FullName;
+        var path = Path.Combine(Path.GetTempPath(), $"prism-clin-{Guid.NewGuid():N}.csv");
         try
         {
-            string Write(string file, string header, Func<string, string> row)
-            {
-                var path = Path.Combine(dir, file);
-                File.WriteAllLines(path, names.Select(row).Prepend(header));
-                return path;
-            }
+            File.WriteAllLines(path, d.MetadataValues("sample").Distinct()
+                .Select(n => n + ",AD,I,II,,").Prepend("Patient,Diagnosis,Diagnosis,Diagnosis,,"));
 
-            var first = d.WithOnlyClinical(Write("a.csv", "Patient,Diagnosis,Site", n => n + ",AD,S1"), out _);
-            Assert.Equal(runColumns.Append("Diagnosis").Append("Site"), first.MetadataColumns);
+            var result = d.AttachClinical(path);
 
-            // The corrected table: its own column name and values, not "Diagnosis_clin" beside the old one.
-            var second = first.WithOnlyClinical(Write("b.csv", "Patient,Diagnosis", n => n + ",Control"), out var joined);
-            Assert.Equal(new[] { "Diagnosis" }, joined!.AddedColumns);
-            Assert.Equal(runColumns.Append("Diagnosis"), second.MetadataColumns);
-            Assert.DoesNotContain("AD", second.MetadataValues("Diagnosis"));
-            Assert.Equal(new[] { Path.Combine(dir, "b.csv") }, second.AttachedClinicalCsvs);
-
-            // One that matches nothing leaves the run's own columns only.
-            var third = second.WithOnlyClinical(Write("c.csv", "Other,Value", _ => "ZZZ-999,foo"), out _);
-            Assert.Equal(runColumns, third.MetadataColumns);
-            Assert.Contains("nothing was added", third.AdditionalMetadataStatus, StringComparison.Ordinal);
-
-            // The dataset a contrast may still be reading is left as it was.
-            Assert.Contains("Site", first.MetadataColumns);
-            Assert.Same(d.ExprLog2, third.ExprLog2);
+            var expected = new[] { "Diagnosis", "Diagnosis_clin", "Diagnosis_clin2" };
+            Assert.Equal(expected, result.AddedColumns);
+            Assert.Equal(expected, d.JoinedColumns);
+            Assert.Equal(new[] { "AD", "I", "II" },
+                expected.Select(c => d.MetadataValues(c).First(v => v is not null)));
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            File.Delete(path);
         }
     }
 

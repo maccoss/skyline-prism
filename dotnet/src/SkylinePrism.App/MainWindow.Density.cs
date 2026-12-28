@@ -241,19 +241,29 @@ public partial class MainWindow
                 _qcTypes = new();
                 _qcAnnotations = ReplicateAnnotations.Empty;
                 _qcExtraAnnotations = SampleAnnotationTable.Empty;
+                _qcJoinedAnnotations = SampleAnnotationTable.Empty;
+                _qcJoinedFor = null;
                 PopulateGroupCombos();
                 RenderQc();
             }
             return;
         }
-        if (string.Equals(_qcOutputDir, outputDir, StringComparison.OrdinalIgnoreCase))
-            return;
+        if (!string.Equals(_qcOutputDir, outputDir, StringComparison.OrdinalIgnoreCase))
+        {
+            _qcJoinedAnnotations = SampleAnnotationTable.Empty; // the previous directory's
+            _qcJoinedFor = null;
+            // Off the UI thread: the same reads the run path already backgrounds, for the same reason -
+            // an output directory on OneDrive or scanned by Defender can block for a long time.
+            await LoadQcAsync(outputDir);
+            PopulateGroupCombos();
+            RenderQc();
+        }
 
-        // Off the UI thread: the same reads the run path already backgrounds, for the same reason -
-        // an output directory on OneDrive or scanned by Defender can block for a long time.
-        await LoadQcAsync(outputDir);
-        PopulateGroupCombos();
-        RenderQc();
+        if (await EnsureQcJoinedAsync(outputDir))
+        {
+            RefreshGroupCombos();
+            RenderQc();
+        }
     }
 
     private async void OnDensityReload(object sender, RoutedEventArgs e)

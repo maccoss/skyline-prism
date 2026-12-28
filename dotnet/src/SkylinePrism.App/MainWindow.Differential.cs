@@ -68,6 +68,9 @@ public partial class MainWindow
     private DetectionMatrixData? _detectionData;
     private string? _detectionDir;
     private string? _clinicalCsvPath;
+
+    // Set when a file is chosen: the next load opens on its first column rather than on the last one used.
+    private bool _diffOpenOnJoined;
     private List<DiffCovariateChoice> _diffCovariateValues = new();
 
     /// <summary>The ticked covariates, one row each, in the order they appear in the picker.</summary>
@@ -1274,8 +1277,14 @@ public partial class MainWindow
 
         // Re-apply a previously attached clinical CSV to the freshly loaded dataset (best-effort).
         if (_clinicalCsvPath is not null)
-            PublishClinicalToQcPane(ds.TryAttachClinical(_clinicalCsvPath));
+            ds.TryAttachClinical(_clinicalCsvPath);
         ShowMetadataStatus(DiffMetadataText, ds);
+        // A file just chosen was chosen to group by; a corrected one keeps the column already in use.
+        if (_diffOpenOnJoined && ds.JoinedColumns.Count > 0
+            && (_diffMemory.GroupBy is not { } inUse || !ds.JoinedColumns.Contains(inUse)))
+            _diffMemory.RememberGroupBy(ds.JoinedColumns[0]);
+        _diffOpenOnJoined = false;
+        RefreshMarkersGroupBy(ds);
 
         using (SuppressDiff())
         {
@@ -1600,23 +1609,9 @@ public partial class MainWindow
         if (dlg.ShowDialog(this) != true)
             return;
 
-        _clinicalCsvPath = dlg.FileName;
-        ClinicalCsvBox.Text = dlg.FileName;
-
-        // The shared dataset cache (Markers pane, Dynamic Range detail window) was read with the previous
-        // file, or with none. Dropped here, whatever comes of the join below: a refused file, or one chosen
-        // before this pane has loaded, must not leave those panes on the old columns.
-        InvalidateMarkers();
-
-        // If a differential dataset is already loaded, apply the join now; otherwise it will be applied
-        // the next time one loads (LoadDifferentialAsync re-applies _clinicalCsvPath).
         try
         {
-            ApplyClinicalToLoadedDataset();
-            // The box sits above every pane, so the Markers pane can be the one on screen. It has just been
-            // emptied, and does nothing until it is loaded again.
-            if (MarkersPane.IsVisible)
-                await LoadMarkersAsync();
+            await UseMetadataFileAsync(dlg.FileName);
         }
         catch (Exception ex)
         {
@@ -1624,85 +1619,21 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>
-    /// Fold the clinical columns just joined to the differential dataset into the QC pane's
-    /// grouping sources, so every plot in the window can be grouped by them.
-    /// </summary>
-    /// <remarks>
-    /// Values are taken from the dataset rather than re-read from the CSV on purpose: the join
-    /// picked a key column by best match rate, and re-deriving it here could pick a different one
-    /// and color the plot by a slightly different assignment than the one the user is reading the
-    /// Volcano against.
-    /// </remarks>
-    private void PublishClinicalToQcPane(ClinicalAttachResult? join)
+    /// <summary>Make <paramref name="path"/> the additional metadata file, in place of any chosen before.</summary>
+    private async Task UseMetadataFileAsync(string path)
     {
-        if (_diffDataset is not { } ds)
-            return;
+        _clinicalCsvPath = path;
+        ClinicalCsvBox.Text = path;
 
-        var added = join?.AddedColumns ?? Array.Empty<string>();
-        var values = added.ToDictionary(c => c, ds.MetadataValues, StringComparer.Ordinal);
-        var byId = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = 0; i < ds.SampleIds.Length; i++)
-            byId[ds.SampleIds[i]] = i;
-
-        var before = QcJoinedAnnotations.Columns;
-        _joinedAnnotations = added.Count == 0
-            ? SampleAnnotationTable.Empty
-            : SampleAnnotationTable.FromValues(ds.SampleIds, added,
-                (id, col) => byId.TryGetValue(id, out var idx) ? values[col][idx] : null);
-        var sameFile = string.Equals(_joinedAnnotationsFile, _clinicalCsvPath, StringComparison.OrdinalIgnoreCase);
-        _joinedAnnotationsDir = _diffLoadedDir;
-        _joinedAnnotationsFile = _clinicalCsvPath;
-
-        // Rebuilding the list puts its selection back to the default, so not when the same file is joined
-        // again to the other level. A different file can hold other values under the same column names.
-        if (sameFile && before.SequenceEqual(QcJoinedAnnotations.Columns, StringComparer.Ordinal))
-            return;
-        PopulateGroupCombos();
-        if (QcPane.IsVisible)
-            RenderQc();
-    }
-
-    /// <summary>
-    /// Make the remembered metadata file the loaded dataset's only one, in place of any chosen before, and
-    /// refresh the selectors.
-    /// </summary>
-    private void ApplyClinicalToLoadedDataset()
-    {
-        if (_diffDataset is null || _clinicalCsvPath is null)
-            return;
-
-        var before = _diffDataset.MetadataColumns;
-        _diffDataset = _diffDataset.WithOnlyClinical(_clinicalCsvPath, out var result);
-        ShowMetadataStatus(DiffMetadataText, _diffDataset);
-
-        // The QC pane draws the only sample PCA now, so its Group-by list has to learn about
-        // these columns too - otherwise attaching a clinical CSV would enrich the Volcano's
-        // covariates and leave the PCA unable to color by any of them, which is the split
-        // that put a second PCA in this pane in the first place.
-        PublishClinicalToQcPane(result);
-
-        var added = result?.AddedColumns ?? Array.Empty<string>();
-        if (added.Count == 0 && before.SequenceEqual(_diffDataset.MetadataColumns, StringComparer.Ordinal))
-            return; // nothing came or went, so the pickers and the contrast on screen still hold
-
-        // Refresh the group-by choices: the first new column, else the one in use if it is still there.
-        var current = DiffGroupByCombo.SelectedItem as string;
-        using (SuppressDiff())
-        {
-            DiffGroupByCombo.ItemsSource = null;
-            DiffGroupByCombo.ItemsSource = _diffDataset.MetadataColumns;
-            DiffGroupByCombo.SelectedItem = added.Count > 0 ? added[0]
-                : current is not null && _diffDataset.MetadataColumns.Contains(current) ? current
-                : DefaultContrastColumn(_diffDataset);
-        }
-
-        if (added.Count > 0)
-            _diffMemory.RememberGroupBy(added[0]);
-        PopulateDiffGroupValues();
-        DiffStatusText.Text = added.Count > 0
-            ? $"Added {added.Count} metadata column(s): {string.Join(", ", added)}."
-            : "The previous file's columns were removed. Pick the arms to contrast.";
+        // Everything read with the previous file goes, and the pane on screen loads again by its own
+        // path; the others do on their next visit. Joining to the data already loaded instead would
+        // leave the previous file's columns on offer and its contrast on screen under the new pickers.
+        RememberDiffChoices();
+        InvalidateDifferential();
+        InvalidateMarkers();
+        _diffViewRequest++; // a contrast still running was asked for with the previous file
+        _diffOpenOnJoined = true;
+        await ShowSelectedVizPaneAsync();
     }
 
     private async void OnDiffViewChanged(object sender, SelectionChangedEventArgs e)

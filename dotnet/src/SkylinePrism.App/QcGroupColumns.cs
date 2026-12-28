@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using SkylinePrism.Core.DifferentialAnalysis;
+using SkylinePrism.Core.IO;
 
 namespace SkylinePrism.App;
 
@@ -48,6 +50,25 @@ internal static class QcGroupColumns
         if (!columns.Any(IsSampleType))
             columns.Insert(0, SampleType);
         return columns;
+    }
+
+    /// <summary>
+    /// The additional metadata joined to <paramref name="ds"/>, for the QC pane to group by. A column of it
+    /// called "Sample Type" is given another name: under its own it would stand in for PRISM's, which the
+    /// pane defaults to and uses to tell pools from study samples.
+    /// </summary>
+    public static SampleAnnotationTable JoinedAnnotations(DifferentialDataset ds)
+    {
+        if (ds.JoinedColumns.Count == 0)
+            return SampleAnnotationTable.Empty;
+        var values = new Dictionary<string, string?[]>(StringComparer.Ordinal);
+        foreach (var column in ds.JoinedColumns)
+            values[IsSampleType(column) ? column + " (additional metadata)" : column] = ds.MetadataValues(column);
+        var row = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < ds.SampleIds.Length; i++)
+            row[ds.SampleIds[i]] = i;
+        return SampleAnnotationTable.FromValues(
+            ds.SampleIds, values.Keys.ToList(), (id, column) => values[column][row[id]]);
     }
 
     /// <summary>

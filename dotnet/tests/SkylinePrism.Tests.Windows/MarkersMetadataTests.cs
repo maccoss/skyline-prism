@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using SkylinePrism.App;
 using SkylinePrism.Core.DifferentialAnalysis;
 using Xunit;
@@ -25,6 +26,29 @@ public class MarkersMetadataTests
 
         Assert.NotEmpty(ds.FeatureIds);
         Assert.Contains("not found", ds.AdditionalMetadataStatus, StringComparison.Ordinal);
+    }
+
+    // Under its own name it would replace PRISM's Sample Type, which the QC pane opens on.
+    [Fact]
+    public void ASampleTypeColumnInTheMetadata_DoesNotStandInForPrismsInQc()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"prism-type-{Guid.NewGuid():N}.csv");
+        try
+        {
+            var names = DifferentialDataset.Load(OutputDir, FeatureLevel.Protein).MetadataValues("sample").Distinct();
+            File.WriteAllLines(path, names.Select(n => n + ",Plasma,S1").Prepend("Patient,Sample Type,Site"));
+
+            var joined = QcGroupColumns.JoinedAnnotations(
+                MainWindow.LoadWithMetadata(OutputDir, FeatureLevel.Protein, path));
+
+            Assert.Equal(new[] { "Sample Type (additional metadata)", "Site" }, joined.Columns);
+            Assert.Equal(new[] { "Sample Type", "Sample Type (additional metadata)", "Site" },
+                QcGroupColumns.Offer(Array.Empty<string>(), joined.Columns));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]

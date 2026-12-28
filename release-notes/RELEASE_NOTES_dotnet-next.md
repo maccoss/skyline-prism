@@ -15,8 +15,10 @@ as the GitHub Release description and fails if it is missing.
   a contrast ran.
 - Choosing another additional metadata file in the tool now replaces the one before, in the Differential,
   Markers and QC panes. Its columns were added to the previous file's, so a corrected table's `Diagnosis`
-  came in as `Diagnosis_clin` beside the old one. The Markers pane could also miss the new file entirely,
-  and the QC pane lost the columns when it was reloaded.
+  came in as `Diagnosis_clin` beside the old one, and the plots kept the old values. The pane on screen now
+  reloads with the new file, and the QC pane no longer needs the Differential pane to be opened first.
+- An additional metadata table with blank column headers, as a spreadsheet can save, no longer adds unnamed
+  columns, and a header used more than twice no longer loses values.
 
 ## Performance
 
