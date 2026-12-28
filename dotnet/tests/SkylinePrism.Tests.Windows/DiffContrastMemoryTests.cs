@@ -38,8 +38,6 @@ public class DiffContrastMemoryTests
 
         Assert.True(memory.TryGetArms("Purpose", PurposeValues, out var a, out _));
         Assert.Equal(new[] { "KI_control" }, a);
-        Assert.Equal(new[] { "Retired" }, memory.ArmsNotFound("Purpose", PurposeValues)); // so it is not rerun unasked
-        Assert.Empty(memory.ArmsNotFound("Sex", new[] { "Male" }));
     }
 
     /// <summary>
@@ -147,13 +145,25 @@ public class DiffContrastMemoryTests
     {
         var source = File.ReadAllText(Path.Combine(AppDir(), "MainWindow.Differential.cs"));
 
-        var populate = source.IndexOf("private bool PopulateDiffGroupValues()", StringComparison.Ordinal);
+        var populate = source.IndexOf("private void PopulateDiffGroupValues()", StringComparison.Ordinal);
         var seed = source.IndexOf("_diffMemory.RememberGroupBy(col);", populate, StringComparison.Ordinal);
         Assert.True(populate >= 0 && seed > populate, "PopulateDiffGroupValues must seed the remembered Group by");
 
         var covariates = source.IndexOf("private void PopulateDiffCovariates(", StringComparison.Ordinal);
         var end = source.IndexOf("\n    }", covariates, StringComparison.Ordinal);
         Assert.Contains("UpdateDiffArmSummaries();", source[covariates..end], StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Filling the pickers from new data must not start a contrast: one did, from the tick a default put in
+    /// "fit prior on controls", before the load had checked that it was still the analysis asked for.
+    /// </summary>
+    [Fact]
+    public void Pane_FillsThePickersWithoutStartingAContrast()
+    {
+        var source = File.ReadAllText(Path.Combine(AppDir(), "MainWindow.Differential.cs")).ReplaceLineEndings("\n");
+        Assert.Contains("using (SuppressDiff())\n        {\n            PopulateDiffGroupValues();\n"
+            + "            UpdateDiffControls();\n        }", source, StringComparison.Ordinal);
     }
 
     /// <summary>

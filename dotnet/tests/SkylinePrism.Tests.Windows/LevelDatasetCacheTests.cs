@@ -39,6 +39,22 @@ public class LevelDatasetCacheTests
     }
 
     /// <summary>A click and a follow tick arriving before the first read finishes share that read.</summary>
+    /// <summary>Whether there are results a stopped run must not cost: a read that failed gave none.</summary>
+    [Fact]
+    public async Task Any_DoesNotCountAFailedRead()
+    {
+        var cache = new LevelDatasetCache<Matrix>();
+        Assert.False(cache.Any);
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => cache.GetAsync("run", FeatureLevel.Protein, () => throw new InvalidOperationException()));
+        Assert.False(cache.Any);
+        Assert.False(cache.Has("run", FeatureLevel.Protein));
+
+        await cache.GetAsync("run", FeatureLevel.Peptide, Read("run", FeatureLevel.Peptide));
+        Assert.True(cache.Any);
+        Assert.True(cache.Has("run", FeatureLevel.Peptide));
+    }
+
     [Fact]
     public async Task ASecondCallerWhileTheReadRuns_WaitsForItInsteadOfStartingAnother()
     {

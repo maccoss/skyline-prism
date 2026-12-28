@@ -17,9 +17,9 @@ as the GitHub Release description and fails if it is missing.
   Markers and QC panes. Its columns were added to the previous file's, so a corrected table's `Diagnosis`
   came in as `Diagnosis_clin` beside the old one, and the plots kept the old values. The pane on screen now
   reloads with the new file, and the QC pane no longer needs the Differential pane to be opened first.
-  The analysis on screen runs again if the new file still has everything it used. If a group, covariate,
-  Subject, trend column or Restrict to value has gone, the pane says which and does not run until you change
-  the settings or click **Run as set**.
+  Your last analysis runs again if it is still the same one with the new data. If a group, covariate,
+  Subject, trend column or Restrict to value has gone, the Differential pane says which and does not run
+  until you change the settings or click **Run as set**. The same goes for another level or output directory.
 - A file chosen while a run is writing the output directory is used when the run finishes, and results
   loaded before the run are kept if it stops part way.
 - An additional metadata table with blank column headers, as a spreadsheet can save, no longer adds unnamed

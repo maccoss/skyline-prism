@@ -2607,14 +2607,18 @@ public partial class MainWindow : Window
     {
         var column = ComboText(QcGroupByCombo, "");
         var ticked = SelectedGroupValues();
+        var all = _qcGroupValues.All(v => v.IsSelected);
         PopulateGroupCombos();
         if (!QcGroupByCombo.Items.Contains(column))
             return;
         _suppressQcRender = true;
         QcGroupByCombo.SelectedItem = column;
         PopulateValueCombo();
-        foreach (var v in _qcGroupValues)
-            v.IsSelected = ticked.Contains(v.Name);
+        // With nothing ticked every sample is shown. So it is left there if every value was ticked, or if one
+        // that was has gone: under a new name its samples would be dropped from the plots unasked.
+        if (!all && ticked.All(t => _qcGroupValues.Any(v => QcGroupFilter.Comparer.Equals(v.Name, t))))
+            foreach (var v in _qcGroupValues)
+                v.IsSelected = ticked.Contains(v.Name);
         UpdateGroupSummary();
         _suppressQcRender = false;
     }

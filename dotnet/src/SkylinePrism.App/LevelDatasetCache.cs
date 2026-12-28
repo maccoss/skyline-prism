@@ -55,8 +55,8 @@ internal sealed class LevelDatasetCache<T> where T : class
         string.Equals(dir, _dir, StringComparison.OrdinalIgnoreCase)
         && _loads.TryGetValue(level, out var load) && load.IsCompletedSuccessfully;
 
-    /// <summary>Whether anything has been read, or is being read.</summary>
-    public bool Any => _loads.Count > 0;
+    /// <summary>Whether anything has been read, or is being read. A read that failed is neither.</summary>
+    public bool Any => _loads.Values.Any(l => !l.IsFaulted && !l.IsCanceled);
 
     /// <summary>
     /// Forget everything: a re-run into the same directory, or a metadata table joined since the

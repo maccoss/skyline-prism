@@ -81,15 +81,6 @@ internal sealed class DiffContrastMemory
     }
 
     /// <summary>
-    /// The arm values remembered for <paramref name="column"/> that it no longer has. An arm that lost one
-    /// of the groups pooled in it is another contrast, which must not run as if it were the same.
-    /// </summary>
-    public IReadOnlyList<string> ArmsNotFound(string column, IReadOnlyCollection<string> available) =>
-        _arms.TryGetValue(column, out var arms)
-            ? arms.A.Concat(arms.B).Except(available, StringComparer.Ordinal).ToList()
-            : Array.Empty<string>();
-
-    /// <summary>
     /// Record the Adjust-for picker as it stands. Only the columns it OFFERS are updated - a ticked one
     /// is kept, an unticked one forgotten - so a column it does not list right now (the Group-by
     /// column, which is never a covariate of itself) keeps its tick for when it is offered again.

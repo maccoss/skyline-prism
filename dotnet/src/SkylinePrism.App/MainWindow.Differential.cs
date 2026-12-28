@@ -78,8 +78,8 @@ public partial class MainWindow
     private bool _diffReadBeforeRun;
     private bool _markersReadBeforeRun;
 
-    // The arm values last ticked under the Group by column on screen that its data does not have.
-    private IReadOnlyList<string> _diffArmsNotFound = Array.Empty<string>();
+    // Whether the metadata file in use took the place of another.
+    private bool _metadataFileReplaced;
 
     // Set when a file is chosen: the next load opens on its first column rather than on the last one used.
     private bool _diffOpenOnJoined;
@@ -429,7 +429,7 @@ public partial class MainWindow
 
         // Kept by LABEL, not by reference: the options are rebuilt from the metadata each time, so
         // the equal option is a different object and holding the old one would drop the selection.
-        var keep = (DiffTrendOverCombo.SelectedItem as TrendAxisOption)?.Label;
+        var keep = _diffAsked?.Axis ?? (DiffTrendOverCombo.SelectedItem as TrendAxisOption)?.Label;
         using (SuppressDiff())
         {
             DiffTrendOverCombo.ItemsSource = axes;
@@ -631,7 +631,7 @@ public partial class MainWindow
             if (DiffRestrictColumnCombo.ItemsSource is not IEnumerable<string> have
                 || !have.SequenceEqual(columns, StringComparer.Ordinal))
             {
-                var keep = DiffRestrictColumnCombo.SelectedItem as string;
+                var keep = _diffAsked?.Restriction?.Column ?? DiffRestrictColumnCombo.SelectedItem as string;
                 using (SuppressDiff())
                 {
                     DiffRestrictColumnCombo.ItemsSource = columns;
@@ -649,12 +649,14 @@ public partial class MainWindow
         var distinct = _diffDataset.MetadataValues(col)
             .Where(v => !string.IsNullOrEmpty(v)).Select(v => v!)
             .Distinct(StringComparer.Ordinal).OrderBy(v => v, StringComparer.Ordinal).ToList();
-        if (DiffRestrictValuesCombo.ItemsSource is IEnumerable<QcGroupValue> existing
+        if (_diffRestrictValuesColumn == col
+            && DiffRestrictValuesCombo.ItemsSource is IEnumerable<QcGroupValue> existing
             && existing.Select(v => v.Name).SequenceEqual(distinct, StringComparer.Ordinal))
             return;
 
         // The same column with other values - a corrected metadata file, another run - keeps its ticks.
-        var ticked = _diffRestrictValuesColumn == col ? DiffRestrictValues() : null;
+        var ticked = _diffAsked?.Restriction is { } asked && asked.Column == col ? asked.Values
+            : _diffRestrictValuesColumn == col ? DiffRestrictValues() : null;
         _diffRestrictValuesColumn = col;
         using (SuppressDiff())
         {
@@ -885,11 +887,16 @@ public partial class MainWindow
         // Grayed rather than collapsed: collapsed, the entries were on screen when the window opened
         // (nothing had applied this rule yet) and vanished at the first click, with nothing to say
         // they existed or how to get them back.
-        var axes = DiffTrendAxes();
-        PopulateTrendColumns(axes);
-        GrayUnlessTrendable(DiffDesignTrendItem, axes.Count > 0);
-        GrayUnlessTrendable(DiffDesignTrendSubjectItem, axes.Count > 0);
-        GrayUnlessTrendable(DiffDesignInteractionItem, axes.Count > 0);
+        // Not while data is being read: that there are no columns yet says nothing about what is coming.
+        if (_diffDataset is not null || !_diffLoading)
+        {
+            var axes = DiffTrendAxes();
+            PopulateTrendColumns(axes);
+            GrayUnlessTrendable(DiffDesignTrendItem, axes.Count > 0);
+            GrayUnlessTrendable(DiffDesignTrendSubjectItem, axes.Count > 0);
+            GrayUnlessTrendable(DiffDesignInteractionItem, axes.Count > 0);
+        }
+
         if (DiffDesignCombo.SelectedItem is ListBoxItem { IsEnabled: false })
         {
             using (SuppressDiff())
@@ -1011,7 +1018,8 @@ public partial class MainWindow
               + "trend takes its shape from the contrast groups."
               + Environment.NewLine + Environment.NewLine + PriorFromControlsHelp;
         if (controls is null && DiffPriorFromControlsCheck.IsChecked == true)
-            DiffPriorFromControlsCheck.IsChecked = false;
+            using (SuppressDiff())
+                DiffPriorFromControlsCheck.IsChecked = false;
 
         // DEFAULT ON wherever the run has controls to fit on. The controls give the trend's SHAPE
         // cleanly - noise against intensity with no biology mixed in - and they are not the samples
@@ -1027,7 +1035,8 @@ public partial class MainWindow
         if (!_diffPriorSourceDefaulted && controls is not null)
         {
             _diffPriorSourceDefaulted = true;
-            DiffPriorFromControlsCheck.IsChecked = true;
+            using (SuppressDiff()) // a default, not the user's click, which would run a contrast
+                DiffPriorFromControlsCheck.IsChecked = true;
         }
 
         DiffCovariatesLabel.IsEnabled = moderated;
@@ -1262,6 +1271,15 @@ public partial class MainWindow
         if (_diffLoaded && _diffLoadedDir == dir && _diffLoadedLevel == level)
             return; // already current for this directory + level
 
+        // Nor one that a run left incomplete, while results from before that run are loaded.
+        if (_diffReadBeforeRun && SameRunDirectory(_incompleteRunDir, dir))
+        {
+            using (SuppressDiff())
+                SelectLevel(DiffLevelCombo, _diffLoadedLevel);
+            DiffStatusText.Text = ResultsKeptText;
+            return;
+        }
+
         ClearDiffOutput();
         ShowRunWarning(DiffRunWarningText, null);
         ShowMetadataStatus(DiffMetadataText, null);
@@ -1316,9 +1334,9 @@ public partial class MainWindow
             return;
         }
 
-        var before = DiffChoicesInUse();
         _diffDataset = ds;
-        _diffReadBeforeRun = false;
+        // A run may have begun while this was read.
+        _diffReadBeforeRun = _isRunning && SameRunDirectory(_incompleteRunDir, dir);
         ShowRunWarning(DiffRunWarningText, ds);
         _diffLoaded = true;
         _diffLoadedDir = dir;
@@ -1335,11 +1353,7 @@ public partial class MainWindow
         if (_clinicalCsvPath is not null)
             ds.TryAttachClinical(_clinicalCsvPath);
         ShowMetadataStatus(DiffMetadataText, ds);
-        // A file just chosen was chosen to group by; a corrected one keeps the column already in use.
-        // Not a column that cannot form two groups, such as a subject ID, which is often the first.
-        if (_diffOpenOnJoined && (_diffMemory.GroupBy is not { } inUse || !ds.JoinedColumns.Contains(inUse)))
-            _diffMemory.RememberGroupBy(FirstGroupingColumn(ds.JoinedColumns, ds.MetadataValues));
-        _diffOpenOnJoined = false;
+        ChooseDiffDesignAndGroup(ds);
         RefreshMarkersGroupBy(ds);
 
         using (SuppressDiff())
@@ -1353,23 +1367,34 @@ public partial class MainWindow
                     : DefaultContrastColumn(ds);
         }
 
-        var restored = PopulateDiffGroupValues();
-        UpdateDiffControls();
+        var priorDefaulted = _diffPriorSourceDefaulted;
+        // Nothing set here may start a run: whether one follows is decided below, once all of it is in place.
+        using (SuppressDiff())
+        {
+            PopulateDiffGroupValues();
+            UpdateDiffControls();
+        }
+
         DiffStatusText.Text =
             $"Loaded {ds.FeatureIds.Length} {level.ToString().ToLowerInvariant()} features x " +
             $"{ds.SampleIds.Length} samples. "
             + (DiffIsTrend() ? "Pick the column to fit the trend over" : "Pick the arms to contrast")
             + "; it runs as you choose.";
 
-        // The same contrast at the new level is what switching level asked for, so it runs at once
-        // rather than leaving the restored pickers over an empty plot. A trend has no arms to restore.
-        if (!restored && !(DiffIsTrend() && DiffTrendColumn() is not null))
-            return;
-
-        // Without something the user chose it would be another analysis, so that does not run by itself.
-        if (DiffChoicesNotIn(before, ds) is { Count: > 0 } missing)
+        // The same analysis on the new data - the other level, a corrected file - is what the user asked
+        // for, so it runs at once rather than leaving its pickers over an empty plot. Another one is not.
+        if (_diffAsked is not { } asked)
         {
-            DiffStatusText.Text = $"Not run, because this data does not have: {string.Join("; ", missing)}. "
+            // Nothing asked for yet: a run with controls opens on the default contrast, once.
+            if (!priorDefaulted && _diffPriorSourceDefaulted)
+                await RunCurrentViewAsync();
+            return;
+        }
+
+        if (CurrentDiffSetup().DifferencesFrom(asked, _diffAValues.Select(v => v.Name).ToList()) is { Count: > 0 } changes)
+        {
+            _diffNotRun = true;
+            DiffStatusText.Text = $"Not run, because this data does not fit the last analysis: {string.Join("; ", changes)}. "
                 + "Change the settings, or run it as they are now.";
             DiffRunAsSetButton.Visibility = Visibility.Visible;
             return;
@@ -1378,47 +1403,69 @@ public partial class MainWindow
         await RunCurrentViewAsync();
     }
 
-    /// <summary>What the pickers have the current design use, by name: null or empty where it uses none.</summary>
-    private sealed record DiffChoices(string? GroupBy, string? Subject, string? Axis,
-        IReadOnlyList<string> Covariates, QuantRestriction? Restriction);
+    // The analysis last asked for, or null; and whether the last load did not run it because the data does
+    // not fit it. Until the user acts, the pickers then hold what was left of it, which nobody chose.
+    private DiffSetup? _diffAsked;
+    private bool _diffNotRun;
 
-    /// <remarks>Read from the pickers, which still show the choices once the dataset they came from is dropped.</remarks>
-    private DiffChoices DiffChoicesInUse()
+    /// <summary>What the pickers say now, with only what the current design uses.</summary>
+    private DiffSetup CurrentDiffSetup()
     {
         var design = DiffSelectedDesign();
-        return new DiffChoices(
-            DiffIsTrend() ? null : DiffGroupByCombo.SelectedItem as string,
-            design.AcceptsSubjects() && DiffPairByCombo.SelectedItem is string s && s != SubjectNone ? s : null,
+        var (a, b) = DiffIsTrend() ? (new List<string>(), new List<string>()) : SelectedArmLevels();
+        return new DiffSetup(design,
+            DiffIsTrend() ? null : DiffGroupByCombo.SelectedItem as string, a, b,
+            design.AcceptsSubjects() ? DiffSubjectColumn() : null,
             design.UsesAxis() ? DiffTrendColumn() : null,
-            SelectedCovariateNames(),
+            _diffCovariateValues.Where(v => v.IsSelected).Select(v => (v.Name, v.Kind)).ToList(),
             DiffIsTrend() ? DiffRestrictions().FirstOrDefault() : null);
     }
 
-    /// <summary>
-    /// The choices of <paramref name="before"/> that <paramref name="ds"/> does not have, named for the
-    /// status line. Asked once the pickers have been filled from it.
-    /// </summary>
-    private List<string> DiffChoicesNotIn(DiffChoices before, DifferentialDataset ds)
+    /// <summary>Take what the pickers say as what the user asks for: an incomplete setup is no request.</summary>
+    private void NoteAskedAnalysis()
     {
-        bool Gone(string? column) => column is not null && !ds.MetadataColumns.Contains(column);
-        var missing = new List<string>();
-        if (Gone(before.GroupBy))
-            missing.Add($"the Group by column {before.GroupBy}");
-        if (!DiffIsTrend())
-            missing.AddRange(_diffArmsNotFound.Select(v => $"{DiffGroupByCombo.SelectedItem} = {v}"));
-        if (Gone(before.Subject))
-            missing.Add($"the Subject column {before.Subject}");
-        if (before.Axis is not null && DiffTrendColumn() != before.Axis)
-            missing.Add($"the trend column {before.Axis}");
-        missing.AddRange(before.Covariates.Where(Gone).Select(c => $"the covariate {c}"));
-        if (before.Restriction is { } r)
-        {
-            var ticked = DiffRestrictColumn() == r.Column ? DiffRestrictValues() : null;
-            missing.AddRange(r.Values.Where(v => ticked?.Contains(v) != true)
-                .Select(v => $"{r.Column} = {v}, which the trend was restricted to"));
-        }
+        var setup = CurrentDiffSetup();
+        _diffAsked = setup.IsComplete ? setup : null;
+        _diffNotRun = false;
+        DiffRunAsSetButton.Visibility = Visibility.Collapsed;
+    }
 
-        return missing;
+    private void ForgetAskedAnalysis()
+    {
+        _diffAsked = null;
+        _diffNotRun = false;
+        DiffRunAsSetButton.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Before the pickers are filled from <paramref name="ds"/>: the design and Group by to open on. What was
+    /// asked for comes back wherever this data has it, also after a load between that did not.
+    /// </summary>
+    private void ChooseDiffDesignAndGroup(DifferentialDataset ds)
+    {
+        if (_diffAsked is { } asked && asked.Design != DiffSelectedDesign())
+            using (SuppressDiff())
+                DiffDesignCombo.SelectedItem = DiffDesignCombo.Items.OfType<ListBoxItem>()
+                    .FirstOrDefault(i => i.Tag as string == asked.Design.ToString()) ?? DiffDesignCombo.SelectedItem;
+
+        // A first file was chosen to group by. One that replaces another is a correction: keep the grouping.
+        // Not a column that cannot form two groups, such as a subject ID, which is often the first.
+        var fileChosen = _diffOpenOnJoined;
+        var firstFile = fileChosen && !_metadataFileReplaced;
+        _diffOpenOnJoined = false;
+        if (_diffAsked?.GroupBy is { } group && ds.MetadataColumns.Contains(group)
+            && (!firstFile || ds.JoinedColumns.Contains(group)))
+        {
+            _diffMemory.RememberGroupBy(group);
+        }
+        else if (fileChosen
+            && (_diffMemory.GroupBy is not { } inUse || !ds.JoinedColumns.Contains(inUse))
+            && FirstGroupingColumn(ds.JoinedColumns, ds.MetadataValues) is { } joined)
+        {
+            _diffMemory.RememberGroupBy(joined);
+            if (firstFile && !DiffIsTrend())
+                ForgetAskedAnalysis();
+        }
     }
 
     private const string DiffLoadingText = "Loading...";
@@ -1444,8 +1491,8 @@ public partial class MainWindow
     /// </remarks>
     private void RememberDiffChoices()
     {
-        if (_diffArmsColumn is null)
-            return; // nothing on the pickers to keep
+        if (_diffArmsColumn is null || _diffNotRun)
+            return; // nothing on the pickers to keep, or only what was left of the choices kept already
         var (a, b) = SelectedArmLevels();
         _diffMemory.RememberArms(_diffArmsColumn, a, b);
         _diffMemory.RememberSubject(DiffSubjectColumn());
@@ -1492,13 +1539,12 @@ public partial class MainWindow
 
     /// <summary>
     /// Build the arm, Subject and Adjust-for pickers for the selected Group-by column, putting back
-    /// whatever the user last chose for it (<see cref="DiffContrastMemory"/>). Returns whether the
-    /// arms were restored rather than defaulted - the case worth re-running unasked after a load.
+    /// whatever the user last chose for it (<see cref="DiffContrastMemory"/>).
     /// </summary>
-    private bool PopulateDiffGroupValues()
+    private void PopulateDiffGroupValues()
     {
         if (_diffDataset is null || DiffGroupByCombo.SelectedItem is not string col)
-            return false;
+            return;
 
         // What the pickers hold now belongs to the column they were built for; keep it before they
         // are rebuilt, so coming back to that column brings its arms back.
@@ -1524,7 +1570,6 @@ public partial class MainWindow
 
         // The arms last ticked under this column; else the first two values, which is what the
         // single pickers did - anything more is an explicit choice by the user.
-        _diffArmsNotFound = _diffMemory.ArmsNotFound(col, values);
         var restored = _diffMemory.TryGetArms(col, values, out var keptA, out var keptB);
         _diffAValues = values
             .Select((v, i) => new QcGroupValue
@@ -1554,7 +1599,9 @@ public partial class MainWindow
             .ToList();
         // From memory too, not only the picker: a failed load empties the picker, and the retry
         // should not quietly lose the Subject a paired design needs.
-        var keepPair = DiffPairByCombo.SelectedItem as string ?? _diffMemory.Subject;
+        var keepPair = _diffAsked is { } asked && asked.Design.AcceptsSubjects()
+            ? asked.Subject ?? SubjectNone
+            : DiffPairByCombo.SelectedItem as string ?? _diffMemory.Subject;
         using (SuppressDiff())
         {
             DiffPairByCombo.ItemsSource = pairCandidates;
@@ -1564,7 +1611,6 @@ public partial class MainWindow
         }
 
         PopulateDiffCovariates(col);
-        return restored;
     }
 
     /// <summary>
@@ -1777,12 +1823,17 @@ public partial class MainWindow
         SameRunDirectory(_incompleteRunDir, OutputDirBox.Text)
         && (_isRunning || _diffReadBeforeRun || _markersReadBeforeRun);
 
+    private const string ResultsKeptText =
+        "The last PRISM run into this directory did not finish, so its files are incomplete. The results loaded "
+        + "before that run are kept. To load others, run PRISM again, or enter the directory again to read it as it is.";
+
     /// <summary>Make the file chosen last the one in use. The caller drops what was read with the other.</summary>
     private void TakePendingMetadataFile()
     {
         if (_pendingClinicalCsvPath is not { } path)
             return;
         _pendingClinicalCsvPath = null;
+        _metadataFileReplaced = _clinicalCsvPath is not null;
         _clinicalCsvPath = path;
         _diffOpenOnJoined = true;
     }
@@ -1853,13 +1904,14 @@ public partial class MainWindow
 
     private async Task RunCurrentViewAsync()
     {
-        DiffRunAsSetButton.Visibility = Visibility.Collapsed;
         UpdateDiffMethodSummary();
         if (_diffDataset is null)
         {
             DiffStatusText.Text = "Load a run first (point the output directory at a finished PRISM run).";
             return;
         }
+
+        NoteAskedAnalysis();
 
         // Anything already in flight is now stale, whatever order it finishes in.
         var request = ++_diffViewRequest;
@@ -2793,6 +2845,11 @@ public partial class MainWindow
         DiffGrid.ItemsSource = null;
         DiffPlot.Reset();
         DiffPlot.Refresh();
+        // With the points gone, a click or a selection in Skyline must not find the last contrast's.
+        _volcanoPoints = new List<(ScottPlot.Coordinates, string)>();
+        _volcanoRowById = new Dictionary<string, DifferentialRow>(StringComparer.Ordinal);
+        _volcanoGroupA = new List<int>();
+        _volcanoGroupB = new List<int>();
     }
 
     /// <summary>
@@ -2835,7 +2892,10 @@ public partial class MainWindow
             if (!IsInitialized)
                 return;
             UpdateDiffControls();
-            if (_diffSuppress || _diffDataset is null)
+            if (_diffSuppress)
+                return;
+            ForgetAskedAnalysis(); // another design is another question, also while the data is still loading
+            if (_diffDataset is null)
                 return;
             // A paired design with no pairing column yet is an incomplete request, not an error:
             // say what is missing and wait rather than throwing from the run.
