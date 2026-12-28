@@ -4,8 +4,8 @@
 *.so
 
 # Python: PRISM itself is no longer Python, but a local venv is still normal here - the docs show
-# reading PRISM's parquet output with pandas, and the retired engine is one `git checkout v26.4.4`
-# away.
+# reading PRISM's parquet output with pandas, and the retired engine is one `git worktree add`
+# away (see the README).
 .venv
 .venv/
 venv/
@@ -40,7 +40,7 @@ var/
 # VS Code
 .vscode/
 
-# Claude Code: one person's own command approvals. The shared .claude/settings.json is tracked.
+# Claude Code: one person's own command approvals. A shared .claude/settings.json would be tracked.
 .claude/settings.local.json
 
 # Data files
