@@ -375,10 +375,9 @@ Two switches, and both are needed:
 
 `build/package.proj` sets both and **refuses to package without a checkout** (override with
 `/p:AllowNoPwiz=true`) - a zip that looks complete while quietly unable to open a raw file is worse
-than a build that stops. `dotnet-ci.yml` packages the tool zip with `AllowNoPwiz=true` on purpose, so
-its artifact is named `SkylinePrism-zip-no-raw-reader`; `dotnet-release.yml` does the real checkout,
-pinned to a pwiz master commit by `.github/actions/checkout-pwiz`, for the tool zip **and** for every
-CLI in the release matrix.
+than a build that stops. `dotnet-ci.yml` and `dotnet-release.yml` both do the real checkout, pinned to
+a pwiz master commit by `.github/actions/checkout-pwiz`, for the tool zip **and** for every CLI in the
+release matrix, so a change to the pin is built on Windows and Linux before it is merged.
 
 **Both are asserted, not assumed**, because the failure is silent: a publish that quietly dropped the
 reference produces a CLI that builds, runs, and cannot count ions. The release workflow checks each
