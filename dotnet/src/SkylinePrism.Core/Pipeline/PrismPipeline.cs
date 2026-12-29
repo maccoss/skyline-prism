@@ -948,7 +948,7 @@ public sealed class PrismPipeline
     private static Dictionary<string, string> GetBatchMap(MergedDataset dataset, SkylineColumns cols)
     {
         var batchCol = cols.Batch ?? "Batch";
-        using var conn = DuckDbTuning.Open(DuckDbMerge.AutoMemoryBudgetMb(), DuckDbMerge.ResolveTempDirectory(dataset.Root));
+        using var conn = DuckDbTuning.Open(0, DuckDbMerge.ResolveTempDirectory(dataset.Root));
         using var cmd = DuckDbTuning.StreamingCommand(conn,
             $"SELECT DISTINCT \"{cols.Sample}\" AS s, \"{batchCol}\" AS b "
             + $"FROM {MergedParquetReader.Scan(dataset.ScanTarget)}");

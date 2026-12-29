@@ -212,9 +212,6 @@ public static class DuckDbMerge
         if (reportPaths.Count == 0)
             throw new ArgumentException("No report paths provided.", nameof(reportPaths));
 
-        if (memoryBudgetMb <= 0)
-            memoryBudgetMb = AutoMemoryBudgetMb();
-
         batchNames ??= reportPaths.Select(p => Path.GetFileNameWithoutExtension(p)).ToList();
         if (batchNames.Count != reportPaths.Count)
             throw new ArgumentException("batchNames must have same length as reportPaths.");
@@ -267,6 +264,8 @@ public static class DuckDbMerge
         // Until the new files are in place: a pane that got its turn when the connection below closes would
         // have the old ones open, and Windows does not rename a directory with open files.
         using var turn = DuckDbGate.Hold();
+        if (memoryBudgetMb <= 0)
+            memoryBudgetMb = AutoMemoryBudgetMb(); // after the wait, for the memory free now
 
         long totalRows;
         int partitions;

@@ -393,7 +393,7 @@ public static class MergedParquetReader
         // memory_limit (a database-level setting, not a connection one). Two threads opening and
         // closing these independently can tear the instance down under each other. See
         // TransitionRollup.RunParallel.
-        return DuckDbTuning.Open(memoryBudgetMb > 0 ? memoryBudgetMb : DuckDbMerge.AutoMemoryBudgetMb(),
+        return DuckDbTuning.Open(memoryBudgetMb,
             DuckDbMerge.ResolveTempDirectory(dataset.Root));
     }
 

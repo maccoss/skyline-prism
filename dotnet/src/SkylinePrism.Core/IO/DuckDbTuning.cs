@@ -21,12 +21,15 @@ internal static class DuckDbTuning
     /// An open connection with <see cref="Apply"/> done. If that fails, the connection is closed: left open,
     /// it would keep the turn (<see cref="DuckDbGate"/>) and every later read would wait.
     /// </summary>
+    /// <param name="memoryBudgetMb">0 or less for one that fits the memory free now. Measured here, after the
+    /// wait for the turn: a caller that measured it first could be minutes out of date.</param>
+    /// <param name="tempDir">Where the connection may spill.</param>
     public static DuckDBConnection Open(int memoryBudgetMb, string tempDir)
     {
         var conn = DuckDbGate.Open();
         try
         {
-            Apply(conn, memoryBudgetMb, tempDir);
+            Apply(conn, memoryBudgetMb > 0 ? memoryBudgetMb : DuckDbMerge.AutoMemoryBudgetMb(), tempDir);
             return conn;
         }
         catch

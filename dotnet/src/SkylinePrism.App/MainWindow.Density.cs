@@ -63,18 +63,20 @@ public partial class MainWindow
     {
         _densityLoaded = false;
         NewDensityRequest(); // one still being read is of the directory or run before
-        if (_densityReading is not null)
-        {
-            _densityReading = null;
-            DensityStatusText.Text = "Stopped: the output directory changed, or a run finished. Click Reload to load it.";
-        }
-
         _densityPrecursors = null;
         // A different output directory is a different acquisition until proved otherwise, so both the
         // user's pick and the "already looked" mark belong to the directory that was showing.
         _densitySchemeChosen = false;
         _densityMeasuredFor = null;
         SetDensityMap(null);
+        if (_densityDataset is null && _densityReading is null)
+            return; // nothing shown, also while the window is being built
+
+        // The runs and the map on screen are the data's before, and picking one of them would do nothing.
+        _densityReading = null;
+        _densityDataset = null;
+        SetDensitySamples(new List<string>());
+        ShowDensityMessage("The output directory changed, or a run finished. Click Reload to load it.");
     }
 
     /// <summary>

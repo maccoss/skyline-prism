@@ -693,8 +693,7 @@ public class PrecursorDensityTests
 
     private static long CountRows(string parquet, string sampleCol, string sample)
     {
-        using var conn = new DuckDB.NET.Data.DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = SkylinePrism.Core.IO.DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             $"SELECT COUNT(*) FROM read_parquet('{parquet.Replace("'", "''")}') " +

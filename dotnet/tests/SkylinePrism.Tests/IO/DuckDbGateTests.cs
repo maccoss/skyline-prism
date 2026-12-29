@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using SkylinePrism.Core.IO;
@@ -165,7 +166,7 @@ public class DuckDbGateTests
         var opens = new[] { "src", "tests" }
             .SelectMany(d => Directory.EnumerateFiles(Path.Combine(root, d), "*.cs", SearchOption.AllDirectories))
             .Where(f => Path.GetFileName(f) is not ("DuckDbGate.cs" or "DuckDbGateTests.cs")
-                && File.ReadAllText(f).Contains("new DuckDBConnection", StringComparison.Ordinal))
+                && Regex.IsMatch(File.ReadAllText(f), @"new\s+[\w.]*DuckDBConnection\s*\("))
             .Select(Path.GetFileName);
         Assert.Empty(opens);
     }
