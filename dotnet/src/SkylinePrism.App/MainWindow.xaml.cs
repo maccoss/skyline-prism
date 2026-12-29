@@ -1482,6 +1482,7 @@ public partial class MainWindow : Window
         // files may be half rewritten - so a stop or failure leaves them unopenable (see
         // UpdateReportButtonsAsync). Cleared only by finishing.
         _incompleteRunDir = outputDir.Trim();
+        StopWaitingReads();
         _diffReadBeforeRun = _diffDataset is not null;
         _markersReadBeforeRun = _markersActive is not null || _datasetCache?.Any == true;
 
@@ -1619,6 +1620,21 @@ public partial class MainWindow : Window
                 return false;
         }
     }
+
+    /// <summary>
+    /// End every pane's read that still waits for its turn at DuckDB: behind a run it would wait for hours.
+    /// One that has its turn goes on, and the run waits for it.
+    /// </summary>
+    private void StopWaitingReads()
+    {
+        _densityWait.Cancel();
+        _detectionWait.Cancel();
+        _detectionWait = new CancellationTokenSource();
+        _quantReportWait.Cancel();
+        _quantReportWait = new CancellationTokenSource();
+    }
+
+    private CancellationTokenSource _quantReportWait = new();
 
     /// <summary>
     /// Cancels the running pipeline. What that can and cannot reach is worth being precise about:

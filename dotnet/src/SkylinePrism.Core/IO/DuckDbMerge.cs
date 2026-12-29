@@ -264,6 +264,10 @@ public static class DuckDbMerge
         SweepLeftovers(fullOutput);
         var outputEsc = SqlEscape(staging);
 
+        // Until the new files are in place: a pane that got its turn when the connection below closes would
+        // have the old ones open, and Windows does not rename a directory with open files.
+        using var turn = DuckDbGate.Hold();
+
         long totalRows;
         int partitions;
         NonQuantitativeSummary? nonQuantitative = null;
@@ -274,8 +278,7 @@ public static class DuckDbMerge
         var merged = false;
         try
         {
-            using var conn = DuckDbGate.Open();
-            DuckDbTuning.Apply(conn, memoryBudgetMb, tempDir);
+            using var conn = DuckDbTuning.Open(memoryBudgetMb, tempDir);
 
             partitions = partitionsOverride > 0
                 ? partitionsOverride

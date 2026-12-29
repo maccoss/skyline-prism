@@ -89,24 +89,94 @@ public class DuckDbGateTests
         }
     }
 
+    /// <summary>Work on the files themselves, as a merge's last step is, needs the turn with no connection open.</summary>
+    [Fact]
+    public async Task Hold_KeepsTheTurnBetweenConnections()
+    {
+        await Task.Run(() =>
+        {
+            Task other;
+            using (DuckDbGate.Hold())
+            {
+                DuckDbGate.Open().Dispose();
+                other = OpenElsewhere();
+                Assert.False(other.Wait(200), "the turn ended with the connection");
+            }
+
+            Assert.True(other.Wait(Limit));
+        }).WaitAsync(Limit);
+    }
+
+    [Fact]
+    public async Task AWait_SaysThatItWaits_AndEndsWhenCancelled()
+    {
+        using var holding = new ManualResetEventSlim();
+        using var done = new ManualResetEventSlim();
+        var holder = Elsewhere(() =>
+        {
+            using var turn = DuckDbGate.Hold();
+            holding.Set();
+            done.Wait(Limit);
+        });
+        Assert.True(holding.Wait(Limit));
+
+        using var stop = new CancellationTokenSource();
+        var said = new List<string>();
+        var waiter = Elsewhere(() =>
+        {
+            using var waiting = DuckDbGate.Waiting(stop.Token, line =>
+            {
+                said.Add(line);
+                stop.Cancel();
+            });
+            DuckDbGate.Open().Dispose();
+        });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter.WaitAsync(Limit));
+        Assert.Contains("Waiting", Assert.Single(said));
+
+        done.Set();
+        await holder.WaitAsync(Limit);
+        await OpenElsewhere().WaitAsync(Limit); // the cancelled wait took no turn with it
+    }
+
+    /// <summary>A connection left open by a failed setup would keep every later reader waiting.</summary>
+    [Fact]
+    public async Task AFailedSetup_GivesUpItsTurn()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await Elsewhere(() => Assert.ThrowsAny<IOException>(
+                () => DuckDbTuning.Open(256, Path.Combine(file, "under-a-file")))).WaitAsync(Limit);
+            await OpenElsewhere().WaitAsync(Limit);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
     /// <summary>A connection opened beside the gate takes no turn, and is the crash again.</summary>
     [Fact]
-    public void NothingInTheProductOpensDuckDbBesideTheGate()
+    public void NothingOpensDuckDbBesideTheGate()
     {
-        var src = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src"));
-        Assert.True(Directory.Exists(src), src);
-        var opens = Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
-            .Where(f => Path.GetFileName(f) != "DuckDbGate.cs"
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        Assert.True(Directory.Exists(Path.Combine(root, "src")), root);
+        var opens = new[] { "src", "tests" }
+            .SelectMany(d => Directory.EnumerateFiles(Path.Combine(root, d), "*.cs", SearchOption.AllDirectories))
+            .Where(f => Path.GetFileName(f) is not ("DuckDbGate.cs" or "DuckDbGateTests.cs")
                 && File.ReadAllText(f).Contains("new DuckDBConnection", StringComparison.Ordinal))
             .Select(Path.GetFileName);
         Assert.Empty(opens);
     }
 
     /// <summary>A reader that is not part of this flow, as another pane's is not.</summary>
-    private static Task OpenElsewhere()
+    private static Task OpenElsewhere() => Elsewhere(() => DuckDbGate.Open().Dispose());
+
+    private static Task Elsewhere(Action read)
     {
         using (ExecutionContext.SuppressFlow())
-            return Task.Run(() => DuckDbGate.Open().Dispose());
+            return Task.Run(read);
     }
 
     private static void InterlockedMax(ref int target, int value)

@@ -204,8 +204,7 @@ public class TheoreticalClaimTests
             + "11.0 AS \"End Time\""
             + (withCharge ? $", {Charge} AS \"Precursor Charge\"" : "")));
 
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = $"COPY ({select}) TO '{path}' (FORMAT PARQUET)";
         cmd.ExecuteNonQuery();

@@ -23,7 +23,7 @@ namespace SkylinePrism.Core.IO;
 /// first <c>Read()</c> returns - resident all at once, outside the buffer pool where neither
 /// <c>memory_limit</c> nor <c>temp_directory</c> can touch it. Every query below therefore goes through
 /// <see cref="DuckDbTuning.StreamingCommand"/>, and the connections are bounded by
-/// <see cref="DuckDbTuning.Apply"/>. This class is the producer for the whole rollup, so a regression
+/// <see cref="DuckDbTuning.Open"/>. This class is the producer for the whole rollup, so a regression
 /// here is a regression in PRISM's peak memory, whatever the rest of the stage does.
 /// </para>
 /// </summary>
@@ -317,7 +317,7 @@ public static class MergedParquetReader
                 || type.Contains("FLOAT", StringComparison.OrdinalIgnoreCase)
                 || type.Contains("DECIMAL", StringComparison.OrdinalIgnoreCase);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Unreadable schema. Assume not floating point, which is the overwhelmingly common case and
             // the same expression the pre-SQL code produced; if the dataset is genuinely broken, the
@@ -393,12 +393,8 @@ public static class MergedParquetReader
         // memory_limit (a database-level setting, not a connection one). Two threads opening and
         // closing these independently can tear the instance down under each other. See
         // TransitionRollup.RunParallel.
-        var conn = DuckDbGate.Open();
-        DuckDbTuning.Apply(
-            conn,
-            memoryBudgetMb > 0 ? memoryBudgetMb : DuckDbMerge.AutoMemoryBudgetMb(),
+        return DuckDbTuning.Open(memoryBudgetMb > 0 ? memoryBudgetMb : DuckDbMerge.AutoMemoryBudgetMb(),
             DuckDbMerge.ResolveTempDirectory(dataset.Root));
-        return conn;
     }
 
     /// <summary>

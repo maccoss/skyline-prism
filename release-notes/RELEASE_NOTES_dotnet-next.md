@@ -33,7 +33,10 @@ as the GitHub Release description and fails if it is missing.
   replicate this affects. Only runs that give one metadata file per report are affected.
 - The tool no longer closes without a message when two panes, or a pane and a run, read the merged data at
   the same time, such as Spectrum density while Detection is loading. The second read now waits for the
-  first.
+  first, and the pane or the run log says so. Spectrum density no longer reads while a run is going, as
+  Detection already did not.
+- A run that fails while writing the peptide rollup, on a full disk for example, now always ends with that
+  error. It could hang.
 - A batch of one sample, which ComBat cannot correct, now stops the run before the rollup, not after it.
 
 ## Performance

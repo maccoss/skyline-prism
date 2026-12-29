@@ -164,10 +164,8 @@ public static class DetectionMatrix
 
     private static DuckDBConnection OpenBounded(MergedDataset dataset)
     {
-        var conn = DuckDbGate.Open();
-        DuckDbTuning.Apply(conn, DuckDbMerge.AutoMemoryBudgetMb(),
+        return DuckDbTuning.Open(DuckDbMerge.AutoMemoryBudgetMb(),
             DuckDbMerge.ResolveTempDirectory(dataset.Root));
-        return conn;
     }
 
     /// <summary>

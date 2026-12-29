@@ -293,6 +293,8 @@ public partial class MainWindow
         _detectionData = null;
         _detectionDir = null;
         _detectionVersion++; // one still being read is the previous run's
+        _detectionWait.Cancel(); // and one still waiting for its turn is not read at all
+        _detectionWait = new CancellationTokenSource();
         // Blank the Organism box until a run loads; null-checked, as this can run before the XAML has.
         if (DiffOrganismCombo is not null)
             ShowDiffOrganism();
@@ -2396,6 +2398,7 @@ public partial class MainWindow
     // version, so a read that finishes after the run was replaced is not kept.
     private Task<DetectionMatrixData>? _detectionReading;
     private int _detectionVersion;
+    private CancellationTokenSource _detectionWait = new();
 
     /// <summary>
     /// The directory's detection matrix, read at most once at a time. The view can be asked for again while
@@ -2413,13 +2416,24 @@ public partial class MainWindow
         if (!StillCurrent(request) || _isRunning)
             return null;
 
-        _detectionReading = ReadDetectionAsync(dir, _detectionVersion);
-        return await _detectionReading;
+        _detectionReading = ReadDetectionAsync(dir, _detectionVersion, _detectionWait.Token);
+        try
+        {
+            return await _detectionReading;
+        }
+        catch (OperationCanceledException)
+        {
+            return null; // a run started, or the data changed, before this had its turn
+        }
     }
 
-    private async Task<DetectionMatrixData> ReadDetectionAsync(string dir, int version)
+    private async Task<DetectionMatrixData> ReadDetectionAsync(string dir, int version, CancellationToken wait)
     {
-        var det = await Task.Run(() => DetectionMatrix.Load(dir, 0.01, null));
+        var det = await Task.Run(() =>
+        {
+            using var waiting = DuckDbGate.Waiting(wait);
+            return DetectionMatrix.Load(dir, 0.01, null);
+        });
         if (version == _detectionVersion)
         {
             _detectionData = det;
@@ -2468,7 +2482,7 @@ public partial class MainWindow
                 return;
             }
 
-            DiffStatusText.Text = "Loading detection matrix from merged_data...";
+            DiffStatusText.Text = "Loading detection matrix from merged_data..." + DensityWaitNote;
             try
             {
                 var read = await GetDetectionAsync(dir, request);

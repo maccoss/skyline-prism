@@ -222,12 +222,8 @@ public static class ClaimedRegionLoader
 
     private static DuckDBConnection Connect(MergedDataset dataset, int memoryBudgetMb)
     {
-        var conn = DuckDbGate.Open();
-        DuckDbTuning.Apply(
-            conn,
-            memoryBudgetMb > 0 ? memoryBudgetMb : DuckDbMerge.AutoMemoryBudgetMb(),
+        return DuckDbTuning.Open(memoryBudgetMb > 0 ? memoryBudgetMb : DuckDbMerge.AutoMemoryBudgetMb(),
             DuckDbMerge.ResolveTempDirectory(dataset.Root));
-        return conn;
     }
 
     /// <summary>

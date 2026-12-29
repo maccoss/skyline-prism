@@ -41,6 +41,9 @@ public partial class MainWindow
     private int[]? _densityHistogram;
     private IReadOnlyList<(double TimeMin, double Mean, double Min, double Max)>? _densityLoad;
     private string _densityQValueApplied = "0.01"; // matches DensityQValueBox's initial text
+    private CancellationTokenSource _densityWait = new(); // ends a read still waiting for its turn
+    private bool _densityDeclined;                 // the last read was refused because a run was going
+    private int? _densityReading;                  // the request being read, or waiting to be
     private int _densityRequest;                   // newest query wins if the user clicks ahead of it
     private IsolationSchemeCatalog? _densitySchemes;
     private List<IsolationScheme?> _densitySchemeChoices = new(); // parallel to DensitySchemeCombo; null = uniform
@@ -59,6 +62,13 @@ public partial class MainWindow
     private void InvalidateDensity()
     {
         _densityLoaded = false;
+        NewDensityRequest(); // one still being read is of the directory or run before
+        if (_densityReading is not null)
+        {
+            _densityReading = null;
+            DensityStatusText.Text = "Stopped: the output directory changed, or a run finished. Click Reload to load it.";
+        }
+
         _densityPrecursors = null;
         // A different output directory is a different acquisition until proved otherwise, so both the
         // user's pick and the "already looked" mark belong to the directory that was showing.
@@ -66,6 +76,24 @@ public partial class MainWindow
         _densityMeasuredFor = null;
         SetDensityMap(null);
     }
+
+    /// <summary>
+    /// Number a new read, which makes the one before it stale: that one is skipped if it still waits for its
+    /// turn, and its result is not used if it does not.
+    /// </summary>
+    private int NewDensityRequest()
+    {
+        _densityWait.Cancel();
+        _densityWait = new CancellationTokenSource();
+        return ++_densityRequest;
+    }
+
+    private const string DensityRunInProgress =
+        "A PRISM run is in progress - wait for it to finish, then click Reload.";
+
+    private static string DensityWaitNote => DuckDbGate.IsBusy
+        ? " Another read of merged data is going on; this starts when that is done."
+        : "";
 
     /// <summary>
     /// The map and its two summaries move together - a summary left over from the previous map would be
@@ -189,7 +217,7 @@ public partial class MainWindow
             await EnsureQcLoadedAsync();
         else if (pane == VizPane.IonAccounting)
             await LoadIonAccountingAsync();
-        else if (pane == VizPane.Density && !_densityLoaded)
+        else if (pane == VizPane.Density && (!_densityLoaded || _densityDeclined))
             await LoadDensitySamplesAsync();
         else if (pane == VizPane.DynamicRange)
         {
@@ -294,7 +322,17 @@ public partial class MainWindow
     private async Task LoadDensitySamplesAsync()
     {
         var outputDir = OutputDirBox.Text?.Trim();
-        DensityStatusText.Text = "Reading " + MergedName + "...";
+        var request = NewDensityRequest();
+        var wait = _densityWait.Token;
+        if (_isRunning)
+        {
+            DeclineDensity();
+            return;
+        }
+
+        _densityDeclined = false;
+        _densityReading = request;
+        DensityStatusText.Text = "Reading " + MergedName + "..." + DensityWaitNote;
         try
         {
             var schemePath = string.IsNullOrWhiteSpace(outputDir)
@@ -302,6 +340,7 @@ public partial class MainWindow
                 : Path.Combine(outputDir, IsolationSchemeCatalog.FileName);
             var (dataset, columns, samples, schemes) = await Task.Run(() =>
             {
+                using var waiting = DuckDbGate.Waiting(wait);
                 // Either layout: the partitioned directory this release writes, or the single file
                 // older ones did.
                 var root = MergedDataset.Locate(outputDir);
@@ -318,6 +357,8 @@ public partial class MainWindow
                     : MergedParquetReader.GetSortedSamples(ds, cols.Sample);
                 return ((MergedDataset?)ds, cols, ids, IsolationSchemeCatalog.Load(schemePath));
             });
+            if (request != _densityRequest)
+                return;
 
             if (dataset is null)
             {
@@ -350,13 +391,30 @@ public partial class MainWindow
             }
             PopulateSchemeCombo();
             await RenderDensityAsync();
-            await MeasureIsolationSchemeAsync(outputDir!);
+            if (_densityLoaded && ReferenceEquals(_densityDataset, dataset))
+                await MeasureIsolationSchemeAsync(outputDir!);
+        }
+        catch (OperationCanceledException)
+        {
+            if (request == _densityRequest)
+                DeclineDensity(); // a run started before this had its turn
         }
         catch (Exception ex)
         {
+            if (request != _densityRequest)
+            {
+                App.WriteLog("Spectrum density load failed, after it was replaced: " + ex);
+                return;
+            }
+
             _densityLoaded = false;
             App.WriteLog("Spectrum density load failed: " + ex);
             ShowDensityMessage("Could not read " + MergedName + ": " + ex.Message);
+        }
+        finally
+        {
+            if (_densityReading == request)
+                _densityReading = null;
         }
     }
 
@@ -640,7 +698,8 @@ public partial class MainWindow
     /// <summary>Query the selected run's precursors (off the UI thread), then bin and draw them.</summary>
     private async Task RenderDensityAsync()
     {
-        if (_densityDataset is null || _densityColumns is null)
+        // Not loaded: the runs listed are another directory's, or a load is on its way and will draw.
+        if (!_densityLoaded || _densityDataset is null || _densityColumns is null)
             return;
         var index = DensitySampleCombo.SelectedIndex;
         if (index < 0 || index >= _densitySampleIds.Count)
@@ -652,18 +711,35 @@ public partial class MainWindow
         var qCutoff = DensityQValue();
 
         // Scanning a large merged report takes a moment, so a user clicking down the run list can have
-        // several queries in flight. Only the newest one may touch the plot.
-        var request = ++_densityRequest;
-        DensityStatusText.Text = "Loading " + DensitySampleCombo.SelectedItem + (DuckDbGate.IsBusy
-            ? "... Another pane or a PRISM run is reading merged data; this starts when that read is done."
-            : "...");
+        // several queries asked for. Only the newest one may touch the plot, and those still waiting for
+        // their turn are skipped.
+        var request = NewDensityRequest();
+        var wait = _densityWait.Token;
+        if (_isRunning)
+        {
+            DeclineDensity();
+            return;
+        }
+
+        _densityDeclined = false;
+        _densityReading = request;
+        DensityStatusText.Text = "Loading " + DensitySampleCombo.SelectedItem + "..." + DensityWaitNote;
         try
         {
-            var precursors = await Task.Run(() => PrecursorDensity.Load(dataset, cols, sample, qCutoff));
+            var precursors = await Task.Run(() =>
+            {
+                using var waiting = DuckDbGate.Waiting(wait);
+                return PrecursorDensity.Load(dataset, cols, sample, qCutoff);
+            });
             if (request != _densityRequest)
                 return;
             _densityPrecursors = precursors;
             RebinAndDraw();
+        }
+        catch (OperationCanceledException)
+        {
+            if (request == _densityRequest)
+                DeclineDensity();
         }
         catch (Exception ex)
         {
@@ -671,6 +747,21 @@ public partial class MainWindow
             if (request == _densityRequest)
                 ShowDensityMessage("Could not build the map: " + ex.Message);
         }
+        finally
+        {
+            if (_densityReading == request)
+                _densityReading = null;
+        }
+    }
+
+    /// <summary>
+    /// Refuse to read during a run. It holds the one turn there is for most of its time, hours of it with ion
+    /// accounting, so a read asked for now could wait that long.
+    /// </summary>
+    private void DeclineDensity()
+    {
+        _densityDeclined = true;
+        ShowDensityMessage(DensityRunInProgress);
     }
 
     private void RebinAndDraw()

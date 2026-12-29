@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using DuckDB.NET.Data;
 
@@ -21,21 +22,17 @@ public static class DuckDbGate
 {
     private static readonly SemaphoreSlim Turn = new(1, 1);
     private static readonly AsyncLocal<Lease?> Current = new();
+    private static readonly AsyncLocal<WaitTerms?> Terms = new();
 
     /// <summary>Whether a read is going on now, so that a new one would wait. For telling the user why.</summary>
     public static bool IsBusy => Turn.CurrentCount == 0;
 
     /// <summary>An open in-memory connection. Dispose it as soon as the read is done: others may be waiting.</summary>
+    /// <exception cref="OperationCanceledException">The token given to <see cref="Waiting"/> was cancelled
+    /// while this waited.</exception>
     public static DuckDBConnection Open()
     {
-        var lease = Current.Value;
-        if (lease is null || !lease.TryShare())
-        {
-            Turn.Wait();
-            lease = new Lease();
-            Current.Value = lease;
-        }
-
+        var lease = Take();
         GatedConnection? conn = null;
         try
         {
@@ -51,6 +48,57 @@ public static class DuckDbGate
                 conn.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Keep the turn until the result is disposed, also between connections: for work on the files that no
+    /// other reader may have open, such as replacing them. Connections opened meanwhile share it.
+    /// </summary>
+    public static IDisposable Hold() => new Held(Take());
+
+    /// <summary>
+    /// How a wait for the turn goes in the code this covers, and in the tasks it starts: it ends when
+    /// <paramref name="cancellationToken"/> is cancelled, and <paramref name="say"/> is told that it has
+    /// begun. Only the wait is cancelled, never a read that has its turn.
+    /// </summary>
+    public static IDisposable Waiting(CancellationToken cancellationToken, Action<string>? say = null)
+    {
+        var before = Terms.Value;
+        Terms.Value = new WaitTerms(cancellationToken, say);
+        return new Restore(before);
+    }
+
+    private static Lease Take()
+    {
+        var lease = Current.Value;
+        if (lease is not null && lease.TryShare())
+            return lease;
+
+        var terms = Terms.Value;
+        terms?.CancellationToken.ThrowIfCancellationRequested();
+        if (!Turn.Wait(0))
+        {
+            terms?.Say?.Invoke("  Waiting for another read of merged data to finish, such as a pane's.");
+            Turn.Wait(terms?.CancellationToken ?? CancellationToken.None);
+        }
+
+        lease = new Lease();
+        Current.Value = lease;
+        return lease;
+    }
+
+    private sealed record WaitTerms(CancellationToken CancellationToken, Action<string>? Say);
+
+    private sealed class Restore(WaitTerms? before) : IDisposable
+    {
+        public void Dispose() => Terms.Value = before;
+    }
+
+    private sealed class Held(Lease lease) : IDisposable
+    {
+        private Lease? _lease = lease;
+
+        public void Dispose() => Interlocked.Exchange(ref _lease, null)?.Release();
     }
 
     /// <summary>One turn, held until every connection that shares it is disposed.</summary>

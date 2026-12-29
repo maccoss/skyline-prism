@@ -545,6 +545,10 @@ and the **max q-value** that counts as a detection (default 0.01). A very wide m
 bin to keep the grid bounded; the status line always names the bin actually used, and says when it had
 to widen it. Hovering reads out the isolation window and exact count under the cursor.
 
+The pane reads `merged_data`, which PRISM reads once at a time: while Detection or a quant report is reading
+it, the status line says that the map waits. During a PRISM run the pane does not read at all. Click
+**Reload** when the run is over.
+
 ![Spectrum density heatmap: precursor m/z against retention time, colored by precursors per spectrum](../images/gui/05a-spectrum-density-heatmap.png)
 
 *The **Heatmap** view for one run: each row is one of the acquisition's isolation windows, each column

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using DuckDB.NET.Data;
+using SkylinePrism.Core.IO;
 using SkylinePrism.Core.Qc;
 using SkylinePrism.Core.RawData;
 using Xunit;
@@ -306,8 +307,7 @@ public class IonAccountingRunTests : IDisposable
             }
         }
 
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         var target = Path.Combine(bucketDir, "data_0.parquet").Replace('\\', '/');
         cmd.CommandText = $"COPY ({string.Join(" UNION ALL ", rows)}) TO '{target}' (FORMAT PARQUET)";

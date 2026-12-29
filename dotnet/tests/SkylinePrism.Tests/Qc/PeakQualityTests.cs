@@ -486,8 +486,7 @@ public class PeakQualityTests
 
     private static void Copy(string path, string select)
     {
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = $"COPY ({select}) TO '{path.Replace("'", "''")}' (FORMAT PARQUET)";
         cmd.ExecuteNonQuery();

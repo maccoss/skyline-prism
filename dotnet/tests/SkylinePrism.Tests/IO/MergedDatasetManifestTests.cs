@@ -75,8 +75,7 @@ public class MergedDatasetManifestTests
 
     private static long CountRows(string readParquetTarget)
     {
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT COUNT(*) FROM read_parquet('"
             + readParquetTarget.Replace('\\', '/').Replace("'", "''")

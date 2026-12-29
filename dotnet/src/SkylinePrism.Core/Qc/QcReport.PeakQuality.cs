@@ -41,7 +41,7 @@ public static partial class QcReport
             result = PeakQuality.Measure(
                 outputDir, runConfig.Data.ToOverrides(), log, runConfig.Processing.MergeMemoryMb);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Not swallowed: the section says it failed and why, in the report and in the log. What
             // it does not do is take the rest of the report down with it.

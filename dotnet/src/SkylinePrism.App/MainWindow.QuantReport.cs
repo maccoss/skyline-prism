@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using SkylinePrism.Core.DifferentialAnalysis;
+using SkylinePrism.Core.IO;
 
 namespace SkylinePrism.App;
 
@@ -64,10 +65,15 @@ public partial class MainWindow
         }
 
         DiffStatusText.Text = "Generating quant report...";
+        var wait = _quantReportWait.Token;
         QuantReportButton.IsEnabled = false;
         try
         {
-            var result = await Task.Run(() => QuantAnalysis.Run(request));
+            var result = await Task.Run(() =>
+            {
+                using var waiting = DuckDbGate.Waiting(wait);
+                return QuantAnalysis.Run(request);
+            });
 
             // Cache the detection matrix so a later Detection-pane run on the same folder reuses it.
             if (result.DetectionMatrix is not null)
@@ -86,6 +92,10 @@ public partial class MainWindow
             {
                 // Opening the browser is best-effort; the file is written regardless.
             }
+        }
+        catch (OperationCanceledException)
+        {
+            DiffStatusText.Text = "Quant report not written: a PRISM run started. Wait for it to finish.";
         }
         catch (IOException ex)
         {

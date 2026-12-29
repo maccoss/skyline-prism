@@ -249,8 +249,7 @@ public class MergeStreamingTests
 
     private static IEnumerable<string> DistinctPeptides(string partitionGlob, string peptideColumn)
     {
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             $"SELECT DISTINCT \"{peptideColumn}\" AS p FROM {MergedParquetReader.Scan(partitionGlob)}";
@@ -264,8 +263,7 @@ public class MergeStreamingTests
     /// <summary>Collapse a partitioned dataset into one parquet, so ParquetTable can load it.</summary>
     private static void Flatten(MergedDataset dataset, string destination)
     {
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             $"COPY (SELECT * FROM {MergedParquetReader.Scan(dataset.ScanTarget)}) "

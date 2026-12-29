@@ -52,8 +52,7 @@ public sealed class NonQuantitativeTransitionTests : IDisposable
 
     private static string[] Query(string sql)
     {
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = sql;
         using var reader = cmd.ExecuteReader();

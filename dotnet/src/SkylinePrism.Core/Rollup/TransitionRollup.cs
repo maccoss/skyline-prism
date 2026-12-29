@@ -144,7 +144,23 @@ public sealed class TransitionRollup
     private static void RunParallel(
         MergedDataset dataset, SkylineColumns cols, IReadOnlyList<string> samples, bool isLibrary,
         bool topNCorr, int dop, int memoryBudgetMb, Func<PeptideBlock, PeptideResult?> process,
-        PeptideStreamSink sink, ref int nFiltered, CancellationToken cancellationToken)
+        PeptideStreamSink sink, ref int nFiltered, CancellationToken cancellationToken) =>
+        nFiltered += RunOrdered(
+            MergedParquetReader.StreamPeptideBlocks(
+                dataset, cols, samples, includeProductMz: isLibrary, includeShapeCorr: topNCorr,
+                memoryBudgetMb: memoryBudgetMb),
+            dop, process, sink.Add, cancellationToken);
+
+    /// <summary>
+    /// Process <paramref name="source"/> on <paramref name="dop"/> workers and emit the results on this
+    /// thread, in the source's order. The source is read, and ended, on one thread. However this ends, the
+    /// source has been disposed by then: it may hold a DuckDB connection.
+    /// </summary>
+    /// <returns>How many items <paramref name="process"/> returned null for; those are not emitted.</returns>
+    internal static int RunOrdered<TIn, TOut>(
+        IEnumerable<TIn> source, int dop, Func<TIn, TOut?> process, Action<TOut> emit,
+        CancellationToken cancellationToken)
+        where TOut : class
     {
         // ONE producer -> bounded queue -> N consumers -> single writer (this thread). The bounded
         // capacities cap the number of in-flight peptides so RAM stays flat.
@@ -180,8 +196,8 @@ public sealed class TransitionRollup
         // differed in the last bits - and through two ComBat passes only 17% of corrected_proteins
         // cells were bit-identical between two runs of the same binary on the same input. Measured
         // on a 2-plate cohort; n_workers=1 was byte-identical, which is what localized it here.
-        using var inputQ = new BlockingCollection<(long Seq, PeptideBlock Block)>(dop * 4);
-        using var outputQ = new BlockingCollection<(long Seq, PeptideResult? Result)>(dop * 4);
+        using var inputQ = new BlockingCollection<(long Seq, TIn Block)>(dop * 4);
+        using var outputQ = new BlockingCollection<(long Seq, TOut? Result)>(dop * 4);
 
         // Sliding window over IN-FLIGHT peptides. The queue capacities alone do NOT bound the
         // reorder buffer: if the block holding the next sequence number is a straggler, the writer
@@ -195,31 +211,30 @@ public sealed class TransitionRollup
         Exception? error = null;
         var filtered = 0;
 
+        // Ends every wait on a queue once any part fails. Without it a producer blocked on a full queue that
+        // nobody empties would never end, and with it its connection: every later read would wait for that.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        void Fail(Exception ex)
+        {
+            Interlocked.CompareExchange(ref error, ex, null); // before Cancel, which makes the others throw too
+            stop.Cancel();
+        }
+
         var producer = Task.Run(() =>
         {
             try
             {
                 long seq = 0;
-                foreach (var b in MergedParquetReader.StreamPeptideBlocks(
-                    dataset, cols, samples, includeProductMz: isLibrary, includeShapeCorr: topNCorr,
-                    memoryBudgetMb: memoryBudgetMb))
+                foreach (var b in source)
                 {
                     // Stopping the producer drains the queue and ends the consumers, so one check here
                     // stops the whole stage rather than needing one per worker.
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    // Poll rather than block outright: if a consumer has died, no slot will ever be
-                    // returned, and waiting forever would hang the stage instead of surfacing the
-                    // error the consumer recorded.
-                    while (!window.Wait(100, cancellationToken))
-                    {
-                        if (Volatile.Read(ref error) is not null)
-                            return;
-                    }
-                    inputQ.Add((seq++, b));
+                    stop.Token.ThrowIfCancellationRequested();
+                    window.Wait(stop.Token);
+                    inputQ.Add((seq++, b), stop.Token);
                 }
             }
-            catch (Exception ex) { Interlocked.CompareExchange(ref error, ex, null); }
+            catch (Exception ex) { Fail(ex); }
             finally { inputQ.CompleteAdding(); }
         });
 
@@ -230,17 +245,17 @@ public sealed class TransitionRollup
             {
                 try
                 {
-                    foreach (var (seq, block) in inputQ.GetConsumingEnumerable())
+                    foreach (var (seq, block) in inputQ.GetConsumingEnumerable(stop.Token))
                     {
                         var r = process(block);
                         if (r is null)
                             Interlocked.Increment(ref filtered);
                         // Filtered peptides still carry their sequence number through, so the
                         // reorder buffer can advance past them instead of waiting forever.
-                        outputQ.Add((seq, r));
+                        outputQ.Add((seq, r), stop.Token);
                     }
                 }
-                catch (Exception ex) { Interlocked.CompareExchange(ref error, ex, null); }
+                catch (Exception ex) { Fail(ex); }
             });
         }
 
@@ -252,18 +267,27 @@ public sealed class TransitionRollup
 
         // Reorder buffer: emit strictly in producer order. Bounded by the in-flight count, which the
         // two queue capacities already cap at (dop * 4) + dop, so this cannot grow with the cohort.
-        var pending = new Dictionary<long, PeptideResult?>();
+        var pending = new Dictionary<long, TOut?>();
         long next = 0;
-        foreach (var (seq, result) in outputQ.GetConsumingEnumerable())
+        try
         {
-            pending[seq] = result;
-            while (pending.Remove(next, out var ready))
+            foreach (var (seq, result) in outputQ.GetConsumingEnumerable())
             {
-                if (ready is not null)
-                    sink.Add(ready);
-                next++;
-                window.Release();
+                pending[seq] = result;
+                while (pending.Remove(next, out var ready))
+                {
+                    if (ready is not null)
+                        emit(ready);
+                    next++;
+                    window.Release();
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+            Task.WaitAll(producer, closer); // the queues they use, and the producer's connection, end with this
+            throw;
         }
 
         Task.WaitAll(producer, closer);
@@ -271,9 +295,9 @@ public sealed class TransitionRollup
             throw new InvalidOperationException(
                 $"Transition rollup lost ordering: {pending.Count} result(s) never became emittable "
                 + $"(next expected sequence {next}). This would silently reorder the output.");
-        nFiltered += filtered;
         if (error is not null)
             throw new InvalidOperationException("Transition rollup failed: " + error.Message, error);
+        return filtered;
     }
 
     private static int ResolveDop(int configured)

@@ -1367,9 +1367,12 @@ directLFQ is a protein quantification algorithm that offers linear O(n) runtime 
 > - **A connection with no `memory_limit`/`temp_directory` takes 80% of RAM and cannot spill.** Set
 >   both, always together: a bounded pool with nowhere to spill fails outright instead of spilling.
 > - **Never read from DuckDB on more than one thread.** Open every connection with `DuckDbGate.Open()`,
->   which lets one reader through at a time across the whole process (two panes of the tool, or a pane and a
->   run, used to be able to read together). It blocks, so never call it on the UI thread, and a task
->   started inside a read shares that read's turn, so do not open a connection in one. Concurrent streaming readers corrupt memory -
+>   or `DuckDbTuning.Open` for a bounded one, tests included: they let one reader through at a time across
+>   the whole process (two panes of the tool, or a pane and a run, used to be able to read together). It
+>   blocks, so never call it on the UI thread; dispose the connection on every path, or every later read
+>   waits for good; and a task started inside a read shares that read's turn, so do not open a connection
+>   in one. `DuckDbGate.Hold()` keeps the turn while files are replaced, and `DuckDbGate.Waiting` makes the
+>   waits inside it cancellable. Concurrent streaming readers corrupt memory -
 >   an `AccessViolationException` or a bare segfault, not an exception you can catch. This was tested
 >   to destruction and fails in every configuration: a connection per partition; every connection
 >   opened up front with none closed mid-stage and a keepalive pinning the instance refcount;
