@@ -1549,6 +1549,7 @@ public partial class MainWindow : Window
         finally
         {
             _isRunning = false;
+            RestoreDensityStatusAfterRun();
             _runCancellation?.Dispose();
             _runCancellation = null;
             StopButton.IsEnabled = false;
