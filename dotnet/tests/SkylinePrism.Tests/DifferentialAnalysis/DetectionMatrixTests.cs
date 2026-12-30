@@ -83,9 +83,8 @@ public class DetectionMatrixTests
         try
         {
             var file = System.IO.Path.Combine(part, "data_0.parquet").Replace('\\', '/');
-            using (var conn = new DuckDB.NET.Data.DuckDBConnection("Data Source=:memory:"))
+            using (var conn = SkylinePrism.Core.IO.DuckDbGate.Open())
             {
-                conn.Open();
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText =
                     "COPY (SELECT 'PEPTIDEK' AS \"PeptideModifiedSequenceUnimodIds\", s AS \"Sample ID\", "

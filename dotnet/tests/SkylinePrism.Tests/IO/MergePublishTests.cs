@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using DuckDB.NET.Data;
 using SkylinePrism.Core.IO;
 using SkylinePrism.Tests.TestSupport;
@@ -90,14 +91,58 @@ public class MergePublishTests
 
             // Untouched: same partitions, same row count, still readable.
             Assert.Equal(bucketsBefore, BucketsIn(target));
-            using var conn = new DuckDBConnection("Data Source=:memory:");
-            conn.Open();
+            using var conn = DuckDbGate.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT COUNT(*) FROM read_parquet('"
                 + MergedDataset.Open(target).ScanTarget.Replace("'", "''")
                 + "', hive_partitioning=false)";
             Assert.Equal(good.TotalRows, Convert.ToInt64(cmd.ExecuteScalar()));
 
+            Assert.Empty(StagingDirsIn(dir, "merged_data"));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>
+    /// A pane that waits for the merge must not get its turn before the new files are in place: with the old
+    /// ones open, Windows refuses to rename their directory and the finished merge is lost.
+    /// </summary>
+    [Fact]
+    public async Task AReaderWaitingForTheMergeDoesNotStopItFromPublishing()
+    {
+        var dir = NewDir("queued");
+        try
+        {
+            var target = Path.Combine(dir, "merged_data");
+            DuckDbMerge.Merge(new[] { Plate1, Plate2 }, target);
+            using var stop = new CancellationTokenSource();
+            Task reader;
+            using (ExecutionContext.SuppressFlow())
+            {
+                reader = Task.Run(() =>
+                {
+                    while (!stop.IsCancellationRequested)
+                    {
+                        using (DuckDbGate.Hold())
+                        {
+                            // As a scan of a large cohort has it: open for as long as the read takes.
+                            var file = Directory.EnumerateFiles(target, "*.parquet", SearchOption.AllDirectories).First();
+                            using var open = File.OpenRead(file);
+                            Thread.Sleep(100);
+                        }
+
+                        Thread.Sleep(20); // let the merge in, then wait for it
+                    }
+                });
+            }
+
+            for (var i = 0; i < 3; i++)
+                DuckDbMerge.Merge(new[] { Plate1, Plate2 }, target);
+            stop.Cancel();
+            await reader.WaitAsync(TimeSpan.FromSeconds(60));
             Assert.Empty(StagingDirsIn(dir, "merged_data"));
         }
         finally
@@ -245,8 +290,7 @@ public class MergePublishTests
 
             // Read the PUBLISHED directory back and count it, rather than trusting the row count the
             // merge reported against its staging copy - that is the half the rename could break.
-            using var conn = new DuckDBConnection("Data Source=:memory:");
-            conn.Open();
+            using var conn = DuckDbGate.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT COUNT(*) FROM read_parquet('"
                 + MergedDataset.Open(target).ScanTarget.Replace("'", "''")

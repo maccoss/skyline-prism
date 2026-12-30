@@ -50,8 +50,7 @@ public class RollupDeterminismTests : IDisposable
         var src = Path.Combine(Fixtures.Path2("mini", "merge"), "merged_data.parquet").Replace('\\', '/');
         var outPath = Path.Combine(_dir, "wide.parquet").Replace('\\', '/');
 
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             $"COPY (SELECT * REPLACE (\"Peptide Modified Sequence Unimod Ids\" || '_c' || c.i "
@@ -69,8 +68,7 @@ public class RollupDeterminismTests : IDisposable
     private string ShuffledCopy(string merged, string name, string seed)
     {
         var outPath = Path.Combine(_dir, name + ".parquet").Replace('\\', '/');
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             $"COPY (SELECT * EXCLUDE (k) FROM (SELECT *, md5(CAST(row_number() OVER () AS VARCHAR) "
@@ -107,8 +105,7 @@ public class RollupDeterminismTests : IDisposable
     /// <summary>Run one DuckDB statement and return the first column of the first row.</summary>
     private static object? Scalar(string sql)
     {
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = sql;
         return cmd.ExecuteScalar();
@@ -132,8 +129,7 @@ public class RollupDeterminismTests : IDisposable
 
     private static List<string> MergedColumns(string path)
     {
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             $"SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet('{path.Replace('\\', '/')}'))";

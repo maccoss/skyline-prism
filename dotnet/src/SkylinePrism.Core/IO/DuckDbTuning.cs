@@ -18,12 +18,34 @@ namespace SkylinePrism.Core.IO;
 internal static class DuckDbTuning
 {
     /// <summary>
+    /// An open connection with <see cref="Apply"/> done. If that fails, the connection is closed: left open,
+    /// it would keep the turn (<see cref="DuckDbGate"/>) and every later read would wait.
+    /// </summary>
+    /// <param name="memoryBudgetMb">0 or less for one that fits the memory free now. Measured here, after the
+    /// wait for the turn: a caller that measured it first could be minutes out of date.</param>
+    /// <param name="tempDir">Where the connection may spill.</param>
+    public static DuckDBConnection Open(int memoryBudgetMb, string tempDir)
+    {
+        var conn = DuckDbGate.Open();
+        try
+        {
+            Apply(conn, memoryBudgetMb > 0 ? memoryBudgetMb : DuckDbMerge.AutoMemoryBudgetMb(), tempDir);
+            return conn;
+        }
+        catch
+        {
+            conn.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Bound a connection's buffer pool and give it a spill directory. Work beyond
     /// <paramref name="memoryBudgetMb"/> spills to <paramref name="tempDir"/>, so a small budget is
     /// slower, never wrong - but a connection with NO <c>temp_directory</c> cannot spill at all and
     /// fails outright when it runs out, which is why these two are always set together.
     /// </summary>
-    public static void Apply(DuckDBConnection conn, int memoryBudgetMb, string tempDir)
+    private static void Apply(DuckDBConnection conn, int memoryBudgetMb, string tempDir)
     {
         Directory.CreateDirectory(tempDir);
         Set(conn, $"SET memory_limit='{memoryBudgetMb}MB'");

@@ -230,8 +230,7 @@ public class PeptideFragmentsTests
     {
         var glob = Path.Combine(dir, "**", "*.parquet").Replace('\\', '/');
         var rows = new List<(string, int, double)>();
-        using var conn = new DuckDB.NET.Data.DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = SkylinePrism.Core.IO.DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             "SELECT DISTINCT PeptideModifiedSequenceUnimodIds, PrecursorCharge, PrecursorMz "

@@ -29,8 +29,7 @@ public class MergedParquetReaderTests
     private static string WriteParquet()
     {
         var path = Path.Combine(Path.GetTempPath(), "prism_mpr_" + Guid.NewGuid().ToString("N") + ".parquet");
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             "COPY (SELECT * FROM (VALUES "
@@ -47,8 +46,7 @@ public class MergedParquetReaderTests
     private static string WriteInterleavedParquet()
     {
         var path = Path.Combine(Path.GetTempPath(), "prism_mpr_" + Guid.NewGuid().ToString("N") + ".parquet");
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             "COPY (SELECT * FROM (VALUES "

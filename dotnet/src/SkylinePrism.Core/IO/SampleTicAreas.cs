@@ -34,10 +34,7 @@ public sealed class SampleTicAreas
     public static SampleTicAreas Read(
         MergedDataset dataset, string sampleCol, string ticAreaCol, string abundanceCol)
     {
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
-        DuckDbTuning.Apply(
-            conn, DuckDbMerge.AutoMemoryBudgetMb(), DuckDbMerge.ResolveTempDirectory(dataset.Root));
+        using var conn = DuckDbTuning.Open(0, DuckDbMerge.ResolveTempDirectory(dataset.Root));
         // TRY_CAST: a CSV cohort with an #N/A in this column has it as text.
         using var cmd = DuckDbTuning.StreamingCommand(conn,
             "SELECT s, t, count(*), count(*) FILTER (WHERE a IS NULL OR isnan(a) OR a <= 0) FROM ("

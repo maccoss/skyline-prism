@@ -532,8 +532,7 @@ public class IonAccountingTests
                 + $"{Num(r.Start)} AS \"Start Time\", "
                 + $"{Num(r.End)} AS \"End Time\""));
 
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             $"COPY ({values}) TO '{path.Replace('\\', '/')}' (FORMAT PARQUET)";

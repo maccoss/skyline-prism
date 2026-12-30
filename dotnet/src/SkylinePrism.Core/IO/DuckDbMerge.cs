@@ -212,9 +212,6 @@ public static class DuckDbMerge
         if (reportPaths.Count == 0)
             throw new ArgumentException("No report paths provided.", nameof(reportPaths));
 
-        if (memoryBudgetMb <= 0)
-            memoryBudgetMb = AutoMemoryBudgetMb();
-
         batchNames ??= reportPaths.Select(p => Path.GetFileNameWithoutExtension(p)).ToList();
         if (batchNames.Count != reportPaths.Count)
             throw new ArgumentException("batchNames must have same length as reportPaths.");
@@ -264,6 +261,12 @@ public static class DuckDbMerge
         SweepLeftovers(fullOutput);
         var outputEsc = SqlEscape(staging);
 
+        // Until the new files are in place: a pane that got its turn when the connection below closes would
+        // have the old ones open, and Windows does not rename a directory with open files.
+        using var turn = DuckDbGate.Hold();
+        if (memoryBudgetMb <= 0)
+            memoryBudgetMb = AutoMemoryBudgetMb(); // after the wait, for the memory free now
+
         long totalRows;
         int partitions;
         NonQuantitativeSummary? nonQuantitative = null;
@@ -274,9 +277,7 @@ public static class DuckDbMerge
         var merged = false;
         try
         {
-            using var conn = new DuckDBConnection("Data Source=:memory:");
-            conn.Open();
-            DuckDbTuning.Apply(conn, memoryBudgetMb, tempDir);
+            using var conn = DuckDbTuning.Open(memoryBudgetMb, tempDir);
 
             partitions = partitionsOverride > 0
                 ? partitionsOverride
@@ -683,8 +684,7 @@ public static class DuckDbMerge
         if (suffix == ".parquet")
         {
             // DESCRIBE gives column names without materializing rows.
-            using var conn = new DuckDBConnection("Data Source=:memory:");
-            conn.Open();
+            using var conn = DuckDbGate.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText =
                 $"SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet('{SqlEscape(Path.GetFullPath(filePath))}'))";

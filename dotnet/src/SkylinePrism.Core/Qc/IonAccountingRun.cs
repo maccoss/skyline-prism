@@ -99,6 +99,8 @@ public static class IonAccountingRun
         if (productTolerance is null)
             throw new ArgumentNullException(nameof(productTolerance));
 
+        using var waiting = DuckDbGate.Waiting(ct, log);
+
         // FIRST, before anything can go wrong. This is the longest operation in the product - hours
         // against a cohort - and the question that follows a surprising result is always "which
         // build produced this?". The version cannot answer it: PRISM versions at release time, so

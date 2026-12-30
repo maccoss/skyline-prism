@@ -22,8 +22,7 @@ public class BatchEstimatorParquetTests
     private static string WriteParquet(string valuesSql)
     {
         var path = Path.Combine(Path.GetTempPath(), "prism_batch_" + Guid.NewGuid().ToString("N") + ".parquet");
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
+        using var conn = DuckDbGate.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = $"COPY (SELECT * FROM (VALUES {valuesSql}) AS t(sample, acq)) TO "
             + $"'{path.Replace("'", "''")}' (FORMAT PARQUET)";

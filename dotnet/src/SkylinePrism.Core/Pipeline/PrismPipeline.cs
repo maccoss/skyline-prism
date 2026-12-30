@@ -94,6 +94,7 @@ public sealed class PrismPipeline
         // unchanged keeps its output; --force-reprocess reuses nothing but still records, so the next
         // run benefits. See StageDependencies for what "unchanged" means, key by key.
         var stageCache = StageCache.Load(outputDir, forceReprocess);
+        using var waiting = DuckDbGate.Waiting(cancellationToken, report);
 
         report("============================================================");
         report("Stage 1: Merge / prepare input");
@@ -947,10 +948,7 @@ public sealed class PrismPipeline
     private static Dictionary<string, string> GetBatchMap(MergedDataset dataset, SkylineColumns cols)
     {
         var batchCol = cols.Batch ?? "Batch";
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
-        DuckDbTuning.Apply(
-            conn, DuckDbMerge.AutoMemoryBudgetMb(), DuckDbMerge.ResolveTempDirectory(dataset.Root));
+        using var conn = DuckDbTuning.Open(0, DuckDbMerge.ResolveTempDirectory(dataset.Root));
         using var cmd = DuckDbTuning.StreamingCommand(conn,
             $"SELECT DISTINCT \"{cols.Sample}\" AS s, \"{batchCol}\" AS b "
             + $"FROM {MergedParquetReader.Scan(dataset.ScanTarget)}");

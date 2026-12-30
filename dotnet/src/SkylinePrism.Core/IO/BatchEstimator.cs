@@ -122,10 +122,7 @@ public static class BatchEstimator
         MergedDataset dataset, string sampleCol, string acqCol)
     {
         var rows = new List<(string, DateTime)>();
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
-        DuckDbTuning.Apply(
-            conn, DuckDbMerge.AutoMemoryBudgetMb(), DuckDbMerge.ResolveTempDirectory(dataset.Root));
+        using var conn = DuckDbTuning.Open(0, DuckDbMerge.ResolveTempDirectory(dataset.Root));
         using var cmd = DuckDbTuning.StreamingCommand(conn,
             $"SELECT DISTINCT \"{sampleCol}\" AS s, \"{acqCol}\" AS t "
             + $"FROM {MergedParquetReader.Scan(dataset.ScanTarget)} "

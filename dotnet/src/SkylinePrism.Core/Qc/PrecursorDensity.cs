@@ -358,10 +358,7 @@ public static class PrecursorDensity
             ? $" AND TRY_CAST(\"{cols.DetectionQValue}\" AS DOUBLE) <= {Num(q)}"
             : "";
 
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
-        DuckDbTuning.Apply(
-            conn, DuckDbMerge.AutoMemoryBudgetMb(), DuckDbMerge.ResolveTempDirectory(dataset.Root));
+        using var conn = DuckDbTuning.Open(0, DuckDbMerge.ResolveTempDirectory(dataset.Root));
         using var cmd = DuckDbTuning.StreamingCommand(conn, $@"
             SELECT mz, rt0, rt1 FROM (
                 SELECT

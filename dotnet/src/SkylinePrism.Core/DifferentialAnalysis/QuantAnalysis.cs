@@ -471,7 +471,7 @@ public static class QuantAnalysis
                 detectionNotRun = "Detection skipped: none of an arm's samples are in merged_data.";
                 notes.Add(detectionNotRun);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Broad on purpose, as the pane's was: a missing or unreadable merged_data surfaces as
                 // anything from a DirectoryNotFoundException to a DuckDB error, and none of them is a

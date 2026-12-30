@@ -108,11 +108,7 @@ public static class ParsimonyEngine
         // Bounded + streaming: the DISTINCT is a blocking aggregation over every transition row, and
         // its result is one row per (peptide, protein) - large enough on a big cohort to be worth not
         // materializing client-side. See DuckDbTuning for why neither is the default.
-        using var conn = new DuckDBConnection("Data Source=:memory:");
-        conn.Open();
-        DuckDbTuning.Apply(
-            conn,
-            memoryBudgetMb > 0 ? memoryBudgetMb : DuckDbMerge.AutoMemoryBudgetMb(),
+        using var conn = DuckDbTuning.Open(memoryBudgetMb,
             DuckDbMerge.ResolveTempDirectory(dataset.Root));
         using var cmd = DuckDbTuning.StreamingCommand(conn,
             $"SELECT DISTINCT {string.Join(", ", select)} "
